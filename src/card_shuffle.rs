@@ -5,6 +5,9 @@
 //! reach the deck before shuffling, [`crate::card_motion::CardMove`] can carry
 //! it there. The game supplies the back, places the piles, schedules the
 //! shuffle and decides when to replace the resting deck with the packets.
+//!
+//! The shared tests sample packet counts and transforms. Rendered appearance,
+//! deck visibility and interruption require checks in the game's adapter.
 
 use crate::card_motion::ease;
 use bevy::prelude::*;
