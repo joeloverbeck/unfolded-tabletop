@@ -216,7 +216,7 @@ impl CardMove {
 }
 
 /// Smoothstep of `v` clamped to 0..=1.
-fn ease(v: f32) -> f32 {
+pub(crate) fn ease(v: f32) -> f32 {
     let v = v.clamp(0., 1.);
     v * v * (3. - 2. * v)
 }
