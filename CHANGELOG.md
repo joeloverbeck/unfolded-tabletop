@@ -6,6 +6,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 
 ## Unreleased
 
+- Use `camera::Orbit::with_yaw_limits` to limit pointer and keyboard turns to a sector containing Home. The default orbit remains unrestricted ([Baseball Highlights #79](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/79)).
+
 - Use `card_shuffle::Shuffle` to group a pile into face-down packets and sample their poses as they split, interleave, square and settle. Draw the groups with `card::pile` and the game's card back. Use `CardMove` to lift a packet to the pile before the shuffle. The game supplies timing, layout and visibility ([Baseball Highlights #42](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/42)).
 
 - Call `Hover::dismiss` to close a reading and suppress it while the logical target stays the same. A target change starts a fresh dwell. `Hover::rearm` also lets an explicit activation clear suppression and start a fresh dwell ([Baseball Highlights #29](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/29)).

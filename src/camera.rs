@@ -18,7 +18,9 @@
 //!
 //! With default navigation the pitch range is [`PITCH`] (0.35 to 1.35 radians) and the
 //! distance clamp uses [`DISTANCE`] (6 to 90 world units). A game can choose its Home
-//! pitch and manual limits with [`Orbit::with_navigation`]. Wheel distance scales by
+//! pitch and manual limits with [`Orbit::with_navigation`]. Yaw is unrestricted by
+//! default. Use [`Orbit::with_yaw_limits`] to confine it to a sector that contains
+//! Home. Wheel distance scales by
 //! 0.95 per line. Follow interpolation runs after the distance clamp, and a framing
 //! or a follow target may be outside the manual distance range.
 //!
@@ -379,12 +381,25 @@ impl std::fmt::Display for InvalidNavigation {
 
 impl std::error::Error for InvalidNavigation {}
 
+/// The yaw limits must be finite and contain [`Pose::DEFAULT_YAW`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidYawLimits;
+
+impl std::fmt::Display for InvalidYawLimits {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("camera yaw limits must be finite and contain the Home yaw")
+    }
+}
+
+impl std::error::Error for InvalidYawLimits {}
+
 #[derive(Resource)]
 pub struct Orbit {
     home: Framing,
     home_pitch: f32,
     pitch_limits: RangeInclusive<f32>,
     distance_limits: Option<RangeInclusive<f32>>,
+    yaw_limits: Option<RangeInclusive<f32>>,
     pose: Pose,
     desired_target: Vec3,
     desired_distance: f32,
@@ -402,6 +417,7 @@ impl Orbit {
             home_pitch: Pose::DEFAULT_PITCH,
             pitch_limits: PITCH,
             distance_limits: None,
+            yaw_limits: None,
             pose,
             desired_target: pose.target,
             desired_distance: pose.distance,
@@ -437,6 +453,21 @@ impl Orbit {
         self.pitch_limits = pitch;
         self.distance_limits = Some(distance);
         self.reset_home();
+        Ok(self)
+    }
+
+    /// Limit yaw to an inclusive interval in unwrapped radians. Clamp the current
+    /// yaw immediately, preserving the rest of the camera pose.
+    ///
+    /// # Errors
+    /// Returns [`InvalidYawLimits`] if either endpoint is non-finite or the range
+    /// does not contain [`Pose::DEFAULT_YAW`].
+    pub fn with_yaw_limits(mut self, yaw: RangeInclusive<f32>) -> Result<Self, InvalidYawLimits> {
+        if !(yaw.start().is_finite() && yaw.end().is_finite() && yaw.contains(&Pose::DEFAULT_YAW)) {
+            return Err(InvalidYawLimits);
+        }
+        self.pose.yaw = self.pose.yaw.clamp(*yaw.start(), *yaw.end());
+        self.yaw_limits = Some(yaw);
         Ok(self)
     }
 
@@ -592,6 +623,9 @@ impl Orbit {
                 self.reset_home();
                 changed = true;
             }
+        }
+        if let Some(yaw) = &self.yaw_limits {
+            self.pose.yaw = self.pose.yaw.clamp(*yaw.start(), *yaw.end());
         }
         if input.window.focused && !input.capture.pan.unwrap_or(input.capture.keyboard) {
             let delta = pan_delta(input.keys, self.pose.yaw, input.dt, self.pose.distance);

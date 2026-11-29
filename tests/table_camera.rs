@@ -16,8 +16,9 @@ use bevy::{
 };
 use std::time::Duration;
 use unfolded_tabletop::camera::{
-    CameraStep, DISTANCE, Framing, InScene, Input, KEYS, Navigation, Orbit, PAN_KEYS, PITCH, Pose,
-    Scene, TableCamera, TableCameraPlugin, TableCameraSystems, TableFacts, VIEW_KEYS,
+    CameraStep, DISTANCE, Framing, InScene, Input, InvalidYawLimits, KEYS, Navigation, Orbit,
+    PAN_KEYS, PITCH, Pose, Scene, TableCamera, TableCameraPlugin, TableCameraSystems, TableFacts,
+    VIEW_KEYS,
 };
 
 /// A home like Arkham's overview, so the recorded numbers apply unchanged.
@@ -94,6 +95,97 @@ fn orbit() -> Orbit {
     let mut orbit = Orbit::new(HOME);
     orbit.focus(Framing::new(Vec3::new(2.0, 0.0, -3.0), 30.0));
     orbit
+}
+
+#[test]
+fn yaw_limits_hold_through_keys_drag_zoom_and_home() {
+    let mut orbit = Orbit::new(HOME).with_yaw_limits(-0.35..=0.55).unwrap();
+    let table = TableFacts {
+        scene: Scene::Within(Rect::new(700.0, 300.0, 900.0, 500.0)),
+        ..default()
+    };
+    let mut frame = pressed(KeyCode::ArrowLeft);
+    for _ in 0..20 {
+        frame.drive(&mut orbit, &table);
+        assert!((0.0..=0.55).contains(&orbit.pose().yaw));
+    }
+    assert_eq!(orbit.pose().yaw, 0.55);
+    frame.keys.release(KeyCode::ArrowLeft);
+
+    // Capture starts in the scene and continues after the cursor crosses its edge.
+    frame.drag(&mut orbit, &table, Vec2::new(180.0, 0.0));
+    assert_eq!(orbit.pose().yaw, -0.35);
+
+    // Combine the held key and drag in the same frame before limiting the turn.
+    frame.keys.press(KeyCode::ArrowLeft);
+    frame
+        .window
+        .set_cursor_position(Some(Vec2::new(1020.0, 400.0)));
+    frame.drive(&mut orbit, &table);
+    assert_eq!(orbit.pose().yaw, -0.35);
+    frame
+        .window
+        .set_cursor_position(Some(Vec2::new(995.0, 400.0)));
+    frame.drive(&mut orbit, &table);
+    assert!((orbit.pose().yaw + 0.10).abs() < 0.00001);
+
+    frame.keys.release(KeyCode::ArrowLeft);
+    frame.buttons.release(MouseButton::Right);
+    frame.window.set_cursor_position(Some(CURSOR));
+    frame.wheel_lines = 1.0;
+    frame.drive(&mut orbit, &table);
+    assert!((orbit.pose().distance - 68.4).abs() < 0.0001);
+    assert!((orbit.pose().yaw + 0.10).abs() < 0.00001);
+    frame.keys.press(KeyCode::Minus);
+    frame.drive(&mut orbit, &table);
+    assert!((orbit.pose().distance - 68.9).abs() < 0.0001);
+    assert!((orbit.pose().yaw + 0.10).abs() < 0.00001);
+
+    frame.keys.release(KeyCode::Minus);
+    frame.keys.press(KeyCode::Home);
+    frame.drive(&mut orbit, &table);
+    assert_eq!(
+        orbit.pose(),
+        Pose {
+            yaw: 0.0,
+            pitch: 1.0,
+            distance: 72.0,
+            target: Vec3::new(0.0, 0.0, 7.0),
+        }
+    );
+}
+
+#[test]
+fn new_orbit_turns_past_a_full_circle_with_default_yaw() {
+    let mut orbit = Orbit::new(HOME);
+    let mut frame = pressed(KeyCode::ArrowRight);
+    for _ in 0..70 {
+        frame.drive(&mut orbit, &TableFacts::default());
+    }
+    assert!((orbit.pose().yaw + 7.0).abs() < 0.00001);
+}
+
+#[test]
+fn yaw_limits_contain_home_and_clamp_an_already_turned_pose() {
+    for (left, right) in [
+        (0.1, 0.9),
+        (0.4, -0.4),
+        (f32::NAN, 0.3),
+        (-0.3, f32::INFINITY),
+    ] {
+        assert_eq!(
+            Orbit::new(HOME).with_yaw_limits(left..=right).err(),
+            Some(InvalidYawLimits)
+        );
+    }
+
+    let mut orbit = orbit();
+    let mut frame = pressed(KeyCode::ArrowRight);
+    frame.keys.press(KeyCode::ArrowUp);
+    frame.drive(&mut orbit, &TableFacts::default());
+    let mut expected = orbit.pose();
+    expected.yaw = 0.0;
+    assert_eq!(orbit.with_yaw_limits(0.0..=0.0).unwrap().pose(), expected);
 }
 
 #[test]
