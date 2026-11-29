@@ -38,6 +38,15 @@ Replace the body with the operation under investigation. The example prints the 
 
 ## What the host needs
 
+On an unfamiliar host or in a new sandbox, check local socket and child tracing access before building the full suite. These focused checks use the same prerequisites as the full suite and build without Bevy:
+
+```sh
+cargo test --locked -p unfolded-agent-players --test client one_request_is_sent_and_its_answer_printed_as_it_arrived -- --exact
+cargo test --locked -p unfolded-record-replacement --test record_replacement_trace replacement_holds_the_same_sidecar_through_both_installations -- --exact
+```
+
+Run them in the intended test environment. If its restrictions prevent either check, use the runner's permitted host execution for the affected checks as an ordinary user.
+
 The default tests need no graphics adapter, desktop, game assets or sibling checkout. The ignored `tests/pipeline.rs` check requires a Vulkan render device and exercises Bevy's cache through an empty cache, successful compilation, outstanding work and terminal shader failure. Run it explicitly.
 
 ```bash
