@@ -6,6 +6,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 
 ## Unreleased
 
+- `unfolded_dev_tools::window_capture::capture(connection, window, width, height)` reads an X11 client window's pixels through core `GetImage` and gives a `Frame` of 8-bit RGB rows; `decode` does the same for a reply you already hold. Only 32-bit little-endian pixels with the usual red, green and blue masks and rows padded to 32 bits are read, as Xvfb and a 24-bit desktop serve them; any other format is refused. `unfolded-dev-tools` now depends on `x11rb` 0.13. Which window, its size, focus, waits, crops and writing the picture stay yours ([Baseball Highlights #116](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/116)).
+
 - `unfolded-lettering` is a Bevy-free package for text that must be known to fit. `Setting { file, weight, size }` gives `width`, a line's width from the file's per-letter advances, and `shaped_width`, its width as shaped with the file's kerning and a letter spacing. `broken` breaks words into lines no wider than a width function says, with each line's margins given by its number. The game keeps the typeface, sizes, margins and what it does with the lines (#119).
 
 - Use `camera::Orbit::with_yaw_limits` to limit pointer and keyboard turns to a sector containing Home. The default orbit remains unrestricted ([Baseball Highlights #79](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/79)).
