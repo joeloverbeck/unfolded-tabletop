@@ -18,6 +18,7 @@ terms used here.
 | --- | --- | --- |
 | `unfolded-random` | A seeded SplitMix64 generator, its index and shuffle, and a fresh seed from `/dev/urandom` | never |
 | `unfolded-hover` | When a pointer-driven reading view opens, switches and closes | never |
+| `unfolded-lettering` | How wide text is in a typeface file at a weight and size, and words broken into lines between margins by such a width | never |
 | `unfolded-record-replacement` | A game's save record, on a locked, staged replacement that keeps the previous record | never |
 | `unfolded-assets` | Bounded and SHA-256-verified reads, bounded PNG crops, and publication of a prepared directory | never |
 | `unfolded-seat-protocol` | The agent seat's wire vocabulary: requests, statuses and the `refused` start line | never |

@@ -12,6 +12,7 @@ members = [
     "assets",
     "dev-tools",
     "hover",
+    "lettering",
     "random",
     "record-replacement",
     "seat-client",

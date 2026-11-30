@@ -4767,6 +4767,13 @@ name = "unfolded-hover"
 version = "0.1.0"
 
 [[package]]
+name = "unfolded-lettering"
+version = "0.1.0"
+dependencies = [
+ "swash",
+]
+
+[[package]]
 name = "unfolded-random"
 version = "0.1.0"
 

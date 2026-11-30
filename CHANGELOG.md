@@ -6,6 +6,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 
 ## Unreleased
 
+- `unfolded-lettering` is a Bevy-free package for text that must be known to fit. `Setting { file, weight, size }` gives `width`, a line's width from the file's per-letter advances, and `shaped_width`, its width as shaped with the file's kerning and a letter spacing. `broken` breaks words into lines no wider than a width function says, with each line's margins given by its number. The game keeps the typeface, sizes, margins and what it does with the lines (#119).
+
 - Use `camera::Orbit::with_yaw_limits` to limit pointer and keyboard turns to a sector containing Home. The default orbit remains unrestricted ([Baseball Highlights #79](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/79)).
 
 - Use `card_shuffle::Shuffle` to group a pile into face-down packets and sample their poses as they split, interleave, square and settle. Draw the groups with `card::pile` and the game's card back. Use `CardMove` to lift a packet to the pile before the shuffle. The game supplies timing, layout and visibility ([Baseball Highlights #42](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/42)).

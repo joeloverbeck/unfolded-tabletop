@@ -1,0 +1,11 @@
+[package]
+name = "unfolded-lettering"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The version Bevy 0.20.0's text already brings into each game's lockfile.
+swash = "=0.2.10"
