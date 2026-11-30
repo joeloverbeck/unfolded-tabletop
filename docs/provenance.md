@@ -37,3 +37,4 @@ To withdraw a change here, first revert each adopting consumer's adapter and its
 | `held-start` | Written here | `fcdda27`; captures #52 |
 | `unfolded-dev-tools` | Arkham `d0b57009ba037ca8756a4f2756dcb550d8634773` | #27, [Arkham #249](https://github.com/joeloverbeck/arkham-unfolded/issues/249), [Netrunner #37](https://github.com/joeloverbeck/netrunner-unfolded/issues/37); tests #30 |
 | `compare-captures` | Written here | #52 |
+| `unfolded_dev_tools::window_capture` | Arkham `310607d119e66539f6ee875843f05fc873375e7e`: `X11::capture` and `ClientImage` in `tools/src/desktop.rs` | [Baseball Highlights #116](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/116), of [Baseball Highlights #115](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/115) |

@@ -3,9 +3,9 @@
 //! This crate is independent of the tabletop runtime and rendering dependencies,
 //! and the runtime crate does not depend on it.
 //!
-//! A consumer may embed [`reader`], [`check`], [`process`] and [`digest`], or call
-//! [`run_cli`] for the same reading and recording commands in a process of their
-//! own, which installs its interrupt handler there. Reader arguments keep their
+//! A consumer may embed [`reader`], [`check`], [`process`], [`window_capture`] and
+//! [`digest`], or call [`run_cli`] for the same reading and recording commands in a
+//! process of their own, which installs its interrupt handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
 //! logs, source fingerprints, interruption and child cleanup. What they produce is
 //! mechanical evidence, not authority to accept or publish a result. The
@@ -24,6 +24,7 @@ use std::{
 pub mod check;
 pub mod process;
 pub mod reader;
+pub mod window_capture;
 
 #[derive(Parser)]
 #[command(name = "unfolded-dev-tools")]
