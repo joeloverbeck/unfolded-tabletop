@@ -3,20 +3,22 @@
 //!
 //! A game that must know where its lines end, to size a card to its words or to
 //! place what follows them, breaks its text here and draws each line as it was
-//! broken, so that the lines on the screen are the lines it counted. Text left to
-//! the renderer to break may break a word earlier or later where a line is within a
-//! unit or two of full.
+//! broken, so that the lines on the screen are the lines it counted. A renderer
+//! that breaks text itself measures it its own way, so its breaks need not be
+//! these.
 //!
 //! Which typeface, weight and size each piece of text is set in, the margins, and
 //! what a game does with the lines it gets (leaving sentences off, keeping two words
 //! on a last line) stay with the game.
 //!
-//! The widths are read from the file alone. The tests here hold what follows from
-//! that whatever the file says: words are as wide as their parts, a size twice as
-//! large sets them twice as wide, kerning sets a kerned pair closer, and a file
-//! that is no typeface gives no width. They do not hold that the widths match
-//! the letters a renderer draws, nor the weight axis of a variable typeface,
-//! since the test typeface has none: each game's own captures hold that.
+//! The widths are read from the file alone, with `swash`. The tests here hold what
+//! follows from that whatever the file says: words are as wide as their parts, a
+//! size twice as large sets them twice as wide, shaping sets a kerned pair closer,
+//! letter spacing adds to each letter, and a file that is no typeface gives no
+//! width. No test checks a width against a value measured another way. Nor do they
+//! hold that the widths match the letters a renderer draws, which shapes text with
+//! its own shaper, or the weight axis of a variable typeface, since the test
+//! typeface has none.
 
 use swash::{FontRef, shape::ShapeContext};
 
@@ -62,10 +64,9 @@ impl Setting<'_> {
         across / units_per_em * self.size
     }
 
-    /// How wide these words are on one line when shaped, as Bevy's text sets
-    /// them: the widths the file gives its letters, with the kerning it holds
-    /// between them, at this weight and size, and `letter_spacing` after each
-    /// letter. Spacing below zero sets the letters tighter. A file that is no
+    /// How wide these words are on one line when `swash` shapes them: the widths
+    /// the file gives its letters, with the kerning it holds between them, at this
+    /// weight and size, and `letter_spacing` after each letter. Spacing below zero sets the letters tighter. A file that is no
     /// typeface gives no width.
     #[must_use]
     pub fn shaped_width(&self, words: &str, letter_spacing: f32) -> f32 {

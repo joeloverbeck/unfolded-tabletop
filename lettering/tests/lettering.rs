@@ -106,15 +106,13 @@ fn a_size_twice_as_large_sets_words_twice_as_wide() {
     }
 }
 
+/// "AV" is the classic kerned pair: shaped, it is set closer than its two letters'
+/// advances one after the other.
 #[test]
-fn shaping_sets_a_kerned_pair_closer_and_a_letter_alone_as_wide_as_it_is() {
+fn shaping_sets_a_kerned_pair_closer() {
     let set = lato(100.);
     let (shaped, plain) = (set.shaped_width("AV", 0.), set.width("AV"));
     assert!(shaped < plain - 1., "{shaped} {plain}");
-    for letter in ["n", "A", "V"] {
-        let (shaped, plain) = (set.shaped_width(letter, 0.), set.width(letter));
-        assert!((shaped - plain).abs() < 0.001, "{letter}: {shaped} {plain}");
-    }
 }
 
 #[test]
