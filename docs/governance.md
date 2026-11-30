@@ -42,12 +42,29 @@ On 2026-11-27 the owner accepted an EVID-6 extension for Baseball Highlights Unf
 
 For each extraction, identify the actual consuming paths, keep each game's policy in its adapter, verify every affected application and preserve a coordinated rollback. Merge the shared and affected consumer PRs and pull their main branches before dependent Baseball implementation. Reassess after two active hours per extraction, when another game adopts the mechanism, if the second real consumer disappears, or before general publication. Each migration still needs its own evidence and acceptance.
 
+## Between Tides extension
+
+On 2026-11-30 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2` for Between Tides, a sixth game. It does not edit the constitution. Its authoritative text is in that private repository; this is its record here, carried by the first extraction made under it, `card_pile`. It is also the reassessment of the Baseball Highlights extension that a further game calls for.
+
+| Field | Accepted boundary |
+| --- | --- |
+| Exact rule | `EVID-6`: three materially different real cases and an independent holdout before cross-product adoption |
+| Scope | Concrete mechanisms, not specific to any game, owned in `unfolded-tabletop` and really used by Between Tides and by at least one existing Unfolded game |
+| Reason | Duplicating mechanisms or inventing nominal consumers would defeat the reuse the owner wants |
+| Accepted risk | Two consumers can share an unnoticed assumption; a later case may force an interface change or a reversal |
+| Required evidence | A real path in each consuming application, each repository's own checks, game policy kept in adapters, and a coordinated rollback |
+| Appetite | Two active hours per extraction attempt, then reassess |
+| Ends | For a given mechanism: a seventh game, publication to crates.io or a promise of general reuse, or loss of its second real consumer |
+
+It makes no claim of general framework fitness, and it does not cover a mechanism only Between Tides uses.
+
 ## Which boundary covers each mechanism
 
 | Mechanism | Boundary | Record |
 | --- | --- | --- |
 | `unfolded-assets`, `card`, `token`, `loading`, the `wgpu-hal` patch | Two-consumer specialization | [Netrunner #1](https://github.com/joeloverbeck/netrunner-unfolded/issues/1) |
 | `card::pile` | Two-consumer specialization | #92, [Cuba Libre #140](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/140) |
+| `card_pile` | Between Tides extension, for Arkham's decks and Netrunner's board piles, from which it was lifted, and Between Tides' deck and Wave, a face-down pile whose top card lies face up | #123 |
 | `card::face_with_corners`, `card::pile_with_corners` | Cuba Libre extension, under the 2026-11-22 reading of a consumer ticketed in an active, owner-approved spec. Neither Arkham nor Netrunner calls them, and Cuba Libre does not use them yet: its consumer is the card tray, ticket [#143](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/143) of its spec [#137](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/137), not yet built. If #137 ends without #143 using them, they are removed | #92, [Cuba Libre #140](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/140) |
 | `unfolded-record-replacement` | Two-consumer specialization; also the Cuba Libre extension, since Cuba Libre saves through it beside Arkham and Netrunner | [Netrunner #9](https://github.com/joeloverbeck/netrunner-unfolded/issues/9), #13, #36 |
 | `camera` | Two-consumer specialization; also the Cuba Libre extension, since Cuba Libre moves its camera through it beside Arkham and Netrunner | [Netrunner #11](https://github.com/joeloverbeck/netrunner-unfolded/issues/11), #37 |
