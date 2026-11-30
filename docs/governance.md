@@ -61,6 +61,7 @@ For each extraction, identify the actual consuming paths, keep each game's polic
 | `slab` | Third-consumer waiver | #89 |
 | `seat`, `unfolded-seat-protocol` | Third-consumer waiver, read on 2026-11-13 as covering the seat as one mechanism | this file, #34 |
 | `unfolded-hover` | Cuba Libre extension | #18 |
+| `unfolded-lettering` | Cuba Libre extension, which the owner [activated](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/335#issuecomment-7278045710) for this extraction on 2026-11-30. Its consumers are mudsong, whose own measuring and breaking it replaces, and the result lines of Cuba Libre's popover for *The Twelve*, ticket [#335](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/335); neither calls it at this revision. If #335 ends without Cuba Libre using it, it moves back to mudsong | #119 |
 | `Hover::dismiss` and `Hover::rearm` | Baseball Highlights extension for dismissal shared by Cuba Libre’s card tags and the planned manager review in Baseball Highlights | [Baseball Highlights #29](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/29) |
 | `unfolded-seat-client` | Cuba Libre extension | #17, [Arkham #241](https://github.com/joeloverbeck/arkham-unfolded/issues/241) |
 | `label_anchor` | Cuba Libre extension, beside the two-consumer specialization | #35 |
