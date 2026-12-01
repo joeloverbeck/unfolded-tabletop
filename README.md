@@ -9,7 +9,8 @@ Unfolded.
 This is a bounded candidate with real consumers, not a general tabletop framework.
 It makes no promise of general reuse or API stability, and it is not published to
 crates.io. Its current consumers are Arkham Unfolded, Netrunner Unfolded, Cuba
-Libre Unfolded, and two private repositories, `mudsong` and Between Tides.
+Libre Unfolded, Baseball Highlights Unfolded, and two private repositories,
+`mudsong` and Between Tides.
 `GLOSSARY.md` defines the terms used here.
 
 ## Mechanisms
@@ -31,6 +32,7 @@ Libre Unfolded, and two private repositories, `mudsong` and Between Tides.
 | `unfolded-tabletop::card_marks`, feature `render` | Marks on a card for the pointer on it and for legal to choose: when each shows and how opaque, from picking's hover and the game's flag | Bevy 0.20.0 |
 | `unfolded-tabletop::card_motion`, feature `render` | A card's movement to a resting pose, with lift and turn, at a time the game supplies | Bevy 0.20.0 |
 | `unfolded-tabletop::card_pile`, feature `render` | A pile of cards with its top card's face lying on it: both meshes and where each lies | Bevy 0.20.0 |
+| `unfolded-tabletop::card_queue`, feature `render` | Card moves queued to play one after another, skipped to the end at once, and a report of when the table has settled | Bevy 0.20.0 |
 | `unfolded-tabletop::card_shuffle`, feature `render` | Face-down packets that split, interleave, square and settle at the game's presentation time | Bevy 0.20.0 |
 | `unfolded-tabletop::token`, feature `render` | Solid token bodies with a textured face | Bevy 0.20.0 |
 | `unfolded-tabletop::slab`, feature `render` | Solid slabs with an outward picture face on each side | Bevy 0.20.0 |
