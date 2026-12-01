@@ -7,6 +7,11 @@
 //! that breaks text itself measures it its own way, so its breaks need not be
 //! these.
 //!
+//! [`broken`] breaks lines at spaces. A game that also breaks a compound after its
+//! hyphen, or that measures a line by what comes before it, splits its text into
+//! [`pieces`], fills them into lines with [`filled`] and writes each line with
+//! [`line`](fn@line).
+//!
 //! Which typeface, weight and size each piece of text is set in, the margins, and
 //! what a game does with the lines it gets (leaving sentences off, keeping two words
 //! on a last line) stay with the game.
@@ -20,6 +25,7 @@
 //! its own shaper, or the weight axis of a variable typeface, since the test
 //! typeface has none.
 
+use std::ops::Range;
 use swash::{FontRef, shape::ShapeContext};
 
 /// A typeface file set at one weight and size.
@@ -107,21 +113,12 @@ pub fn broken(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
-    // Spaces since the last word, which join it to the next one on its line.
-    let mut spaces = 0;
-    for (i, word) in words.split(' ').enumerate() {
-        if i > 0 {
-            spaces += 1;
-        }
-        if word.is_empty() {
-            continue;
-        }
+    for Piece { text: word, spaces } in spaced(words) {
         let longer = if line.is_empty() {
             word.to_owned()
         } else {
             format!("{line}{}{word}", " ".repeat(spaces))
         };
-        spaces = 0;
         if line.is_empty() || width(&longer) <= between(lines.len()) {
             line = longer;
         } else {
@@ -132,4 +129,117 @@ pub fn broken(
         lines.push(line);
     }
     lines
+}
+
+/// A piece of text that no line breaks inside, with the spaces before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece<'a> {
+    /// Its letters: a word, or the part of a compound up to and with its hyphen.
+    pub text: &'a str,
+    /// The spaces between it and the piece before it: none after a compound's
+    /// hyphen. The first piece of a text counts the spaces the text starts with.
+    pub spaces: usize,
+}
+
+/// The pieces of `words` that a line may end between: at a space, as [`broken`]
+/// splits words, and after a hyphen-minus that joins a letter or a digit to a letter
+/// inside a word, where Unicode's line breaking (UAX #14) lets a compound break
+/// ("well-" | "known"). No piece ends at a hyphen that starts a word, ends one or
+/// comes before a digit, such as the sign of "-24" or the range "16-20", nor at any
+/// other dash. A no-break space (U+00A0) is no space here, so the words it joins are
+/// one piece. Text of no words gives no pieces.
+#[must_use]
+pub fn pieces(words: &str) -> Vec<Piece<'_>> {
+    (spaced(words).into_iter())
+        .flat_map(|word| {
+            (compound(word.text).into_iter().enumerate()).map(move |(i, part)| Piece {
+                text: part,
+                spaces: if i == 0 { word.spaces } else { 0 },
+            })
+        })
+        .collect()
+}
+
+/// `pieces` on one line: each after the first behind its spaces.
+#[must_use]
+pub fn line(pieces: &[Piece<'_>]) -> String {
+    let mut line = String::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        if i > 0 {
+            line.push_str(&" ".repeat(piece.spaces));
+        }
+        line.push_str(piece.text);
+    }
+    line
+}
+
+/// `count` things that no line breaks inside, numbered 0 to `count - 1` in the order
+/// they are written, filled into lines as [`broken`] fills words. They are the
+/// [`pieces`] of a text, or runs of its pieces that a game holds together, such as a
+/// citation, so `count` is how many of those there are. Line `n` (counted from 0) is
+/// the range of their numbers it holds: as many as fit within `between(n)` by
+/// `width`, and one wider than its line by itself on a line of its own. A `count` of
+/// 0 gives no lines.
+///
+/// `width` is given the range of numbers a line would hold rather than its letters,
+/// so a game can measure a line by what comes before it as well as by what it holds,
+/// such as a name it writes out only where the name is first mentioned. It is asked
+/// only of ranges of two or more.
+pub fn filled(
+    count: usize,
+    between: impl Fn(usize) -> f32,
+    width: impl Fn(Range<usize>) -> f32,
+) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for end in 2..=count {
+        if width(start..end) > between(lines.len()) {
+            lines.push(start..end - 1);
+            start = end - 1;
+        }
+    }
+    if start < count {
+        lines.push(start..count);
+    }
+    lines
+}
+
+/// `words` split at each space alone, each word with the spaces before it, which
+/// join it to the word before on one line: the words of [`broken`] and of [`pieces`].
+fn spaced(words: &str) -> Vec<Piece<'_>> {
+    let mut split = Vec::new();
+    // Spaces since the last word, which join it to the next one on its line.
+    let mut spaces = 0;
+    for (i, word) in words.split(' ').enumerate() {
+        if i > 0 {
+            spaces += 1;
+        }
+        if !word.is_empty() {
+            split.push(Piece { text: word, spaces });
+            spaces = 0;
+        }
+    }
+    split
+}
+
+/// `word` in the parts a line may break between: after each hyphen-minus that joins
+/// a letter or a digit to a letter.
+fn compound(word: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut previous: Option<char> = None;
+    let mut letters = word.char_indices().peekable();
+    while let Some((i, letter)) = letters.next() {
+        let next = letters.peek().map(|&(_, next)| next);
+        if letter == '-'
+            && previous.is_some_and(char::is_alphanumeric)
+            && next.is_some_and(char::is_alphabetic)
+        {
+            parts.push(&word[start..=i]);
+            start = i + 1;
+        }
+        previous = Some(letter);
+    }
+    parts.push(&word[start..]);
+    parts
 }

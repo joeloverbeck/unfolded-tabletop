@@ -1,7 +1,8 @@
 //! Lines broken by a width counted by hand, and widths read from Lato Regular,
 //! held to what follows from the file whatever it says.
 
-use unfolded_lettering::{Setting, broken};
+use std::ops::Range;
+use unfolded_lettering::{Setting, broken, filled, line, pieces};
 
 /// Lato Regular 2.015, as Cuba Libre Unfolded ships it (OFL; `fonts/FONT-NOTICE.txt`).
 const LATO: &[u8] = include_bytes!("fonts/Lato-Regular.ttf");
@@ -75,6 +76,109 @@ fn spaces_between_words_on_a_line_are_kept_and_dropped_where_it_breaks() {
 fn text_of_no_words_gives_no_lines() {
     assert!(broken("", |_| 10., characters).is_empty());
     assert!(broken("   ", |_| 10., characters).is_empty());
+}
+
+/// `pieces` as (text, spaces) pairs, to compare with a list written by hand.
+fn split(words: &str) -> Vec<(&str, usize)> {
+    pieces(words)
+        .into_iter()
+        .map(|piece| (piece.text, piece.spaces))
+        .collect()
+}
+
+#[test]
+fn a_compound_is_in_pieces_after_each_hyphen_between_letters() {
+    assert_eq!(
+        split("the well-known cat"),
+        [("the", 0), ("well-", 1), ("known", 0), ("cat", 1)]
+    );
+    assert_eq!(split("a-b-c"), [("a-", 0), ("b-", 0), ("c", 0)]);
+    // A digit before the hyphen joins too.
+    assert_eq!(split("3-way"), [("3-", 0), ("way", 0)]);
+    // A run of spaces is counted, and the spaces after the last word dropped.
+    assert_eq!(split("Two  ends  "), [("Two", 0), ("ends", 2)]);
+    assert_eq!(split("  ab"), [("ab", 2)]);
+    assert!(split("").is_empty());
+    assert!(split("   ").is_empty());
+}
+
+/// A sign, a range, a hyphen at either end of a word or beside another, and other
+/// dashes are no place to break inside a word.
+#[test]
+fn no_piece_ends_at_a_sign_a_range_an_end_or_another_dash() {
+    for whole in [
+        "-24", "16-20", "x-1", "well-", "-", "--", "a--b", "a—b", "a–b", "a‐b",
+    ] {
+        assert_eq!(split(whole), [(whole, 0)]);
+    }
+    // A hyphen that starts a word, before a letter, stays with the letters after
+    // it; a later hyphen in the same word between letters still breaks.
+    assert_eq!(split("-abc"), [("-abc", 0)]);
+    assert_eq!(split("x -abc"), [("x", 0), ("-abc", 1)]);
+    assert_eq!(split("-abc-def"), [("-abc-", 0), ("def", 0)]);
+}
+
+#[test]
+fn a_no_break_space_holds_two_words_in_one_piece() {
+    assert_eq!(split("ab\u{a0}cd ef"), [("ab\u{a0}cd", 0), ("ef", 1)]);
+    // A compound after it still breaks.
+    assert_eq!(split("ab\u{a0}cd-ef"), [("ab\u{a0}cd-", 0), ("ef", 0)]);
+}
+
+#[test]
+fn a_line_of_pieces_keeps_the_spaces_between_them() {
+    let all = pieces("  here  ·  well-known");
+    assert_eq!(line(&all), "here  ·  well-known");
+    assert_eq!(line(&all[1..3]), "·  well-");
+    assert_eq!(line(&[]), "");
+}
+
+#[test]
+fn pieces_fill_each_line_as_far_as_they_fit() {
+    let words = pieces("the well-known cat");
+    let width = |span: Range<usize>| characters(&line(&words[span]));
+    let lines = |room: f32| -> Vec<String> {
+        (filled(words.len(), |_| room, width).into_iter())
+            .map(|span| line(&words[span]))
+            .collect()
+    };
+    // "the well-known" is 14 characters and fits 14 exactly.
+    assert_eq!(lines(14.), ["the well-known", "cat"]);
+    // "the well-" is 9 and fits 13; "the well-known" does not, so the line ends
+    // after the hyphen, with no space before "known".
+    assert_eq!(lines(13.), ["the well-", "known cat"]);
+    assert_eq!(lines(8.), ["the", "well-", "known", "cat"]);
+    // A piece wider than its line stands alone.
+    assert_eq!(filled(words.len(), |_| 0., width), [0..1, 1..2, 2..3, 3..4]);
+    assert!(filled(0, |_| 10., |_| 0.).is_empty());
+    let one = filled(1, |_| 0., |_| 99.);
+    assert_eq!((one.len(), one[0].clone()), (1, 0..1));
+}
+
+#[test]
+fn a_no_break_space_holds_two_words_on_one_line() {
+    let words = pieces("ab\u{a0}cd ef");
+    let width = |span: Range<usize>| characters(&line(&words[span]));
+    assert_eq!(filled(words.len(), |_| 2., width), [0..1, 1..2]);
+}
+
+/// A line can be measured by what comes before it: here the text's first piece is
+/// four characters wider at the start of a line, as a game may write a name out only
+/// where it is first mentioned.
+#[test]
+fn a_line_is_measured_by_the_pieces_it_would_hold() {
+    let words = pieces("Cuba Cuba Cuba");
+    let width = |span: Range<usize>| {
+        assert!(span.len() >= 2, "{span:?}");
+        let named = if span.start == 0 { 4. } else { 0. };
+        characters(&line(&words[span])) + named
+    };
+    // "Cuba Cuba" is 9 characters: 13 from the start, so the first line holds one
+    // piece; 9 after it, so the second holds two.
+    assert_eq!(filled(words.len(), |_| 9., width), [0..1, 1..3]);
+    // Each line's own margins still count.
+    let between = |n: usize| if n == 0 { 13. } else { 4. };
+    assert_eq!(filled(words.len(), between, width), [0..2, 2..3]);
 }
 
 #[test]
