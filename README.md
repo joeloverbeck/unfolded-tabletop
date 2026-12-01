@@ -28,6 +28,7 @@ Libre Unfolded, and two private repositories, `mudsong` and Between Tides.
 | `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | Bevy 0.20.0 |
 | `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | Bevy 0.20.0 |
 | `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | Bevy 0.20.0 |
+| `unfolded-tabletop::card_marks`, feature `render` | Marks on a card for the pointer on it and for legal to choose: when each shows and how opaque, from picking's hover and the game's flag | Bevy 0.20.0 |
 | `unfolded-tabletop::card_motion`, feature `render` | A card's movement to a resting pose, with lift and turn, at a time the game supplies | Bevy 0.20.0 |
 | `unfolded-tabletop::card_pile`, feature `render` | A pile of cards with its top card's face lying on it: both meshes and where each lies | Bevy 0.20.0 |
 | `unfolded-tabletop::card_shuffle`, feature `render` | Face-down packets that split, interleave, square and settle at the game's presentation time | Bevy 0.20.0 |
