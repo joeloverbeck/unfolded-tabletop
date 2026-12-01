@@ -105,4 +105,11 @@ Otherwise, bring in the current consumer base, review the delta, and rerun the a
 - **Work-item limit:** set by the owner's newest ruling on its limit issue. Each adoption of a change from this repository needs a slot of its own: read that ruling before opening anything there.
 - **Card motion:** its cards move on its fixed screen and turn there and in its scene by narrowing, with its own easing and staging, so it does not use `card_motion` (Cuba Libre #141).
 
-Keep this public file to what kind of change each game needs. Leave out mudsong's paths, identifiers and content.
+## Between Tides (private)
+
+- **Verify:** `cargo xtask verify`, its one check, which must pass on the new pin.
+- **Merge:** each piece of work reaches its main through its own pull request once its check passes on the exact head and the owner has chosen everything a player sees in it. An extraction's issue there links each pull request here and in the games it migrates, and records the new revision and the rollback, which is reverting the pins.
+- **Pins:** every package from this repository and the `wgpu-hal` patch come from one revision, moved together.
+- **Work-item limit:** set by the owner for each run of its work.
+
+Keep this public file to what kind of change each game needs. Leave out mudsong's and Between Tides' paths, identifiers and content.
