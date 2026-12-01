@@ -111,6 +111,11 @@ fn no_piece_ends_at_a_sign_a_range_an_end_or_another_dash() {
     ] {
         assert_eq!(split(whole), [(whole, 0)]);
     }
+    // A hyphen that starts a word, before a letter, stays with the letters after
+    // it; a later hyphen in the same word between letters still breaks.
+    assert_eq!(split("-abc"), [("-abc", 0)]);
+    assert_eq!(split("x -abc"), [("x", 0), ("-abc", 1)]);
+    assert_eq!(split("-abc-def"), [("-abc-", 0), ("def", 0)]);
 }
 
 #[test]

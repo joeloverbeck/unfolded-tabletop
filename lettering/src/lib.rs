@@ -113,21 +113,12 @@ pub fn broken(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
-    // Spaces since the last word, which join it to the next one on its line.
-    let mut spaces = 0;
-    for (i, word) in words.split(' ').enumerate() {
-        if i > 0 {
-            spaces += 1;
-        }
-        if word.is_empty() {
-            continue;
-        }
+    for Piece { text: word, spaces } in spaced(words) {
         let longer = if line.is_empty() {
             word.to_owned()
         } else {
             format!("{line}{}{word}", " ".repeat(spaces))
         };
-        spaces = 0;
         if line.is_empty() || width(&longer) <= between(lines.len()) {
             line = longer;
         } else {
@@ -182,15 +173,18 @@ pub fn line(pieces: &[Piece<'_>]) -> String {
     line
 }
 
-/// `count` pieces, one after another, filled into lines as [`broken`] fills words:
-/// line `n` (counted from 0) is the range of pieces it holds, as many as fit within
-/// `between(n)` by `width`, and a piece wider than its line by itself on a line of
-/// its own. No pieces give no lines.
+/// `count` things that no line breaks inside, numbered 0 to `count - 1` in the order
+/// they are written, filled into lines as [`broken`] fills words. They are the
+/// [`pieces`] of a text, or runs of its pieces that a game holds together, such as a
+/// citation, so `count` is how many of those there are. Line `n` (counted from 0) is
+/// the range of their numbers it holds: as many as fit within `between(n)` by
+/// `width`, and one wider than its line by itself on a line of its own. A `count` of
+/// 0 gives no lines.
 ///
-/// `width` is given the range of pieces a line would hold rather than its letters,
+/// `width` is given the range of numbers a line would hold rather than its letters,
 /// so a game can measure a line by what comes before it as well as by what it holds,
 /// such as a name it writes out only where the name is first mentioned. It is asked
-/// only of ranges of two pieces or more.
+/// only of ranges of two or more.
 pub fn filled(
     count: usize,
     between: impl Fn(usize) -> f32,
@@ -210,7 +204,8 @@ pub fn filled(
     lines
 }
 
-/// `words` split at each space alone, each word with the spaces before it.
+/// `words` split at each space alone, each word with the spaces before it, which
+/// join it to the word before on one line: the words of [`broken`] and of [`pieces`].
 fn spaced(words: &str) -> Vec<Piece<'_>> {
     let mut split = Vec::new();
     // Spaces since the last word, which join it to the next one on its line.
