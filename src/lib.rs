@@ -20,6 +20,8 @@ pub mod card_motion;
 #[cfg(feature = "render")]
 pub mod card_pile;
 #[cfg(feature = "render")]
+pub mod card_queue;
+#[cfg(feature = "render")]
 pub mod card_shuffle;
 #[cfg(feature = "render")]
 pub mod label_anchor;
