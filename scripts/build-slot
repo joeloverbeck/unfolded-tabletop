@@ -6,40 +6,59 @@
 # after another, holds less and does not hold the slot (#83 retro). Run it before
 # each heavy command: `scripts/build-slot -- <command>`. It reports queue and command
 # time separately and returns the command's exit status. It reports the holder when
-# it starts waiting and again every five minutes. For a scope, it also names the
-# executable of its largest resident process when available. Without arguments
-# it only waits.
+# it starts waiting and again every five minutes. It names the largest resident
+# process in a scope or descendant of Cargo when available. Run `scripts/build-slot
+# --status` for one read of the same thresholds without waiting. Without
+# arguments it only waits.
 set -euo pipefail
 
-if (($#)); then
+status_only=false
+if [[ $# == 1 && $1 == --status ]]; then
+  status_only=true
+  shift
+elif (($#)); then
   if [[ $1 != -- ]] || (($# < 2)); then
-    echo 'usage: scripts/build-slot [-- <command> [<argument>...]]' >&2
+    echo 'usage: scripts/build-slot [--status | -- <command> [<argument>...]]' >&2
     exit 2
   fi
   shift
 fi
 
 scopes=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice
+cargo_threshold_kib=$((512 * 1024))
+scope_threshold_bytes=$((2 * 1024 ** 3))
 holder=
 holder_scope=
+holder_child=
 
-# Resident memory, in KiB, of process $1 and every process below it.
-tree_rss() {
+# Resident memory in KiB for the tree and the PID of its largest child.
+cargo_tree() {
   ps -e -o pid=,ppid=,rss= | awk -v root="$1" '
     { parent[$1] = $2; rss[$1] = $3 }
     END {
       for (p in rss) {
         q = p
         while (q != root && q in parent && q > 1) q = parent[q]
-        if (q == root) total += rss[p]
+        if (q != root) continue
+        total += rss[p]
+        if (p != root && rss[p] > largest) {
+          largest = rss[p]
+          child = p
+        }
       }
-      print total + 0
+      printf "%.0f %.0f\n", total, child
     }'
+}
+
+process_workload() {
+  local executable
+  executable=$(readlink "/proc/$1/exe" 2>/dev/null) || return 0
+  printf ' [exe %q]' "${executable##*/}"
 }
 
 # Inspect only the scope's members and print the executable basename.
 scope_workload() {
-  local scope=$1 pid executable
+  local scope=$1 pid
   local IFS=,
   local -a members=()
   mapfile -t members 2>/dev/null < "$scope/cgroup.procs" || return 0
@@ -47,31 +66,52 @@ scope_workload() {
   pid=$(ps -p "${members[*]}" -o pid=,rss= 2>/dev/null |
     awk '$2 > rss { pid = $1; rss = $2 } END { if (pid) print pid }') || return 0
   [[ -n $pid ]] || return 0
-  executable=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 0
-  printf ' [exe %q]' "${executable##*/}"
+  process_workload "$pid"
 }
 
 busy() {
-  local pid kib scope
+  local pid kib child scope bytes checkout
   holder_scope=
+  holder_child=
   # By name: `pgrep -f` would match this script's own command line.
   for pid in $(pgrep -x cargo || true); do
-    kib=$(tree_rss "$pid")
-    if ((kib >= 512 * 1024)); then
-      holder="cargo in $(readlink "/proc/$pid/cwd" 2>/dev/null || echo "process $pid"), $((kib / 1024)) MB"
+    read -r kib child < <(cargo_tree "$pid") || continue
+    if ((kib >= cargo_threshold_kib)); then
+      checkout=$(readlink "/proc/$pid/cwd" 2>/dev/null || printf 'unknown checkout')
+      holder="cargo PID $pid in $checkout ($((kib / 1024)) MiB tree RSS, $((cargo_threshold_kib / 1024)) MiB threshold)"
+      if ((child)); then holder_child=$child; fi
       return 0
     fi
   done
   for scope in "$scopes"/run-*.scope; do
     [[ -r $scope/memory.current ]] || continue
-    if (($(<"$scope/memory.current") >= 2 * 1024 ** 3)); then
-      holder="${scope##*/}, $(($(<"$scope/memory.current") / 1024 ** 2)) MB"
+    read -r bytes 2>/dev/null < "$scope/memory.current" || continue
+    if ((bytes >= scope_threshold_bytes)); then
+      holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB scope memory, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
       holder_scope=$scope
       return 0
     fi
   done
   return 1
 }
+
+describe_holder() {
+  printf '%s' "$holder"
+  if [[ -n "$holder_scope" ]]; then
+    scope_workload "$holder_scope"
+  elif [[ -n "$holder_child" ]]; then
+    process_workload "$holder_child"
+  fi
+}
+
+if "$status_only"; then
+  if busy; then
+    printf 'build-slot: busy with %s\n' "$(describe_holder)"
+  else
+    printf 'build-slot: quiet at this sample. Admission requires a 30-second quiet window.\n'
+  fi
+  exit 0
+fi
 
 quiet=0
 told=-300
@@ -81,11 +121,7 @@ while ((quiet < 3)); do
   if busy; then
     quiet=0
     if ((waited - told >= 300)); then
-      workload=
-      if [[ -n $holder_scope ]]; then
-        workload=$(scope_workload "$holder_scope")
-      fi
-      printf 'build-slot: waited %ss so far for %s%s\n' "$waited" "$holder" "$workload" >&2
+      printf 'build-slot: waited %ss so far for %s\n' "$waited" "$(describe_holder)" >&2
       told=$waited
     fi
   else
