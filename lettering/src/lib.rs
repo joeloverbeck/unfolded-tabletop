@@ -112,7 +112,7 @@ pub fn broken(
     width: impl Fn(&str) -> f32,
 ) -> Vec<String> {
     fit_lines(
-        spaced(words),
+        word_spans(words),
         |span, n| width(&words[span]) <= between(n),
         |span| words[span].to_owned(),
     )
@@ -138,7 +138,7 @@ pub struct Piece<'a> {
 #[must_use]
 pub fn pieces(words: &str) -> Vec<Piece<'_>> {
     let mut previous_end = 0;
-    spaced(words)
+    word_spans(words)
         .flat_map(|span| {
             let spaces = span.start - previous_end;
             previous_end = span.end;
@@ -214,7 +214,7 @@ fn fit_lines<Line>(
 }
 
 /// Byte ranges of the words, leaving the ASCII spaces between them in the input.
-fn spaced(words: &str) -> impl Iterator<Item = Range<usize>> {
+fn word_spans(words: &str) -> impl Iterator<Item = Range<usize>> {
     let mut offset = 0;
     words.split(' ').filter_map(move |word| {
         let start = offset;
