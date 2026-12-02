@@ -21,6 +21,7 @@ use unfolded_seat_client::{
     Ended,
     hosting::{Gone, Kept, Next, Unkept, keep_running},
 };
+use unfolded_seat_protocol::Status;
 
 /// A stand-in seat: each connection's one request is answered with the next line, and
 /// after the last its socket is removed. An empty line closes the connection unanswered.
@@ -177,7 +178,11 @@ fn a_pause_is_cut_at_the_time() {
 
 #[test]
 fn a_seat_that_goes_away_is_told_by_how_it_went() {
-    for last in ["", r#"{"status":"bye"}"#, r#"{"status":"exited"}"#] {
+    for (last, expected) in [
+        ("", None),
+        (r#"{"status":"bye"}"#, Some(Status::Bye)),
+        (r#"{"status":"exited"}"#, Some(Status::Exited)),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("seat.sock");
         let listener = UnixListener::bind(&socket).unwrap();
@@ -197,26 +202,43 @@ fn a_seat_that_goes_away_is_told_by_how_it_went() {
         let Ok(Kept::Gone(Gone::Ended(ended))) = kept else {
             panic!("{kept:?}");
         };
-        assert_eq!(matches!(ended, Ended::Unanswered), last.is_empty());
-        assert_eq!(matches!(ended, Ended::Session(_)), !last.is_empty());
+        match (ended, expected) {
+            (Ended::Unanswered, None) => {}
+            (Ended::Session(status), Some(expected)) => assert_eq!(status, expected),
+            (ended, expected) => panic!("expected {expected:?}, got {ended:?}"),
+        }
     }
 
-    // Nothing listens, from the start or once it is gone.
-    let seat = seat(&[r#"{"status":"observed","revision":3}"#]);
-    let socket = seat.socket.clone();
-    let (gone, seen) = kept(&socket, 9);
-    assert!(
-        matches!(gone, Ok(Kept::Gone(Gone::NotListening(_)))),
-        "{gone:?}"
-    );
-    assert_eq!(seen, [3]);
-    seat.received.join().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("seat.sock");
     let (gone, seen) = kept(&socket, 9);
     assert!(
         matches!(gone, Ok(Kept::Gone(Gone::NotListening(_)))),
         "{gone:?}"
     );
     assert!(seen.is_empty());
+
+    let listener = UnixListener::bind(&socket).unwrap();
+    let answering = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        BufReader::new(&stream).read_line(&mut request).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&request).unwrap(),
+            json!({"op": "observe"}),
+        );
+        // The observation releases the client to settle, so close the listener first.
+        drop(listener);
+        writeln!(&stream, r#"{{"status":"observed","revision":3}}"#).unwrap();
+    });
+
+    let (gone, seen) = kept(&socket, 9);
+    assert!(
+        matches!(gone, Ok(Kept::Gone(Gone::NotListening(_)))),
+        "{gone:?}"
+    );
+    assert_eq!(seen, [3]);
+    answering.join().unwrap();
 }
 
 #[test]
