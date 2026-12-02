@@ -6,6 +6,22 @@ Run `scripts/check` from a clean clone before publication. CI runs the same entr
 
 These checks do not replace any consumer's own: assets, GPU, native acceptance, a real render through the seat, and saved-game continuity stay with each consumer (`docs/agents/consumers.md`).
 
+## Record a check
+
+Run the recorder from the checkout being tested. Choose an existing evidence
+directory outside the worktree and a fresh name for each attempt. For example,
+with `evidence_dir` set to that directory, record a full check as follows.
+
+```sh
+cargo run --locked -p unfolded-dev-tools --bin unfolded-dev-tools -- \
+  record-check --output-dir "$evidence_dir/full" -- sh -c 'git rev-parse HEAD && exec scripts/check'
+```
+
+When a build slot or memory scope is required, run the command in that
+environment. The recorder writes the command's output to `check.log` and its
+arguments, source fingerprints and terminal outcome to `run.json`. Check the
+record for `finished` and the expected exit code before citing the result.
+
 ## Run a disposable probe with a game's dependencies
 
 Add a Cargo example in a temporary copy of the consumer at the revision under review. Building there uses the game's lockfile, workspace patches and features. For example, run this from the root of a Cuba Libre checkout to exercise the mesh-picking dependency its table enables.

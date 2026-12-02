@@ -1,9 +1,7 @@
-//! The shared commands exercised through `run_cli`, each invocation in a dedicated
-//! process as consumers run them. This executable is its own harness: started with
-//! `--run-cli` it is the command line, and with a fixture argument it is the child a
-//! recorded check runs. No consumer binary, compiler or sibling checkout is needed.
+//! Exercise the shipped CLI in dedicated processes. This executable is the test
+//! harness and serves as the child a recorded check runs.
 
-use std::{env, ffi::OsString, process::ExitCode, sync::Mutex, thread};
+use std::{env, process::ExitCode, sync::Mutex, thread};
 
 /// One named case per function, so a reported name cannot drift from its function.
 macro_rules! cases {
@@ -23,10 +21,6 @@ pub type Case = (&'static str, fn());
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     match args.next() {
-        Some(mode) if mode == support::RUN_CLI => {
-            let argv = std::iter::once(OsString::from("unfolded-dev-tools")).chain(args);
-            return ExitCode::from(unfolded_dev_tools::run_cli(argv));
-        }
         Some(mode) if mode == fixture::RECORD_CHECK => return fixture::record_check(args),
         Some(mode) if mode == fixture::DESCENDANT => fixture::descendant(),
         _ => {}

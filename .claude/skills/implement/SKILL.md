@@ -36,7 +36,10 @@ unless the game's entry point creates its own scope. From the consumer
 worktree, run each heavy command through the shared checkout's
 `scripts/build-slot -- <command>`. During a wait, run
 `scripts/build-slot --status` in the same execution context so it can see
-the same processes and scopes.
+the same processes and scopes. If the cold `unfolded-lettering` test from #137
+queues again, record the peak sampled Cargo process-tree RSS and the fresh
+scope's `memory.peak` during that run. Compare them with the build-slot
+thresholds before proposing a change to that command's admission.
 
 Run one recorded check command per game, in sequence. Keep its revision,
 command, log and terminal result before starting the next. Report each result
@@ -58,9 +61,10 @@ Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
 Run typechecking and focused tests during implementation.
 
-Run each acceptance probe in a separate invocation. Keep its command, tested
-revision, output and terminal exit status together in a fresh record. Before
-publishing, verify each required check against its own completed record. Point
+For this repository, use the [check recorder](../../../docs/testing.md#record-a-check)
+for local checks and probes. Run each acceptance probe in a separate invocation.
+Keep its command, tested revision, output and terminal exit status together in
+a fresh record. Before publishing, verify each required check against its own completed record. Point
 reviewers to the attempt that verifies the criterion.
 
 Before writing a pull request's Evidence section, confirm each test it cites: it shows as `ok`, not `ignored`, in the log it cites, and it constructs the component the change touches (grep the test for it). A test that passes without reaching the changed path is not evidence for it; name what does reach the path, or write a test that does.
@@ -87,3 +91,7 @@ Before merging, recheck the live base, the exact reviewed head and the
 repository's delivery gates. An owner decision to proceed without a hosted
 result leaves GitHub-enforced rules in effect. For this repository, merge with
 `gh pr merge <n> --merge --match-head-commit <sha>`.
+
+After verification and retries finish, report the absolute path and current
+size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
+from its worktree. Leave cleanup to the owner and retain the evidence directory.

@@ -6,6 +6,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 
 ## Unreleased
 
+- Run the existing check recorder directly from this checkout with `cargo run --locked -p unfolded-dev-tools --bin unfolded-dev-tools -- record-check --help` (#137 retro).
+
 - Use `image_set::Completion::new` with the required image IDs and call `observe` after Bevy submits the render work. Read `has_completed` for any acknowledged complete sample or `is_current` for one since the last observed loss. The game supplies its image set, scheduling and admission decisions (#136).
 
 - `unfolded_lettering::pieces` splits text into the `Piece`s a line may end between: at a space, as `broken` splits words, and after a hyphen-minus that joins a letter or a digit to a letter inside a word, the break Unicode's line breaking (UAX #14) allows in a compound; a no-break space still holds two words together. `filled(count, between, width)` fills `count` numbered things, the pieces or runs of them you hold together, into lines as `broken` fills words, giving each line as a range of their numbers, and asks `width` for such a range rather than its letters, so a line can be measured by what comes before it. `line` writes a run of pieces with the spaces between them. `broken` breaks as before: it now splits words with the same code as `pieces`, and its tests are unchanged. What a game groups into one unit, such as a citation, and what it does with the lines stay yours ([Cuba Libre #356](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/356)).

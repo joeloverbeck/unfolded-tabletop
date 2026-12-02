@@ -17,7 +17,12 @@ pub const DESCENDANT: &str = "--fixture-descendant";
 pub fn record_check(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let mode = args.next().unwrap().into_string().unwrap();
     if let Some(marker) = env::var_os("FIXTURE_STARTED") {
-        fs::write(marker, "started").unwrap();
+        let mut starts = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(marker)
+            .unwrap();
+        writeln!(starts, "started").unwrap();
     }
     println!("RECORD_CHECK_STDOUT");
     eprintln!("RECORD_CHECK_STDERR");

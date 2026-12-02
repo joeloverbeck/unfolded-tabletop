@@ -324,7 +324,9 @@ fn complete_logs_and_metadata_preserve_success_and_original_failure_codes() {
     let root = tempfile::tempdir().unwrap();
     for code in [0, 42, 255] {
         let directory = root.path().join(format!("run-{code}"));
+        let starts = directory.join("child-starts");
         let result = record(root.path(), &directory, &code.to_string())
+            .env("FIXTURE_STARTED", &starts)
             .env("FIXTURE_RECORD_ENV", "inherited value")
             .output()
             .unwrap();
@@ -334,6 +336,7 @@ fn complete_logs_and_metadata_preserve_success_and_original_failure_codes() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        assert_eq!(fs::read_to_string(starts).unwrap(), "started\n");
         let log = fs::read_to_string(directory.join("check.log")).unwrap();
         for expected in [
             "RECORD_CHECK_STDOUT",

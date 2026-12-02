@@ -1,12 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 
-pub const RUN_CLI: &str = "--run-cli";
-
-/// One `run_cli` invocation in its own process; arguments follow the program name.
 pub fn tool() -> Command {
-    let mut command = Command::new(executable());
-    command.arg(RUN_CLI);
-    command
+    Command::new(env!("CARGO_BIN_EXE_unfolded-dev-tools"))
 }
 
 /// This test executable, which also serves as the child a recorded check runs.
