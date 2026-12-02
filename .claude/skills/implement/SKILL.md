@@ -17,7 +17,32 @@ A list of rule IDs in a ticket is not a reading. The work record names the IDs y
 
 Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
 
-When the work spans repositories, read each game's row in `docs/agents/consumers.md` before opening an issue or a branch there: its seat host, verification, real capture, merge command and work-item limit. Open the game's own issue before its first commit, so that every commit there can say `For #N`. Work in each game in a worktree of its `origin/main` under `~/.cache/agent-tmp/`, with `CARGO_TARGET_DIR` set to the worktree's own `target`: the game's main checkout belongs to whoever else is working there, even when it looks clean, and a shared target lets two checkouts overwrite each other's `target/debug/<game>`, which the other task's tests and your captures then run. Run its first, cold build and every test in a fresh scope: `systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`, unless the game's row says its command starts its own. From the consumer worktree, run each heavy command through the shared checkout's `scripts/build-slot -- <command>`. It reports queue time and command time separately. Run one recorded check command per game, in sequence. Keep its revision, command, log and terminal result before starting the next, and tell the user each result as it arrives. After an interruption, read the retained records and resume from the first incomplete command. A game's main moves while you work: fetch and bring in its `origin/main` before you push its branch and again before you merge it, and run its check again when main moved. Read a game's work-item limit issue just before you record a ruling there, and again just after, so a ruling another session records meanwhile shows at once.
+When work spans repositories, read every affected game's row in
+[`docs/agents/consumers.md`](../../../docs/agents/consumers.md).
+Before opening a consumer issue, creating a worktree or queuing a build,
+resolve `WORK-3` for every affected game from its constitution and current
+owner rulings. Record the allocations in the work record and ask for any
+required owner decisions together. Read a game's limit issue just before
+recording a ruling there and again afterward to catch concurrent changes.
+
+Open the game's issue before its first commit and cite `For #N` in each
+commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
+with `CARGO_TARGET_DIR` set to that worktree's own `target`. This keeps the
+owner's checkout and other tasks' test executables separate.
+
+Run the first cold build and every test in a fresh scope with
+`systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`
+unless the game's entry point creates its own scope. From the consumer
+worktree, run each heavy command through the shared checkout's
+`scripts/build-slot -- <command>`. During a wait, run
+`scripts/build-slot --status` in the same execution context so it can see
+the same processes and scopes.
+
+Run one recorded check command per game, in sequence. Keep its revision,
+command, log and terminal result before starting the next. Report each result
+as it arrives. After an interruption, resume from the first incomplete
+command. Fetch and bring in each game's `origin/main` before pushing the
+branch and again before merging. Rerun its check when main moved.
 
 Choose evidence before editing or starting a cold build. Name the production entry point each probe exercises. For a behavior-preserving consumer change, name what the baseline must prove, the existing production test harness, and the Cargo targets, features and capture commands for both revisions. Check which test and executable artifacts each build actually supplies before starting another build. See [Arkham's baseline guide](https://github.com/joeloverbeck/arkham-unfolded/blob/main/docs/agents/measured-and-baseline-checks.md#behavior-preserving-refactor-baselines) for checking dependency inputs and recording temporary probe edits. Keep the worktree's private target as above.
 
@@ -50,4 +75,15 @@ After review, run the full repository check at the final local commit so its log
 names the tested revision. Read the exit status, then push or merge in a
 separate call.
 
-To merge this repository's pull request: wait until `gh run list --branch <branch> --event pull_request` shows its run (`gh pr checks --watch` exits at once with "no checks reported" before the run exists), `gh run watch <id> --exit-status`, then `gh pr merge <n> --merge --match-head-commit <sha>`.
+For GitHub Actions verification, start with
+`gh pr view <n> --json headRefOid,statusCheckRollup`. Read the required
+check's run ID from its `detailsUrl` and use
+`gh run view <id> --json headSha,event,status,conclusion` to confirm that the
+pull-request run covers `headRefOid`. If its check has yet to appear, refresh
+the PR rollup after propagation. Use `gh run watch <id> --exit-status` to
+record the terminal result.
+
+Before merging, recheck the live base, the exact reviewed head and the
+repository's delivery gates. An owner decision to proceed without a hosted
+result leaves GitHub-enforced rules in effect. For this repository, merge with
+`gh pr merge <n> --merge --match-head-commit <sha>`.
