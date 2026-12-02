@@ -45,7 +45,10 @@ cargo test --locked -p unfolded-agent-players --test client one_request_is_sent_
 cargo test --locked -p unfolded-record-replacement --test record_replacement_trace replacement_holds_the_same_sidecar_through_both_installations -- --exact
 ```
 
-Run them in the intended test environment. If its restrictions prevent either check, use the runner's permitted host execution for the affected checks as an ordinary user.
+Run them in the intended test environment. If the sandbox denies socket binding
+or child tracing that a test requires, use the runner's permitted host execution
+as an ordinary user for that check and subsequent checks with the same
+requirement.
 
 The default tests need no graphics adapter, desktop, game assets or sibling checkout. The ignored `tests/pipeline.rs` check requires a Vulkan render device and exercises Bevy's cache through an empty cache, successful compilation, outstanding work and terminal shader failure. Run it explicitly.
 
