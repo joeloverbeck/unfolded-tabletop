@@ -31,6 +31,10 @@ Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
 Run typechecking regularly, single test files regularly, and the full test suite once at the end.
 
+Keep the command, tested revision, output and exit status together in a fresh
+record for each acceptance probe. Point reviewers to the completed attempt that
+verifies the criterion.
+
 Before writing a pull request's Evidence section, confirm each test it cites: it shows as `ok`, not `ignored`, in the log it cites, and it constructs the component the change touches (grep the test for it). A test that passes without reaching the changed path is not evidence for it; name what does reach the path, or write a test that does.
 
 Once done, call the Skill tool with "code-review" to review the work. Reuse earlier review for the parts of the final diff it still covers. When the work spans repositories, review each repository's pull request before it merges, and check its Evidence section against the logs it cites.

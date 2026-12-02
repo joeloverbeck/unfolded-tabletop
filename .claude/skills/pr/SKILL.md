@@ -34,6 +34,10 @@ Use this template for writing the PR body:
 
 ## Sections
 
+If issue closure depends on a post-merge step, use `For #N` in the PR body and
+name the step. The publication workflow closes the issue once the step is
+verified and closure is authorized.
+
 Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
 
 ### Summary

@@ -77,12 +77,17 @@ Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
 It prints this checkout's constitution revision and the exact text of each named
 rule.
 
-Install the maintained reader once per machine and ensure Cargo's bin directory
-is on `PATH`.
+Install the reader if needed and ensure Cargo's bin directory is on `PATH`.
 
 ```sh
 cargo install --locked --git https://github.com/joeloverbeck/principles-for-repos --rev e4cef7189772c23875839ed5a0b5e436a73e7f80 --bin rule
 ```
+
+For an existing installation, `command -v rule` shows the executable selected by
+the shell. For a Cargo install, find the source revision under `reading-checker`
+in `cargo install --list`, adding `--root <install-root>` for a custom root.
+For byte-for-byte evidence, install the pin above with
+`--root <temporary-directory>` and invoke that directory's `bin/rule` directly.
 
 If `rule` is unavailable, read the constitution revision line in
 `docs/principles/principles-for-repos.md`. Find each `### ID — Title` heading in
