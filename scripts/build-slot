@@ -6,7 +6,9 @@
 # after another, holds less and does not hold the slot (#83 retro). Run it before
 # each heavy command: `scripts/build-slot -- <command>`. It reports queue and command
 # time separately and returns the command's exit status. It reports the holder when
-# it starts waiting and again every five minutes. Without arguments it only waits.
+# it starts waiting and again every five minutes. For a scope, it also names the
+# executable of its largest resident process when available. Without arguments
+# it only waits.
 set -euo pipefail
 
 if (($#)); then
@@ -19,6 +21,7 @@ fi
 
 scopes=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice
 holder=
+holder_scope=
 
 # Resident memory, in KiB, of process $1 and every process below it.
 tree_rss() {
@@ -34,8 +37,23 @@ tree_rss() {
     }'
 }
 
+# Inspect only the scope's members and print the executable basename.
+scope_workload() {
+  local scope=$1 pid executable
+  local IFS=,
+  local -a members=()
+  mapfile -t members 2>/dev/null < "$scope/cgroup.procs" || return 0
+  ((${#members[@]})) || return 0
+  pid=$(ps -p "${members[*]}" -o pid=,rss= 2>/dev/null |
+    awk '$2 > rss { pid = $1; rss = $2 } END { if (pid) print pid }') || return 0
+  [[ -n $pid ]] || return 0
+  executable=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 0
+  printf ' [exe %q]' "${executable##*/}"
+}
+
 busy() {
   local pid kib scope
+  holder_scope=
   # By name: `pgrep -f` would match this script's own command line.
   for pid in $(pgrep -x cargo || true); do
     kib=$(tree_rss "$pid")
@@ -48,6 +66,7 @@ busy() {
     [[ -r $scope/memory.current ]] || continue
     if (($(<"$scope/memory.current") >= 2 * 1024 ** 3)); then
       holder="${scope##*/}, $(($(<"$scope/memory.current") / 1024 ** 2)) MB"
+      holder_scope=$scope
       return 0
     fi
   done
@@ -62,7 +81,11 @@ while ((quiet < 3)); do
   if busy; then
     quiet=0
     if ((waited - told >= 300)); then
-      echo "build-slot: waited ${waited}s so far for $holder" >&2
+      workload=
+      if [[ -n $holder_scope ]]; then
+        workload=$(scope_workload "$holder_scope")
+      fi
+      printf 'build-slot: waited %ss so far for %s%s\n' "$waited" "$holder" "$workload" >&2
       told=$waited
     fi
   else

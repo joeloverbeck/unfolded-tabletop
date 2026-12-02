@@ -110,6 +110,7 @@ Otherwise, bring in the current consumer base, review the delta, and rerun the a
 - **Verify:** `scripts/check`, which CI runs: formatting, the game's tests without its table, a typecheck of every target, the table's input, label and playback tests (`cargo test --locked --bin baseball-highlights-unfolded`, which need no GPU) and its native smoke harness's tests. Its root manifest and `tools/Cargo.toml` both pin unfolded-tabletop; move them together. Its native smoke runs under Xvfb with the owner's local card collection; record whether it was run.
 - **Merge:** with a merge commit after CI passes on the reviewed head; activating its issue authorizes pushing the branch and opening the pull request (its `CLAUDE.md`).
 - **Playback:** its draw and recycle beats and its Press Box transfers play through `card_queue`; the seat reports a transfer in flight as unsettled.
+- **Shuffle capture:** the desktop registers the shuffle renderer. Use `scripts/native-routes game-one-late-recycle` under Xvfb for rendered recycle carry and skip evidence. The agent seat serves without the shuffle systems. For the exact rolled carry under the 9× stadium scale, run `cargo test --locked --bin baseball-highlights-unfolded packet_faces_follow_their_scaled_and_rolled_bodies`.
 - **Work-item limit:** none of its own.
 
 ## Between Tides (private)
