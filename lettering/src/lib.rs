@@ -111,24 +111,11 @@ pub fn broken(
     between: impl Fn(usize) -> f32,
     width: impl Fn(&str) -> f32,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for Piece { text: word, spaces } in spaced(words) {
-        let longer = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line}{}{word}", " ".repeat(spaces))
-        };
-        if line.is_empty() || width(&longer) <= between(lines.len()) {
-            line = longer;
-        } else {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    lines
+    fit_lines(
+        word_spans(words),
+        |span, n| width(&words[span]) <= between(n),
+        |span| words[span].to_owned(),
+    )
 }
 
 /// A piece of text that no line breaks inside, with the spaces before it.
@@ -150,12 +137,18 @@ pub struct Piece<'a> {
 /// one piece. Text of no words gives no pieces.
 #[must_use]
 pub fn pieces(words: &str) -> Vec<Piece<'_>> {
-    (spaced(words).into_iter())
-        .flat_map(|word| {
-            (compound(word.text).into_iter().enumerate()).map(move |(i, part)| Piece {
-                text: part,
-                spaces: if i == 0 { word.spaces } else { 0 },
-            })
+    let mut previous_end = 0;
+    word_spans(words)
+        .flat_map(|span| {
+            let spaces = span.start - previous_end;
+            previous_end = span.end;
+            compound(&words[span])
+                .into_iter()
+                .enumerate()
+                .map(move |(i, part)| Piece {
+                    text: part,
+                    spaces: if i == 0 { spaces } else { 0 },
+                })
         })
         .collect()
 }
@@ -190,36 +183,45 @@ pub fn filled(
     between: impl Fn(usize) -> f32,
     width: impl Fn(Range<usize>) -> f32,
 ) -> Vec<Range<usize>> {
+    fit_lines(
+        (0..count).map(|i| i..i + 1),
+        // Only a greater width breaks a range. An unordered comparison keeps it.
+        |span, n| width(span).partial_cmp(&between(n)) != Some(std::cmp::Ordering::Greater),
+        |span| span,
+    )
+}
+
+// A unit is a byte range in the text, or the index range of a caller's unit.
+fn fit_lines<Line>(
+    mut units: impl Iterator<Item = Range<usize>>,
+    fits: impl Fn(Range<usize>, usize) -> bool,
+    finish: impl Fn(Range<usize>) -> Line,
+) -> Vec<Line> {
     let mut lines = Vec::new();
-    let mut start = 0;
-    for end in 2..=count {
-        if width(start..end) > between(lines.len()) {
-            lines.push(start..end - 1);
-            start = end - 1;
+    let Some(mut line) = units.next() else {
+        return lines;
+    };
+    for unit in units {
+        if fits(line.start..unit.end, lines.len()) {
+            line.end = unit.end;
+        } else {
+            lines.push(finish(line));
+            line = unit;
         }
     }
-    if start < count {
-        lines.push(start..count);
-    }
+    lines.push(finish(line));
     lines
 }
 
-/// `words` split at each space alone, each word with the spaces before it, which
-/// join it to the word before on one line: the words of [`broken`] and of [`pieces`].
-fn spaced(words: &str) -> Vec<Piece<'_>> {
-    let mut split = Vec::new();
-    // Spaces since the last word, which join it to the next one on its line.
-    let mut spaces = 0;
-    for (i, word) in words.split(' ').enumerate() {
-        if i > 0 {
-            spaces += 1;
-        }
-        if !word.is_empty() {
-            split.push(Piece { text: word, spaces });
-            spaces = 0;
-        }
-    }
-    split
+/// Byte ranges of the words, leaving the ASCII spaces between them in the input.
+fn word_spans(words: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut offset = 0;
+    words.split(' ').filter_map(move |word| {
+        let start = offset;
+        let end = start + word.len();
+        offset = end + 1;
+        (!word.is_empty()).then_some(start..end)
+    })
 }
 
 /// `word` in the parts a line may break between: after each hyphen-minus that joins
