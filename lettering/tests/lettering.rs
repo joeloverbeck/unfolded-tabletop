@@ -1,7 +1,7 @@
 //! Lines broken by a width counted by hand, and widths read from Lato Regular,
 //! held to what follows from the file whatever it says.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range};
 use unfolded_lettering::{Setting, broken, filled, line, pieces};
 
 /// Lato Regular 2.015, as Cuba Libre Unfolded ships it (OFL; `fonts/FONT-NOTICE.txt`).
@@ -70,6 +70,79 @@ fn spaces_between_words_on_a_line_are_kept_and_dropped_where_it_breaks() {
         ["here  ·", "Tied"]
     );
     assert_eq!(broken("  ab  cd  ", |_| 100., characters), ["ab  cd"]);
+}
+
+#[test]
+fn broken_measures_the_words_then_asks_for_their_line_margin() {
+    let calls = RefCell::new(Vec::new());
+    let lines = broken(
+        "  ré-uni  x  y z ",
+        |n| {
+            calls.borrow_mut().push(format!("margin {n}"));
+            4.
+        },
+        |candidate| {
+            calls.borrow_mut().push(candidate.to_owned());
+            characters(candidate)
+        },
+    );
+    assert_eq!(lines, ["ré-uni", "x  y", "z"]);
+    assert_eq!(
+        calls.into_inner(),
+        [
+            "ré-uni  x",
+            "margin 0",
+            "x  y",
+            "margin 1",
+            "x  y z",
+            "margin 1"
+        ]
+    );
+}
+
+#[test]
+fn filled_measures_the_range_then_asks_for_its_line_margin() {
+    let calls = RefCell::new(Vec::new());
+    let lines = filled(
+        4,
+        |n| {
+            calls.borrow_mut().push(format!("margin {n}"));
+            2.
+        },
+        |range| {
+            calls.borrow_mut().push(format!("{range:?}"));
+            range.len() as f32
+        },
+    );
+    assert_eq!(lines, [0..2, 2..4]);
+    assert_eq!(
+        calls.into_inner(),
+        ["0..2", "margin 0", "0..3", "margin 0", "2..4", "margin 1"]
+    );
+}
+
+#[test]
+fn an_unordered_width_or_margin_breaks_words_and_keeps_a_range() {
+    for (width, margin) in [(f32::NAN, 1.), (1., f32::NAN)] {
+        assert_eq!(broken("a b", |_| margin, |_| width), ["a", "b"]);
+        let ranges = filled(2, |_| margin, |_| width);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], 0..2);
+    }
+}
+
+#[test]
+fn broken_measures_slices_of_the_input() {
+    let text = "  café  au lait";
+    let lines = broken(
+        text,
+        |_| 7.,
+        |candidate| {
+            assert!(text.substr_range(candidate).is_some(), "{candidate:?}");
+            characters(candidate)
+        },
+    );
+    assert_eq!(lines, ["café", "au lait"]);
 }
 
 #[test]
