@@ -8,7 +8,12 @@ Implement the work described by the user in the spec or tickets.
 
 If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
-Before activating the work, read the activation rules: `scripts/rule PURP-3 WORK-1 WORK-2 WORK-3 WORK-5 EVID-5 OPS-1 OPS-4 AGENT-5`. Before the first merge, read the merge rules: `scripts/rule AUTH-1 AUTH-2 AUTH-3 OPS-6 OPS-7 PUB-1`. A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
+Before activating the work, read the activation rules with
+`rule PURP-3 WORK-1 WORK-2 WORK-3 WORK-5 EVID-5 OPS-1 OPS-4 AGENT-5`.
+Before the first merge, read the merge rules with
+`rule AUTH-1 AUTH-2 AUTH-3 OPS-6 OPS-7 PUB-1`.
+If `rule` is unavailable, follow [Constitution rules](../../../CLAUDE.md#constitution-rules).
+A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
 
 Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
 

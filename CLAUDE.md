@@ -73,4 +73,18 @@ Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/a
 
 ## Constitution rules
 
-Read a rule by ID with `scripts/rule <ID>...` (for example `scripts/rule BOUND-2 INT-1`): its exact current text, under the revision a quotation names.
+Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
+It prints this checkout's constitution revision and the exact text of each named
+rule.
+
+Install the maintained reader once per machine and ensure Cargo's bin directory
+is on `PATH`.
+
+```sh
+cargo install --locked --git https://github.com/joeloverbeck/principles-for-repos --rev e4cef7189772c23875839ed5a0b5e436a73e7f80 --bin rule
+```
+
+If `rule` is unavailable, read the constitution revision line in
+`docs/principles/principles-for-repos.md`. Find each `### ID — Title` heading in
+that file or an adopted module in `docs/principles/` and read through the line
+before the next Markdown heading.
