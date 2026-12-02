@@ -18,8 +18,7 @@ sha2 = "0.10"
 tempfile = "3"
 x11rb = "0.13.2"
 
-# The commands run through `run_cli` in dedicated processes; the executable
-# dispatches its own child modes, so it supplies its own harness.
+# The CLI suite dispatches its own fixture child modes.
 [[test]]
 name = "cli"
 path = "tests/cli/main.rs"
