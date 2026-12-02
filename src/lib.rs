@@ -24,6 +24,8 @@ pub mod card_queue;
 #[cfg(feature = "render")]
 pub mod card_shuffle;
 #[cfg(feature = "render")]
+pub mod image_set;
+#[cfg(feature = "render")]
 pub mod label_anchor;
 #[cfg(feature = "render")]
 pub mod loading;

@@ -56,6 +56,12 @@ The default tests need no graphics adapter, desktop, game assets or sibling chec
 cargo test --locked --features render --test pipeline -- --ignored
 ```
 
+The ignored `tests/image_set.rs` check also requires a Vulkan render device. It submits actual image uploads, then samples a partial set, a complete set, loss before acknowledgement, and restoration.
+
+```bash
+cargo test --locked --features render --test image_set -- --ignored
+```
+
 Rustup selects the compiler and components in `rust-toolchain.toml`, and the committed lockfile fixes the dependencies. Beyond that:
 
 - **Network** on a cold Cargo cache, to fetch the locked dependencies.

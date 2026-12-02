@@ -77,6 +77,7 @@ It makes no claim of general framework fitness, and it does not cover a mechanis
 | `unfolded-random`'s generator, index and shuffle | Third-consumer waiver | this file |
 | `capture` | Third-consumer waiver | this file |
 | `pipeline::is_ready` | [Cuba Libre extension accepted 2026-11-14](https://github.com/joeloverbeck/cuba-libre-unfolded/blob/38e988442dfa6ac287baf0a373e77fde5ac77764/docs/foundation/03-engineering-and-reuse.md#accepted-evid-6-waiver), for the render-cache checks in Arkham and Cuba Libre | #103 |
+| `image_set::Completion` | Cuba Libre extension for the image-set submissions observed by Netrunner throughout play and by Cuba Libre at startup | #136 |
 | `slab` | Third-consumer waiver | #89 |
 | `seat`, `unfolded-seat-protocol` | Third-consumer waiver, read on 2026-11-13 as covering the seat as one mechanism | this file, #34 |
 | `unfolded-hover` | Cuba Libre extension | #18 |
