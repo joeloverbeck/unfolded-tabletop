@@ -6,6 +6,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 
 ## Unreleased
 
+- `card_queue::CardQueue::phase(index)` reads a step's phase in constant time without allocating. The phase agrees with `phases()` at the same zero-based index. An absent step returns `None` (#146).
+
 - Run the existing check recorder directly from this checkout with `cargo run --locked -p unfolded-dev-tools --bin unfolded-dev-tools -- record-check --help` (#137 retro).
 
 - Use `image_set::Completion::new` with the required image IDs and call `observe` after Bevy submits the render work. Read `has_completed` for any acknowledged complete sample or `is_current` for one since the last observed loss. The game supplies its image set, scheduling and admission decisions (#136).

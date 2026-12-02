@@ -49,6 +49,38 @@ fn phases<S: Step>(queue: &CardQueue<S>) -> Vec<Phase> {
 }
 
 #[test]
+fn indexed_phases_follow_the_same_timing_as_iteration() {
+    let assert_phases = |queue: &CardQueue<Beat>, expected: &[Phase]| {
+        assert_eq!(phases(queue), expected);
+        for (index, phase) in expected.iter().copied().enumerate() {
+            assert_eq!(queue.phase(index), Some(phase), "step {index}");
+        }
+        assert_eq!(queue.phase(expected.len()), None);
+    };
+
+    assert_phases(&CardQueue::default(), &[]);
+
+    let mut queue = beats();
+    assert_phases(&queue, &[Phase::Moving(0.), Phase::Waiting]);
+    assert_eq!(queue.phase(usize::MAX), None);
+
+    assert_eq!(queue.advance(0.5), Progress::Moving);
+    assert_phases(&queue, &[Phase::Landed, Phase::Moving(0.)]);
+
+    let mut queue = beats();
+    assert_eq!(queue.advance(0.625), Progress::Moving);
+    assert_phases(&queue, &[Phase::Landed, Phase::Moving(0.125)]);
+
+    queue.skip();
+    assert_phases(&queue, &[Phase::Landed, Phase::Landed]);
+    queue.push(Beat {
+        seconds: 0.4,
+        label: "third",
+    });
+    assert_phases(&queue, &[Phase::Landed, Phase::Landed, Phase::Moving(0.)]);
+}
+
+#[test]
 fn a_new_queue_moves_its_first_step_and_holds_the_rest() {
     let queue = beats();
     assert!(!queue.is_settled());
