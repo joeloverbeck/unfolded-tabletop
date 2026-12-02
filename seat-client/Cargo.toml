@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+libc = "0.2"
 serde_json = "1"
 sha2 = "0.10"
 unfolded-seat-protocol = { path = "../seat-protocol" }
@@ -19,4 +20,10 @@ tempfile = "3"
 # game prints on standard output, so it supplies its own harness.
 [[test]]
 name = "held_start"
+harness = false
+
+# Spawns and waits on stand-in seat processes, so it runs in a test executable of its
+# own and dispatches its stand-in modes without a test harness.
+[[test]]
+name = "stdio"
 harness = false

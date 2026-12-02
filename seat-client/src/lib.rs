@@ -13,10 +13,12 @@
 //!
 //! [`requests`] splits arguments or standard-input lines into request lines for
 //! [`Connection::send`]. [`hosting`] keeps a held seat's table running while others play
-//! at it.
+//! at it. [`stdio`] owns a live interactive seat process over standard input and output
+//! across successive turns.
 #![cfg(unix)]
 
 pub mod hosting;
+pub mod stdio;
 
 use serde_json::Value;
 use std::{
