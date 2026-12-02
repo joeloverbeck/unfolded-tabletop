@@ -3,6 +3,9 @@
 //! Observe from the render world after Bevy's `render_system`, and read the
 //! resulting observation from either world. The caller owns the set of images
 //! and the decisions made from these observations.
+//!
+//! The Vulkan test uploads real textures and calls the observation directly.
+//! Each caller verifies its own scheduling, drawn pixels and admission.
 
 use bevy::{
     asset::AssetId,
@@ -103,7 +106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_acknowledgement_before_loss_only_counts_toward_history() {
+    fn a_late_acknowledgement_for_a_pre_loss_submission_only_counts_toward_history() {
         let completion = Completion::new([]);
         assert!(completion.observe_presence(false).is_none());
         assert!(!completion.has_completed());
