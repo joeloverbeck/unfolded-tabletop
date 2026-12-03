@@ -272,6 +272,40 @@ fn stand_in(args: &[String]) -> ExitCode {
             thread::sleep(Duration::from_secs(60));
             ExitCode::SUCCESS
         }
+        "spawn-descendant-then-refuse" => {
+            let pid_file = Path::new(&args[1]);
+            #[expect(
+                clippy::zombie_processes,
+                reason = "descendant stays alive in the leader's process group until Session signals the group"
+            )]
+            let descendant = Command::new(std::env::current_exe().unwrap())
+                .args(["seat", "sleep-forever"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            fs::write(pid_file, descendant.id().to_string()).unwrap();
+            println!("{REFUSED_LINE}");
+            let _ = io::stdout().flush();
+            ExitCode::from(1)
+        }
+        "spawn-descendant-then-exit" => {
+            let pid_file = Path::new(&args[1]);
+            #[expect(
+                clippy::zombie_processes,
+                reason = "descendant stays alive in the leader's process group until Session signals the group"
+            )]
+            let descendant = Command::new(std::env::current_exe().unwrap())
+                .args(["seat", "sleep-forever"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            fs::write(pid_file, descendant.id().to_string()).unwrap();
+            ExitCode::from(7)
+        }
         "sleep-forever" => {
             thread::sleep(Duration::from_secs(60));
             ExitCode::SUCCESS
@@ -753,6 +787,68 @@ fn drop_terminates_and_reaps_live_child_sigterm_ignorer_descendant_and_panic(scr
     assert!(
         process_is_reaped(panic_pid),
         "child {panic_pid} survived panic unwind"
+    );
+
+    // 5. Fast-exiting child on open error (refused and early-exit) still signals its
+    // process group before reaping the direct child, so surviving descendants die too.
+    let refused_descendant_file = scratch.join("refused-descendant.pid");
+    let refused_err = match Session::open(
+        command(&[
+            "spawn-descendant-then-refuse",
+            refused_descendant_file.to_str().unwrap(),
+        ]),
+        Stdio::null(),
+        never_stop,
+    ) {
+        Err(err) => err,
+        Ok(_) => panic!("expected refused startup error"),
+    };
+    assert!(
+        matches!(refused_err, OpenError::Refused(_)),
+        "{refused_err:?}"
+    );
+    let refused_descendant_pid: u32 = fs::read_to_string(&refused_descendant_file)
+        .expect("refused descendant pid written")
+        .trim()
+        .parse()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !process_is_dead(refused_descendant_pid) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        process_is_dead(refused_descendant_pid),
+        "descendant {refused_descendant_pid} survived fast-exiting refused child"
+    );
+
+    let early_descendant_file = scratch.join("early-descendant.pid");
+    let early_err = match Session::open(
+        command(&[
+            "spawn-descendant-then-exit",
+            early_descendant_file.to_str().unwrap(),
+        ]),
+        Stdio::null(),
+        never_stop,
+    ) {
+        Err(err) => err,
+        Ok(_) => panic!("expected early-exit startup error"),
+    };
+    match early_err {
+        OpenError::Exited(Some(status)) => assert_eq!(status.code(), Some(7)),
+        other => panic!("expected OpenError::Exited(Some(7)), got {other:?}"),
+    }
+    let early_descendant_pid: u32 = fs::read_to_string(&early_descendant_file)
+        .expect("early descendant pid written")
+        .trim()
+        .parse()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !process_is_dead(early_descendant_pid) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        process_is_dead(early_descendant_pid),
+        "descendant {early_descendant_pid} survived fast-exiting early-exit child"
     );
 }
 

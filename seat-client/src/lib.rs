@@ -292,22 +292,11 @@ impl Connection {
             }
             Err(AskError::Unreadable(error)) => return Err(RequestError::Unreadable(error)),
         };
-        let text = String::from_utf8_lossy(&line).trim_end().to_owned();
-        let response = match serde_json::from_slice::<Value>(&line) {
-            Ok(response) => response,
-            Err(error) => return Err(RequestError::NotJson { line: text, error }),
-        };
-        match Status::of(&response) {
-            None => Err(RequestError::Unrecognised {
-                request,
-                line: text,
-            }),
-            Some(status) if status.ends_session() => Ok(Reply::Ended(Ended::Session(status))),
-            Some(status) => Ok(Reply::Answer(Answer {
-                status,
-                response,
-                line: text,
-            })),
+        let answer = parse_answer(&line).map_err(|error| error.into_request_error(request))?;
+        if answer.status.ends_session() {
+            Ok(Reply::Ended(Ended::Session(answer.status)))
+        } else {
+            Ok(Reply::Answer(answer))
         }
     }
 
@@ -427,6 +416,43 @@ fn exchange_lines<E>(
                 .and_then(|response| response["status"].as_str().map(Status::named))
                 .is_none_or(|status| status.is_some_and(Status::failed));
         }
+    })
+}
+
+/// Why a raw line from a seat did not decode into a recognised [`Answer`].
+pub(crate) enum ParseAnswerError {
+    NotJson {
+        line: String,
+        error: serde_json::Error,
+    },
+    Unrecognised {
+        line: String,
+    },
+}
+
+impl ParseAnswerError {
+    pub(crate) fn into_request_error<E>(self, request: String) -> RequestError<E> {
+        match self {
+            Self::NotJson { line, error } => RequestError::NotJson { line, error },
+            Self::Unrecognised { line } => RequestError::Unrecognised { request, line },
+        }
+    }
+}
+
+/// Decode one raw protocol answer line into an [`Answer`] carrying a recognised [`Status`].
+pub(crate) fn parse_answer(raw: &[u8]) -> Result<Answer, ParseAnswerError> {
+    let line = String::from_utf8_lossy(raw).trim_end().to_owned();
+    let response = match serde_json::from_slice::<Value>(raw) {
+        Ok(response) => response,
+        Err(error) => return Err(ParseAnswerError::NotJson { line, error }),
+    };
+    let Some(status) = Status::of(&response) else {
+        return Err(ParseAnswerError::Unrecognised { line });
+    };
+    Ok(Answer {
+        status,
+        response,
+        line,
     })
 }
 

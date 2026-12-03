@@ -6,7 +6,8 @@
 //! successive turns: it spawns the caller's [`Command`] in its own Unix process group with
 //! piped standard input and output and the caller's chosen standard error, waits for the
 //! initial `ready` line, sends one request line and reads one answer line per call, and
-//! ends cleanly with [`Session::quit`] or terminates and reaps the process group on drop.
+//! ends cleanly with [`Session::quit`] or [`Session::wait_exit`], or signals the child's
+//! process group and reaps the direct child on drop.
 //!
 //! Consumers own the command, the standard-error destination (typically a log file so
 //! diagnostics stay on disk without pipe deadlock), deadlines and interrupt checks,
@@ -17,12 +18,18 @@
 //! before any consumer status check runs.
 //!
 //! Response lines have no size limit, and nothing bounds a write; a final line without a
-//! trailing newline is accepted as it arrived. Cleanup signals the child's process group
-//! (`SIGTERM`, then `SIGKILL` after a short grace period) and reaps the child; a descendant
-//! that detaches into a new session of its own escapes that group, and no test holds
-//! otherwise.
+//! trailing newline is accepted as it arrived. Cleanup closes standard input, signals the
+//! unreaped child's Unix process group (`SIGTERM`, escalating to `SIGKILL` if the direct
+//! child does not exit within a short grace period), and reaps the direct child within a
+//! bounded deadline. Once the direct child has been reaped (including after a clean
+//! [`Session::quit`] or [`Session::wait_exit`]), its process group is no longer signaled
+//! so a reused PID is never signaled. When the direct child exits on its own during a
+//! failed [`Session::open`] or an unanswered request, its process group is sent `SIGTERM`
+//! before the direct child is reaped; a descendant that ignores `SIGTERM` after the direct
+//! child has already exited, or that detached into a new session of its own, escapes that
+//! cleanup, and no test holds otherwise.
 
-use crate::{Answer, AskError, RequestError};
+use crate::{Answer, AskError, ParseAnswerError, RequestError, parse_answer};
 use serde_json::Value;
 use std::{
     error::Error,
@@ -54,9 +61,10 @@ const KILL_GRACE: Duration = Duration::from_secs(2);
 
 /// One live agent-seat session over a child process's standard input and output.
 ///
-/// Dropping a session without calling [`Session::quit`] or [`Session::wait_exit`] closes
-/// standard input, sends `SIGTERM` and then `SIGKILL` to the child's Unix process group if
-/// it is still running, and reaps the child within a bounded deadline.
+/// Dropping a session whose direct child has not yet been reaped closes standard input,
+/// signals the child's Unix process group (`SIGTERM`, escalating to `SIGKILL` if the
+/// direct child does not exit within its grace period), and reaps the direct child within
+/// a bounded deadline.
 pub struct Session {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -112,8 +120,9 @@ pub struct Finished {
 }
 
 /// Why [`Session::open`] did not open a ready session. `E` is the caller's check's own
-/// error. If a child process was spawned, its process group is terminated and reaped before
-/// this error is returned.
+/// error. If a child process was spawned, its Unix process group is signaled (`SIGTERM`,
+/// escalating to `SIGKILL` if the direct child stays alive past its grace period) and the
+/// direct child is reaped within a bounded deadline before this error is returned.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum OpenError<E> {
@@ -199,8 +208,10 @@ impl<E: fmt::Debug + fmt::Display> Error for OpenError<E> {
     }
 }
 
-/// Why [`Session::quit`] did not end cleanly. `E` is the caller's check's own error. The
-/// process group is terminated and reaped before this error is returned.
+/// Why [`Session::quit`] did not end cleanly. `E` is the caller's check's own error.
+/// Before this error is returned, the child's Unix process group is signaled (`SIGTERM`,
+/// escalating to `SIGKILL` if the direct child stays alive past its grace period) and the
+/// direct child is reaped within a bounded deadline.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum QuitError<E> {
@@ -247,8 +258,9 @@ impl<E: fmt::Debug + fmt::Display> Error for QuitError<E> {
 }
 
 /// Why [`Session::wait_exit`] did not observe the child's exit. `E` is the caller's
-/// check's own error. The process group is terminated and reaped before this error is
-/// returned.
+/// check's own error. Before this error is returned, the child's Unix process group is
+/// signaled (`SIGTERM`, escalating to `SIGKILL` if the direct child stays alive past its
+/// grace period) and the direct child is reaped within a bounded deadline.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum WaitError<E> {
@@ -292,7 +304,8 @@ impl Session {
     /// drops the parent's copy of `stderr` as soon as the child starts.
     ///
     /// While nothing arrives on standard output, `check` runs about twenty times a second,
-    /// and its error ends the wait and cleans up the child process group.
+    /// and its error ends the wait, signals the child's process group, and reaps the
+    /// direct child.
     pub fn open<E>(
         mut command: Command,
         stderr: impl Into<Stdio>,
@@ -314,8 +327,8 @@ impl Session {
             .take()
             .ok_or_else(|| OpenError::Spawn(io::Error::other("child stdout was not piped")))?;
 
-        // Wrap in `Session` immediately so every early return cleans up and reaps the
-        // child process group on drop.
+        // Wrap in `Session` immediately so every early return signals the process group
+        // and reaps the direct child on drop.
         let mut session = Self {
             child,
             stdin: Some(stdin),
@@ -333,48 +346,25 @@ impl Session {
             Ok(Some(line)) => line,
             Ok(None) => {
                 session.stdin.take();
-                let status = session.wait_bounded(NATURAL_EXIT_GRACE);
+                let status = session.reap_after_natural_exit(NATURAL_EXIT_GRACE);
                 return Err(OpenError::Exited(status));
             }
             Err(ReadError::Stopped(error)) => return Err(OpenError::Stopped(error)),
             Err(ReadError::Unreadable(error)) => return Err(OpenError::Unreadable(error)),
         };
 
-        let text = String::from_utf8_lossy(&raw).trim_end().to_owned();
-        let response = match serde_json::from_slice::<Value>(&raw) {
-            Ok(response) => response,
-            Err(error) => {
-                session.stdin.take();
-                let _ = session.wait_bounded(NATURAL_EXIT_GRACE);
-                return Err(OpenError::NotJson { line: text, error });
-            }
-        };
-        let Some(status) = Status::of(&response) else {
-            session.stdin.take();
-            let _ = session.wait_bounded(NATURAL_EXIT_GRACE);
-            return Err(OpenError::Unrecognised { line: text });
-        };
-        let answer = Answer {
-            status,
-            response,
-            line: text,
-        };
-        match status {
-            Status::Ready => {
+        let open_err = match parse_answer(&raw) {
+            Ok(answer) if answer.status == Status::Ready => {
                 session.ready = answer;
-                Ok(session)
+                return Ok(session);
             }
-            Status::Refused => {
-                session.stdin.take();
-                let _ = session.wait_bounded(NATURAL_EXIT_GRACE);
-                Err(OpenError::Refused(answer))
-            }
-            _ => {
-                session.stdin.take();
-                let _ = session.wait_bounded(NATURAL_EXIT_GRACE);
-                Err(OpenError::Unexpected(answer))
-            }
-        }
+            Ok(answer) if answer.status == Status::Refused => OpenError::Refused(answer),
+            Ok(answer) => OpenError::Unexpected(answer),
+            Err(ParseAnswerError::NotJson { line, error }) => OpenError::NotJson { line, error },
+            Err(ParseAnswerError::Unrecognised { line }) => OpenError::Unrecognised { line },
+        };
+        session.wait_natural_exit_before_drop();
+        Err(open_err)
     }
 
     /// The [`Status::Ready`] answer the seat printed when the session opened.
@@ -410,35 +400,22 @@ impl Session {
         let raw = match self.ask(request, check) {
             Ok(Some(line)) => line,
             Ok(None) => {
-                let status = self.wait_bounded(NATURAL_EXIT_GRACE);
+                let status = self.reap_after_natural_exit(NATURAL_EXIT_GRACE);
                 return Ok(Reply::Ended(Ended::Unanswered(status)));
             }
             Err(AskError::Unwritable(error)) => return Ok(Reply::Ended(Ended::Closed(error))),
             Err(AskError::Stopped(error)) => return Err(RequestError::Stopped(error)),
             Err(AskError::Unreadable(error)) => return Err(RequestError::Unreadable(error)),
         };
-        let text = String::from_utf8_lossy(&raw).trim_end().to_owned();
-        let response = match serde_json::from_slice::<Value>(&raw) {
-            Ok(response) => response,
-            Err(error) => return Err(RequestError::NotJson { line: text, error }),
-        };
-        match Status::of(&response) {
-            Some(status) => Ok(Reply::Answer(Answer {
-                status,
-                response,
-                line: text,
-            })),
-            None => Err(RequestError::Unrecognised {
-                request: request.to_owned(),
-                line: text,
-            }),
-        }
+        let answer =
+            parse_answer(&raw).map_err(|error| error.into_request_error(request.to_owned()))?;
+        Ok(Reply::Answer(answer))
     }
 
     /// Send one raw line (given without its line ending) and read one raw line back, as it
     /// arrived; `None` when standard output closed without one. While nothing arrives,
     /// `check` runs about twenty times a second, and its error ends the wait.
-    pub fn ask<E>(
+    fn ask<E>(
         &mut self,
         request: &str,
         mut check: impl FnMut() -> Result<(), E>,
@@ -466,7 +443,9 @@ impl Session {
     /// standard input and wait for the child process to exit while `check` runs about
     /// twenty times a second.
     ///
-    /// On any error, the child process group is terminated and reaped before returning.
+    /// On any error, the child's Unix process group is signaled (`SIGTERM`, escalating to
+    /// `SIGKILL` if the direct child stays alive past its grace period) and the direct
+    /// child is reaped within a bounded deadline before returning.
     pub fn quit<E>(
         mut self,
         mut check: impl FnMut() -> Result<(), E>,
@@ -491,7 +470,9 @@ impl Session {
     /// [`Session::request`] when a caller needs its own separate wait check or wants to
     /// record the `bye` answer before waiting for exit.
     ///
-    /// On any error, the child process group is terminated and reaped before returning.
+    /// On any error, the child's Unix process group is signaled (`SIGTERM`, escalating to
+    /// `SIGKILL` if the direct child stays alive past its grace period) and the direct
+    /// child is reaped within a bounded deadline before returning.
     pub fn wait_exit<E>(
         mut self,
         mut check: impl FnMut() -> Result<(), E>,
@@ -560,6 +541,71 @@ impl Session {
                 }
                 Err(error) => return Err(ReadError::Unreadable(error)),
             }
+        }
+    }
+
+    /// Close standard input and give the child a brief grace period to flush stderr and
+    /// exit naturally without reaping it, so [`Drop`] still signals its process group
+    /// before reaping the direct child.
+    fn wait_natural_exit_before_drop(&mut self) {
+        self.stdin.take();
+        let _ = self.wait_exited_unreaped(NATURAL_EXIT_GRACE);
+    }
+
+    /// Poll until the direct child has exited without reaping it, up to `grace`.
+    /// Leaving the child unreaped keeps its PID pinned so the caller can safely signal
+    /// its process group before reaping.
+    fn wait_exited_unreaped(&self, grace: Duration) -> bool {
+        if self.reaped {
+            return false;
+        }
+        let pid = libc::id_t::from(self.child.id());
+        let deadline = Instant::now() + grace;
+        loop {
+            // SAFETY: `siginfo_t` is a C POD struct; zeroing it before `waitid(..., WNOHANG)`
+            // is required by POSIX so `si_signo == 0` unambiguously means no waitable child.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` points to a valid `siginfo_t` for the duration of the call, and
+            // `pid` is our unreaped child's PID.
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if rc == 0 {
+                if info.si_signo == libc::SIGCHLD {
+                    return true;
+                }
+            } else if io::Error::last_os_error().kind() == ErrorKind::Interrupted {
+                continue;
+            } else {
+                return false;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(EXIT_POLL);
+        }
+    }
+
+    /// Wait up to `grace` for the direct child to exit naturally. If it exits in time,
+    /// signal its process group with `SIGTERM` while the child is still unreaped (so its
+    /// PID cannot be reused) and then reap the direct child to preserve its natural exit
+    /// status. If it stays alive past `grace`, leave it unreaped for [`Drop`].
+    fn reap_after_natural_exit(&mut self, grace: Duration) -> Option<ExitStatus> {
+        if !self.wait_exited_unreaped(grace) {
+            return None;
+        }
+        self.signal_group(libc::SIGTERM);
+        match self.child.try_wait() {
+            Ok(Some(status)) => {
+                self.reaped = true;
+                Some(status)
+            }
+            Ok(None) | Err(_) => None,
         }
     }
 

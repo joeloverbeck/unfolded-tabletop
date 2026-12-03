@@ -111,15 +111,14 @@ fn run_stand_in() -> ExitCode {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
     for line in stdin.lock().lines().map_while(Result::ok) {
-        let parsed: serde_json::Value = match serde_json::from_str(&line) {
-            Ok(value) => value,
-            Err(_) => break,
-        };
-        let status = match parsed["op"].as_str() {
-            Some("observe") => "observed",
-            Some("settle") => "settled",
-            Some("quit") => "bye",
-            _ => "refused",
+        let status = if line.contains(r#""op":"observe""#) {
+            "observed"
+        } else if line.contains(r#""op":"settle""#) {
+            "settled"
+        } else if line.contains(r#""op":"quit""#) {
+            "bye"
+        } else {
+            "refused"
         };
         let ok = status != "refused";
         let _ = writeln!(
