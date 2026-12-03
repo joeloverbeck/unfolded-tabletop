@@ -55,7 +55,15 @@ At activation, name the consumers in scope, their checks and the evidence requir
 
 **Focused trial.** At activation of the next eligible change, the owner may select one trial for an additive, opt-in API whose source audit establishes that existing calls and defaults keep their behavior. Name a real entry point and the expected default behavior for every affected consumer. Require the full producer checks, a regression for the opt-in behavior and an executed check of each named consumer path. Use the full route when compatibility scope is uncertain, a named path cannot provide the expected evidence, or the patch changes any behavior covered by the full route. At closeout, compare elapsed verification time, any gaps and any fallback with the full route before the owner decides whether to keep the trial.
 
-Run the consumer checks in separate recorded sessions, one game at a time. Keep the producer head, consumer base, command, log and terminal result. Use `run.json` where the recorder supplies it, and keep the exit code alongside the log otherwise. For a running record, check that the recorded process is still active and read the log's last completed phase. Report the result and elapsed time when each game finishes. After an interruption, resume with the first incomplete command. Record the results in the producer PR. Consumers without an adoption PR take the change at their next production pin move.
+Run the consumer checks in separate recorded sessions, one game at a time. Keep the producer head, consumer base, command, log and terminal result. Use `run.json` where the recorder supplies it, and keep the exit code alongside the log otherwise. For a running record, check that the recorded process is still active and read the log's last completed phase. Report the result and elapsed time when each game finishes. After an interruption, resume with the first incomplete command. Record the results in the producer PR. Consumers without an adoption PR take the change at their next production pin move. Once the PR merges, remove every temporary verification worktree (`git worktree remove --force`) and private Cargo target directory created for the run instead of waiting for `user-tmpfiles` to age them out.
+
+## Cross-repository specs
+
+When a single specification spans this repository and one or more consumers:
+
+- Merge the shared-library PR into `main` first so each adopting consumer pins an immutable merged commit, never an unmerged branch.
+- Keep each consumer's pin move and adapter migration in an isolated branch/PR so the pin and adapter remain atomically reversible together, separate from unrelated consumer work.
+- Follow each repository's own `CLAUDE.md` and tracker rules for branch layout, merge mechanics, work-item limits and issue closure, and keep private repositories' routes, paths, identifiers and detailed evidence strictly inside their own repositories.
 
 ## Adopting the merged pin
 
