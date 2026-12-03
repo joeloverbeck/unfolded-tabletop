@@ -42,12 +42,12 @@ capture is tied to the build that made it; the working directory, that directory
 Git revision and whether its tracked files are unchanged; the launching command's exit status, its
 standard-output line count, and the first line's status and any error; when that
 status is `ready`, what `observe` and `quit` answered; each --request as it was sent,
-its status, and for a capture its file and whether it was written; whether the socket
-was removed within ten seconds; and the saved log's last two lines. After an
-admitted session's exchange, the same ten-second deadline bounds the wait for the
-log writer to close. Confirming closure needs Linux file leases on the output
-filesystem. The record identifies a partial copy and reports any error confirming
-closure, reading the log or saving it.
+its status, and for a capture its file and whether it was written; the socket's
+state; and the saved log's last two lines. After an admitted session's exchange,
+the recorder has ten seconds to confirm socket removal and log writer closure.
+Confirming closure needs Linux file leases on the output filesystem. The record
+identifies a partial copy and reports any error confirming closure, reading the
+log or saving it.
 
 Each --request is one seat request, sent in the given order on the same connection
 after `observe` and before `quit`, and only when the start is `ready`; otherwise the
@@ -68,9 +68,9 @@ game, and compare the captures with `compare-captures`.
 
 Exit status: 0 once the record is written, whatever the start did. With
 --require-success, exit 1 after writing the record if the launcher failed, the seat
-did not answer successfully through quit, a capture file is missing, the socket
-remains, or the complete seat log could not be saved. Exit 2 when no record could
-be made.
+did not answer successfully through quit, a capture file is missing, socket
+removal was unconfirmed, or the complete seat log could not be saved. Exit 2 when
+no record could be made.
 ";
 /// The files `held-start` itself writes for a case, which no capture may name.
 const OWN_FILES: [&str; 6] = ["record", "stdout", "stderr", "seat.log", "sock", "sock.log"];
@@ -200,6 +200,8 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
         }
         Err(error) => return Err(error),
     };
+    // Keep the launched seat's log even if another run claims the path after quit.
+    let runtime_log = seat_log::open_current(&runtime_log, previous_log);
     let (stdout, valid_output) = match String::from_utf8(fs::read(file(".stdout"))?) {
         Ok(stdout) => (stdout, true),
         Err(error) if require_success => {
@@ -233,6 +235,9 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     record.push_str(&conversation);
     let deadline = Instant::now() + SHUTDOWN;
     let removed = loop {
+        if !ready {
+            break !socket.exists();
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break false;
@@ -245,13 +250,16 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     line(
         &mut record,
         "socket after",
-        &if removed { "removed" } else { "present" },
+        &match (removed, ready) {
+            (true, _) => "removed",
+            (false, true) => "removal unconfirmed",
+            (false, false) => "present",
+        },
     );
     let log_complete = seat_log::retain(
         &mut record,
-        &runtime_log,
+        runtime_log,
         &file(".seat.log"),
-        previous_log,
         // The launcher already waits for a seat that refuses admission.
         ready.then_some(deadline),
     );

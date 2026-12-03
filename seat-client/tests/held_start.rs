@@ -40,6 +40,7 @@ fn game(arguments: &[String]) -> ExitCode {
         "ready"
         | "late-log"
         | "open-log"
+        | "replaced-log"
         | "ready-without-capture"
         | "ready-with-directory"
         | "unsettled" => {
@@ -69,6 +70,13 @@ fn game(arguments: &[String]) -> ExitCode {
             println!("{REFUSED}");
             ExitCode::FAILURE
         }
+        "occupied" => {
+            assert!(socket.is_file(), "the occupied path was removed");
+            println!(
+                r#"{{"ok":false,"mode":"seat","status":"refused","error":"The socket path is occupied."}}"#
+            );
+            ExitCode::FAILURE
+        }
         "invalid-stdout" => {
             std::io::stdout().write_all(&[0xff]).unwrap();
             ExitCode::SUCCESS
@@ -90,6 +98,12 @@ fn serve(socket: &Path, case: &str) -> ExitCode {
     for line in BufReader::new(stream.try_clone().unwrap()).lines() {
         let request: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
         let status = match request["op"].as_str() {
+            Some("observe") if case == "replaced-log" => {
+                let log = log_of(socket);
+                std::fs::rename(&log, socket.with_extension("old-stderr")).unwrap();
+                std::fs::write(log, b"another run's log\n").unwrap();
+                "observed"
+            }
             Some("observe") => "observed",
             Some("settle") if case == "unsettled" => "unsettled",
             Some("settle") => "settled",
@@ -243,9 +257,31 @@ fn a_writer_that_remains_open_leaves_a_marked_partial_log(scratch: &Path) {
     assert!(start.elapsed() < Duration::from_secs(18), "{output:?}");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let record = read(scratch.join("open.record"));
-    assert!(record.ends_with("observe, quit: observed, bye\nsocket after: removed\nseat log incomplete: the runtime log writer did not close within ten seconds\nseat log, partial last lines:\n  listening\n"), "{record}");
+    assert!(record.ends_with("observe, quit: observed, bye\nsocket after: removed\nseat log incomplete: could not confirm the runtime log writer closed within ten seconds\nseat log, partial last lines:\n  listening\n"), "{record}");
     assert_eq!(read(scratch.join("open.seat.log")), "listening\n");
     assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+}
+
+fn replacing_the_runtime_path_keeps_the_admitted_seats_bytes(scratch: &Path) {
+    let output = record_from(
+        scratch,
+        scratch,
+        "swap",
+        "replaced-log",
+        &[],
+        &["--require-success"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let record = read(scratch.join("swap.record"));
+    assert!(
+        record.ends_with("seat log, last lines:\n  listening\n  The agent seat's session ended.\n"),
+        "{record}"
+    );
+    assert_eq!(
+        read(scratch.join("swap.seat.log")),
+        "listening\nThe agent seat's session ended.\n"
+    );
+    assert_eq!(read(scratch.join("swap.sock.log")), "another run's log\n");
 }
 
 fn a_failed_log_destination_is_diagnosed_in_both_modes(scratch: &Path) {
@@ -307,6 +343,24 @@ fn a_refused_start_records_its_error_and_sends_nothing(scratch: &Path) {
         read(scratch.join("down.seat.log")),
         "starting\nThe stand-in table refuses.\n"
     );
+
+    let socket = scratch.join("occupied.sock");
+    std::fs::write(&socket, b"an existing file").unwrap();
+    let start = Instant::now();
+    let output = record_from(
+        scratch,
+        scratch,
+        "occupied",
+        "occupied",
+        &[],
+        &["--require-success"],
+    );
+    assert!(start.elapsed() < Duration::from_secs(5), "{output:?}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let record = read(scratch.join("occupied.record"));
+    assert!(record.contains("first error: The socket path is occupied.\nsocket after: present\nseat log error: cannot open "), "{record}");
+    assert_eq!(read(socket), "an existing file");
+    assert!(!scratch.join("occupied.seat.log").exists());
 }
 
 fn a_case_already_recorded_is_refused_and_kept(scratch: &Path) {
@@ -632,7 +686,7 @@ fn main() -> ExitCode {
         _ => {}
     }
     // In order: the third reads the record the second wrote.
-    let tests: [Test; 15] = [
+    let tests: [Test; 16] = [
         (
             "a_record_names_the_executable_by_its_sha256",
             a_record_names_the_executable_by_its_sha256,
@@ -640,6 +694,10 @@ fn main() -> ExitCode {
         (
             "a_ready_start_records_its_exchange_and_the_removed_socket",
             a_ready_start_records_its_exchange_and_the_removed_socket,
+        ),
+        (
+            "replacing_the_runtime_path_keeps_the_admitted_seats_bytes",
+            replacing_the_runtime_path_keeps_the_admitted_seats_bytes,
         ),
         (
             "a_refused_start_records_its_error_and_sends_nothing",

@@ -19,36 +19,41 @@ pub(super) fn open_runtime(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// Open the current run's log while the launched seat still holds the socket path.
+pub(super) fn open_current(log: &Path, previous: Option<File>) -> Result<File> {
+    let source = open_runtime(log).with_context(|| format!("cannot open {}", log.display()))?;
+    let metadata = source
+        .metadata()
+        .context("cannot inspect the runtime log")?;
+    ensure!(
+        metadata.is_file(),
+        "{} is not a regular file",
+        log.display()
+    );
+    if let Some(previous) = previous {
+        let previous = previous
+            .metadata()
+            .context("cannot inspect the previous runtime log")?;
+        ensure!(
+            (metadata.dev(), metadata.ino()) != (previous.dev(), previous.ino()),
+            "the launcher did not create a fresh runtime log at {}",
+            log.display()
+        );
+    }
+    Ok(source)
+}
+
 /// Report the last lines of the bytes successfully saved at the destination.
 /// If closure cannot be confirmed, retain a snapshot marked as partial.
 pub(super) fn retain(
     record: &mut String,
-    log: &Path,
+    source: Result<File>,
     copy: &Path,
-    previous: Option<File>,
     deadline: Option<Instant>,
 ) -> bool {
     let mut complete = false;
     let retained = (|| -> Result<Vec<u8>> {
-        let source = open_runtime(log).with_context(|| format!("cannot open {}", log.display()))?;
-        let metadata = source
-            .metadata()
-            .context("cannot inspect the runtime log")?;
-        ensure!(
-            metadata.is_file(),
-            "{} is not a regular file",
-            log.display()
-        );
-        if let Some(previous) = previous {
-            let previous = previous
-                .metadata()
-                .context("cannot inspect the previous runtime log")?;
-            ensure!(
-                (metadata.dev(), metadata.ino()) != (previous.dev(), previous.ino()),
-                "the launcher did not create a fresh runtime log at {}",
-                log.display()
-            );
-        }
+        let source = source?;
         match deadline.map_or(Ok(()), |deadline| wait_for_writer(&source, deadline)) {
             Ok(()) => complete = true,
             Err(error) => {
@@ -126,7 +131,7 @@ fn wait_for_writer(file: &File, deadline: Instant) -> Result<()> {
     loop {
         ensure!(
             Instant::now() < deadline,
-            "the runtime log writer did not close within ten seconds"
+            "could not confirm the runtime log writer closed within ten seconds"
         );
         // SAFETY: the live read-only file owns this descriptor; F_SETLEASE takes an int.
         if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLEASE, libc::F_RDLCK) } != -1 {
