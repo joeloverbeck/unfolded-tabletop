@@ -49,7 +49,7 @@ For each consumer, resolve its current work-item allocation before queuing
 verification. A row marked **Constitution default** uses the game's own
 constitutional limit and any owner ruling that applies to the selected work.
 
-At activation, name the consumers in scope, their checks and the evidence required before merge in the issue or PR. Refresh each consumer's `origin/main` before preparing its isolated checkout and use `move-pin` to select the pushed producer head. If a base moves before verification and the result must cover the newer base, inspect the intervening changes and rerun the affected checks there.
+At activation, name the consumers in scope, their checks and the evidence required before merge in the issue or PR. For adoption PRs, include the [merged-pin verification plan](#adopting-the-merged-pin). Refresh each consumer's `origin/main` before preparing its isolated checkout and use `move-pin` to select the pushed producer head. If a base moves before verification and the result must cover the newer base, inspect the intervening changes and rerun the affected checks there.
 
 **Full checks.** Run each in-scope game's Verify command by default. Use the full route for migrations and changes to existing defaults, public signatures, renderer wiring or other shared behavior. Include every game when the change can affect them all. When both focused and full Cargo checks are planned, use the same workspace selection, features and target directory where possible. Take focused results from the full run when it already exercises the named case.
 
@@ -74,10 +74,16 @@ When a single specification spans this repository and one or more consumers:
 
 ## Adopting the merged pin
 
+Plan which checks each consumer can carry forward and which checks and
+native probes must run again at the merged pin. For probes that claim
+results for a specific executable, record its SHA-256 and repeat them if the
+final build produces different bytes.
+
 Move each adopting consumer's pins to the producer's merge commit with `move-pin`.
 Exact-head consumer CI suffices for rechecking the pin when all three conditions
 hold. The consumer's delivery gates still apply, including [Cuba Libre's full
-native hardware suite on the reviewed delivery head](https://github.com/joeloverbeck/cuba-libre-unfolded/blob/main/docs/agents/native-tests.md#tickets-and-deliveries).
+native hardware suite on the reviewed delivery head](https://github.com/joeloverbeck/cuba-libre-unfolded/blob/main/docs/agents/native-tests.md#tickets-and-deliveries)
+and [Baseball's equipped-machine delivery checks](#baseball-highlights-unfolded).
 
 - The producer trees match, as checked with `git diff --quiet <verified-producer-head> <producer-merge-commit>`.
 - The consumer's current base is the base used for its previous verification.
@@ -105,7 +111,8 @@ delivery inputs, schedule the expensive run after it lands when practical.
 - **Merge:** after CI's "Rust checks" passes, use `scripts/tools merge-reviewed --pr <n> --head <sha> --base <main sha>`. Auto-close is off. Close an accepted issue with `scripts/tools publish comment --issue <n> --body-file <f> --close` (`docs/agents/github-administration.md`).
 - **Public text:** issues, comments and PR bodies go through `scripts/tools publish` (`issue`, `comment`, `pr-body`), whose preflight refuses private path forms. Name an evidence file by its case or file name, never by a `local/…` path.
 - **Tools in a new worktree:** the first `scripts/tools` call builds `arkham-tools` into `target/agent-tools`, which takes about two minutes. Use the shared checkout's `scripts/build-slot -- scripts/tools <arguments>` from Arkham.
-- **Work-item limit:** Constitution default.
+- **Work-item limit:** Constitution default. Read
+  [Arkham's current allocation](https://github.com/joeloverbeck/arkham-unfolded/issues/89#issuecomment-6577345060) and its owner rulings before activation.
 - **Pins a whole response:** `gathering_tabletop::seat::tests::nothing_hidden_appears_in_what_the_seat_reports` pins the response's top-level keys. A new response field changes it.
 - **Motion captures.** Start from a `gathering_draw_review` save with its recorded revision, view and choice. For the action draw, activate `deck:tony` at that revision to open its menu, then activate the recorded draw choice. Capture during the turn after `{"op":"advance","steps":13}`. Advance by another fixed count long enough to land, then use `{"op":"settle","steps":0}` to confirm the table is settled before capturing the landing. Send the same requests in both runs. A short `settle` can return `unsettled` during motion, which makes `held-start --require-success` fail. [Draw review saves and routes](https://github.com/joeloverbeck/arkham-unfolded/blob/main/docs/experiments/gathering-setup.md#card-draw-review-preparation)
 

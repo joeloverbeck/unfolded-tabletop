@@ -57,14 +57,15 @@ Use the [consumer's capture route](../../../docs/agents/consumers.md) for change
 
 Before editing render scheduling or readiness, name each changed sampler and the command or test that exercises it in the issue. Record where tests inject status and what they prove about downstream handling. Use evidence from the actual renderer for claims about sampler execution or renderer readiness. Record whether windowed acceptance is required and how it will be obtained or deferred. Keep the commands and renderer settings with the results.
 
-Before editing queue admission, deadlines or shutdown in concurrent code or its
-test fixtures, trace when a request is admitted, when an observer can see it and
-which outcome wins when operations race. If the path acquires a resource, name
+Before editing concurrent code or fixtures for queue admission, deadlines,
+shutdown or file publication, trace when the operation begins, when its result
+becomes visible and which outcome wins when operations race. If the path acquires a resource, name
 when it acquires the specific instance, what observation proves completion and
 what happens on refusal or failed acquisition. Choose a focused regression for
-plausible premature signals or resource replacement. Run the focused regression,
-finish the ordering review and resolve findings that could invalidate the checks
-before queuing full producer or consumer checks.
+plausible premature signals or resource replacement. Use a synchronized
+fixture or trace to show the tested ordering or collision and its outcome. Run
+the focused regression, finish the ordering review and resolve findings that
+could invalidate the checks before queuing full producer or consumer checks.
 
 When a producer change affects consumers, commit and check the producer, then push the candidate so Cargo can fetch its revision. Wait for that check to pass before moving consumer pins, including when Cargo can fetch the candidate locally. Before merging the producer, use `move-pin` to pin each affected consumer's worktree to that revision and pass its checks there. Follow [Compatibility checks](../../../docs/agents/consumers.md#compatibility-checks) for consumers that need no adoption PR. After the producer merges, follow [Adopting the merged pin](../../../docs/agents/consumers.md#adopting-the-merged-pin) for consumer PRs.
 
