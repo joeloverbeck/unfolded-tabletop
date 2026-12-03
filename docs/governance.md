@@ -74,6 +74,7 @@ It makes no claim of general framework fitness, and it does not cover a mechanis
 | `random::fresh_seed` | Two-consumer specialization | #21 |
 | `seat::ui_target` | Two-consumer specialization | #15 |
 | `unfolded-dev-tools` | Two-consumer specialization; `compare-captures` does not widen it, since Cuba Libre and mudsong run it from a checkout of this repository and neither pins nor depends on it | #27, #52 |
+| `helper_reachability` | Baseball Highlights extension for changed-test selection in Cuba Libre and Baseball Highlights | #151 |
 | `unfolded-random`'s generator, index and shuffle | Third-consumer waiver | this file |
 | `capture` | Third-consumer waiver | this file |
 | `pipeline::is_ready` | [Cuba Libre extension accepted 2026-11-14](https://github.com/joeloverbeck/cuba-libre-unfolded/blob/38e988442dfa6ac287baf0a373e77fde5ac77764/docs/foundation/03-engineering-and-reuse.md#accepted-evid-6-waiver), for the render-cache checks in Arkham and Cuba Libre | #103 |

@@ -42,5 +42,6 @@ To withdraw a change here, first revert each adopting consumer's adapter and its
 | `window_size` | Arkham `985a5b963612fe882115e1c8894ee802f2d37109`: `WindowSizeLog` and `log_window_size` in `src/tabletop_health.rs` | #83, [Arkham #279](https://github.com/joeloverbeck/arkham-unfolded/issues/279), [Cuba Libre #111](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/111) |
 | `held-start` | Written here | `fcdda27`; captures #52 |
 | `unfolded-dev-tools` | Arkham `d0b57009ba037ca8756a4f2756dcb550d8634773` | #27, [Arkham #249](https://github.com/joeloverbeck/arkham-unfolded/issues/249), [Netrunner #37](https://github.com/joeloverbeck/netrunner-unfolded/issues/37); tests #30 |
+| `helper_reachability` | Cuba Libre `bf0f028` and Baseball Highlights `0c5bfa3`, from their changed-test selectors | #151 |
 | `compare-captures` | Written here | #52 |
 | `unfolded_dev_tools::window_capture` | Arkham `310607d119e66539f6ee875843f05fc873375e7e`: `X11::capture` and `ClientImage` in `tools/src/desktop.rs` | [Baseball Highlights #116](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/116), of [Baseball Highlights #115](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/115) |

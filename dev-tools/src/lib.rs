@@ -22,6 +22,7 @@ use std::{
 };
 
 pub mod check;
+pub mod helper_reachability;
 pub mod process;
 pub mod reader;
 pub mod window_capture;
