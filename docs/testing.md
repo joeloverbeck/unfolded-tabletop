@@ -88,6 +88,7 @@ Rustup selects the compiler and components in `rust-toolchain.toml`, and the com
 - **`git`**: `dev-tools/tests/cli` needs it to build a repository for the recorder's source fingerprints. `seat-client/tests/held_start.rs` needs it to build a repository for `--clean`, and `dev-tools/tests/move_pin.rs` to build the checkouts whose pins it moves.
 - **Linux's `/proc`, `sh` and `sleep`**: `dev-tools/tests/process.rs` starts its children with `sh` and `sleep`, and the process support it tests reads `/proc`. `seat-client/tests/stdio.rs` spawns stand-in child processes from its own test executable and reads `/proc` to distinguish a reparented zombie grandchild after process-group cleanup.
 - **`sha256sum`**: `seat-client/tests/held_start.rs` checks the executable's digest in a record against coreutils' own.
+- **Linux file leases** on the temporary filesystem: `seat-client/tests/held_start.rs` exercises the recorder's wait for the detached seat to close its stderr log.
 
 `tests/seat.rs` takes about 30 seconds: one case waits out the capture limit for pipelines that are never ready.
 

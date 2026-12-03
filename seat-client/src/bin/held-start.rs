@@ -14,8 +14,11 @@ use std::{
 use unfolded_seat_client as seat_client;
 use unfolded_seat_protocol::{Request, Status};
 
-/// How long the seat may take to remove its socket after `quit` or a refusal.
-const SOCKET_REMOVAL: Duration = Duration::from_secs(10);
+#[path = "held-start/seat_log.rs"]
+mod seat_log;
+
+/// How long the seat may take to remove its socket and close its log after the exchange.
+const SHUTDOWN: Duration = Duration::from_secs(10);
 /// How long one response may take once the seat has been admitted.
 const RESPONSE: Duration = Duration::from_secs(180);
 const USAGE: &str = "usage: held-start [--clean] [--require-success] [--request <json>]... <out-dir> <case> -- <command> [<argument>...]";
@@ -39,8 +42,12 @@ capture is tied to the build that made it; the working directory, that directory
 Git revision and whether its tracked files are unchanged; the launching command's exit status, its
 standard-output line count, and the first line's status and any error; when that
 status is `ready`, what `observe` and `quit` answered; each --request as it was sent,
-its status, and for a capture its file and whether it was written; whether the socket
-was removed within ten seconds; and the log's last two lines.
+its status, and for a capture its file and whether it was written; the socket's
+state; and the saved log's last two lines. After an admitted session's exchange,
+the recorder has ten seconds to confirm socket removal and log writer closure.
+Confirming closure needs Linux file leases on the output filesystem. The record
+identifies a partial copy and reports any error confirming closure, reading the
+log or saving it.
 
 Each --request is one seat request, sent in the given order on the same connection
 after `observe` and before `quit`, and only when the start is `ready`; otherwise the
@@ -61,8 +68,9 @@ game, and compare the captures with `compare-captures`.
 
 Exit status: 0 once the record is written, whatever the start did. With
 --require-success, exit 1 after writing the record if the launcher failed, the seat
-did not answer successfully through quit, a capture file is missing, or the socket
-remains. Exit 2 when no record could be made.
+did not answer successfully through quit, a capture file is missing, socket
+removal was unconfirmed, or the complete seat log could not be saved. Exit 2 when
+no record could be made.
 ";
 /// The files `held-start` itself writes for a case, which no capture may name.
 const OWN_FILES: [&str; 6] = ["record", "stdout", "stderr", "seat.log", "sock", "sock.log"];
@@ -163,6 +171,8 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     line(&mut record, "working directory", &directory.display());
     line(&mut record, "revision", &revision);
 
+    let runtime_log = file(".sock.log");
+    let previous_log = seat_log::open_runtime(&runtime_log).ok();
     let launch = Command::new(program)
         .args(rest)
         .arg("--socket")
@@ -190,6 +200,8 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
         }
         Err(error) => return Err(error),
     };
+    // Keep the launched seat's log even if another run claims the path after quit.
+    let runtime_log = seat_log::open_current(&runtime_log, previous_log);
     let (stdout, valid_output) = match String::from_utf8(fs::read(file(".stdout"))?) {
         Ok(stdout) => (stdout, true),
         Err(error) if require_success => {
@@ -221,21 +233,41 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     let ready = first_status == Status::Ready.name();
     let (conversation, exchanged) = converse(&socket, &extras, ready);
     record.push_str(&conversation);
-    let deadline = Instant::now() + SOCKET_REMOVAL;
-    while socket.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let removed = !socket.exists();
+    let deadline = Instant::now() + SHUTDOWN;
+    let removed = loop {
+        if !ready {
+            break !socket.exists();
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break false;
+        }
+        if !socket.exists() {
+            break true;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
+    };
     line(
         &mut record,
         "socket after",
-        &if removed { "removed" } else { "present" },
+        &match (removed, ready) {
+            (true, _) => "removed",
+            (false, true) => "removal unconfirmed",
+            (false, false) => "present",
+        },
     );
-    record.push_str(&seat_log(&socket, &file(".seat.log")));
+    let log_complete = seat_log::retain(
+        &mut record,
+        runtime_log,
+        &file(".seat.log"),
+        // The launcher already waits for a seat that refuses admission.
+        ready.then_some(deadline),
+    );
     fs::write(&record_path, &record)
         .with_context(|| format!("cannot write {}", record_path.display()))?;
     let admitted = first.is_some_and(|answer| answer["ok"].as_bool() == Some(true));
-    let exit = if require_success && !(launched && valid_output && admitted && exchanged && removed)
+    let exit = if require_success
+        && !(launched && valid_output && admitted && exchanged && removed && log_complete)
     {
         ExitCode::FAILURE
     } else {
@@ -482,45 +514,6 @@ fn exchange(socket: &Path, requests: &[String]) -> (Vec<String>, Option<String>,
         Err(error) => Some(format!("{error:#}")),
     };
     (statuses, ended, successful)
-}
-
-/// Copy the seat's log, which the launcher writes at the socket's path with `.log`
-/// added, and quote its last two lines.
-fn seat_log(socket: &Path, copy: &PathBuf) -> String {
-    let mut log = socket.as_os_str().to_owned();
-    log.push(".log");
-    match fs::read_to_string(&log) {
-        Ok(text) => {
-            let _ = fs::write(copy, &text);
-            let last: Vec<&str> = text.lines().rev().take(2).collect();
-            let mut quoted = "seat log, last lines:\n".to_owned();
-            for line in last.into_iter().rev() {
-                let _ = writeln!(quoted, "  {}", plain(line));
-            }
-            quoted
-        }
-        Err(_) => "seat log: none\n".to_owned(),
-    }
-}
-
-/// `line` without the terminal's colour sequences, which Bevy's log writes.
-fn plain(line: &str) -> String {
-    let mut text = String::with_capacity(line.len());
-    let mut characters = line.chars();
-    while let Some(character) = characters.next() {
-        if character == '\x1b' {
-            if characters.next() == Some('[') {
-                for code in characters.by_ref() {
-                    if ('@'..='~').contains(&code) {
-                        break;
-                    }
-                }
-            }
-        } else {
-            text.push(character);
-        }
-    }
-    text
 }
 
 /// A command word as a shell reads it back: quoted when it holds a space or a quote.
