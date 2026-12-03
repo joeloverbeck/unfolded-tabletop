@@ -3,21 +3,22 @@
 //! This crate is independent of the tabletop runtime and rendering dependencies,
 //! and the runtime crate does not depend on it.
 //!
-//! A consumer may embed [`reader`], [`check`], [`process`], [`window_capture`] and
-//! [`digest`], or call [`run_cli`] for the same reading and recording commands in a
+//! A consumer may embed [`reader`], [`check`], [`process`], [`window_capture`],
+//! [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
+//! recording commands in a
 //! process of their own, which installs its interrupt handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
 //! logs, source fingerprints, interruption and child cleanup. What they produce is
 //! mechanical evidence, not authority to accept or publish a result. The
 //! `compare-captures` binary is not part of [`run_cli`], so the commands a consumer
 //! wraps through it are unchanged.
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
-    fs::File,
-    io::{Read, Write},
+    fs::{self, File, Permissions},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -95,4 +96,80 @@ pub fn digest(path: &Path) -> Result<String> {
         hasher.update(&buffer[..count]);
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// Copy a file selected by its lowercase hexadecimal SHA-256 to a fresh destination.
+///
+/// The temporary copy is created beside the destination. Both its bytes and a
+/// fresh read of the source must match `expected_sha256` before publication.
+/// The installation preserves an occupied destination, including when another
+/// writer wins the installation race. In that case the error chain contains an
+/// I/O error with kind [`io::ErrorKind::AlreadyExists`].
+///
+/// If supplied, `permissions` are applied to the verified temporary file before
+/// installation. Otherwise its private temporary-file permissions are kept.
+/// The caller owns the source selection, destination directory and any further
+/// checks between installation and use.
+pub fn copy_verified(
+    source: &Path,
+    destination: &Path,
+    expected_sha256: &str,
+    permissions: Option<Permissions>,
+) -> Result<()> {
+    let bytes = fs::metadata(source)
+        .with_context(|| {
+            format!(
+                "Cannot prepare copy from {} to {}",
+                source.display(),
+                destination.display()
+            )
+        })?
+        .len();
+    let transfer = || {
+        format!(
+            "{bytes} bytes from {} to {}",
+            source.display(),
+            destination.display()
+        )
+    };
+    let parent = destination
+        .parent()
+        .with_context(|| format!("Cannot stage {}: destination needs a parent", transfer()))?;
+    let directory = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let mut staged = tempfile::NamedTempFile::new_in(directory)
+        .with_context(|| format!("Cannot prepare staging of {}", transfer()))?;
+    let copied = (|| -> Result<()> {
+        io::copy(&mut File::open(source)?, staged.as_file_mut())?;
+        ensure!(
+            digest(staged.path())? == expected_sha256 && digest(source)? == expected_sha256,
+            "Selected source changed while copying"
+        );
+        if let Some(permissions) = permissions {
+            staged.as_file().set_permissions(permissions)?;
+        }
+        Ok(())
+    })();
+    let (error, staged) = match copied {
+        Ok(()) => match staged.persist_noclobber(destination) {
+            Ok(_) => return Ok(()),
+            Err(error) => (
+                anyhow::Error::from(error.error).context("Cannot install verified copy"),
+                error.file,
+            ),
+        },
+        Err(error) => (error, staged),
+    };
+    let partial = staged.path().to_owned();
+    let cleanup = match staged.close() {
+        Ok(()) => "incomplete copy removed".to_owned(),
+        Err(error) => format!(
+            "could not remove incomplete copy {}: {error}",
+            partial.display()
+        ),
+    };
+    Err(error.context(format!("Cannot stage {}; {cleanup}", transfer())))
 }
