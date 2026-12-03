@@ -34,7 +34,8 @@ Run the first cold build and every test in a fresh scope with
 `systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`
 unless the game's entry point creates its own scope. From the consumer
 worktree, run each heavy command through the shared checkout's
-`scripts/build-slot -- <command>`. During a wait, run
+`scripts/build-slot -- <command>`. Keep its queue and execution durations with
+the check record. During a wait, run
 `scripts/build-slot --status` in the same execution context so it can see
 the same processes and scopes. If the cold `unfolded-lettering` test from #137
 queues again, record the peak sampled Cargo process-tree RSS and the fresh
@@ -53,7 +54,14 @@ Use the [consumer's capture route](../../../docs/agents/consumers.md) for change
 
 Before editing render scheduling or readiness, name each changed sampler and the command or test that exercises it in the issue. Record where tests inject status and what they prove about downstream handling. Use evidence from the actual renderer for claims about sampler execution or renderer readiness. Record whether windowed acceptance is required and how it will be obtained or deferred. Keep the commands and renderer settings with the results.
 
-When changing queue admission, deadlines or shutdown in concurrent code or its test fixtures, run the focused regression and finish the ordering review before queuing full producer or consumer checks. Trace when a request is admitted, when an observer can see it and which outcome wins when operations race. Resolve findings that could invalidate the checks before queuing them.
+Before editing queue admission, deadlines or shutdown in concurrent code or its
+test fixtures, trace when a request is admitted, when an observer can see it and
+which outcome wins when operations race. If the path acquires a resource, name
+when it acquires the specific instance, what observation proves completion and
+what happens on refusal or failed acquisition. Choose a focused regression for
+plausible premature signals or resource replacement. Run the focused regression,
+finish the ordering review and resolve findings that could invalidate the checks
+before queuing full producer or consumer checks.
 
 When a producer change affects consumers, commit and check the producer, then push the candidate so Cargo can fetch its revision. Wait for that check to pass before moving consumer pins, including when Cargo can fetch the candidate locally. Before merging the producer, use `move-pin` to pin each affected consumer's worktree to that revision and pass its checks there. Follow [Compatibility checks](../../../docs/agents/consumers.md#compatibility-checks) for consumers that need no adoption PR. After the producer merges, follow [Adopting the merged pin](../../../docs/agents/consumers.md#adopting-the-merged-pin) for consumer PRs.
 
@@ -84,8 +92,11 @@ For GitHub Actions verification, start with
 check's run ID from its `detailsUrl` and use
 `gh run view <id> --json headSha,event,status,conclusion` to confirm that the
 pull-request run covers `headRefOid`. If its check has yet to appear, refresh
-the PR rollup after propagation. Use `gh run watch <id> --exit-status` to
-record the terminal result.
+the PR rollup after propagation. Save the run ID and verified head with the
+check record. Use `gh run watch <id> --compact --interval 30 --exit-status`.
+If the watcher stops before reporting a terminal result, query that run again
+and verify its head and event. Resume watching the same run if it is active.
+Record GitHub's terminal conclusion.
 
 Before merging, recheck the live base, the exact reviewed head and the
 repository's delivery gates. An owner decision to proceed without a hosted
