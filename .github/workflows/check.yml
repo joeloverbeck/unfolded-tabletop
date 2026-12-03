@@ -35,3 +35,16 @@ jobs:
           cache-bin: false
       - name: Formatting, Clippy and tests
         run: scripts/check
+      - name: Install Xvfb for X11 geometry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+      - name: Verify X11 client geometry under Xvfb
+        shell: bash
+        run: |
+          test_name=geometry_finds_painted_client_corners_before_and_after_resize
+          log="$RUNNER_TEMP/window-geometry.log"
+          xvfb-run -a -s '-screen 0 640x480x24 -screen 1 640x480x24 -nolisten tcp' \
+            cargo test --locked -p unfolded-dev-tools --test window_geometry \
+            -- --ignored --exact "$test_name" | tee "$log"
+          grep -Fx "test $test_name ... ok" "$log"
