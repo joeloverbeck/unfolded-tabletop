@@ -130,15 +130,25 @@ impl<S: Step> CardQueue<S> {
         self.landed
     }
 
+    /// Reads the phase of a zero-based step index in constant time.
+    /// Returns `None` if the index is outside the queue.
+    pub fn phase(&self, index: usize) -> Option<Phase> {
+        self.steps.get(index).map(|_| self.phase_of_step(index))
+    }
+
     /// Every step in order, with its phase.
     pub fn phases(&self) -> impl Iterator<Item = (&S, Phase)> {
-        self.steps.iter().enumerate().map(|(index, step)| {
-            let phase = match index.cmp(&self.landed) {
-                std::cmp::Ordering::Less => Phase::Landed,
-                std::cmp::Ordering::Equal => Phase::Moving(self.elapsed),
-                std::cmp::Ordering::Greater => Phase::Waiting,
-            };
-            (step, phase)
-        })
+        self.steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| (step, self.phase_of_step(index)))
+    }
+
+    fn phase_of_step(&self, index: usize) -> Phase {
+        match index.cmp(&self.landed) {
+            std::cmp::Ordering::Less => Phase::Landed,
+            std::cmp::Ordering::Equal => Phase::Moving(self.elapsed),
+            std::cmp::Ordering::Greater => Phase::Waiting,
+        }
     }
 }
