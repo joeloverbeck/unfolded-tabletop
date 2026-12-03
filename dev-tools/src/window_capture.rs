@@ -1,4 +1,4 @@
-//! The pixels of an X11 client window, read through core `GetImage`, extracted from
+//! Geometry and pixels of an X11 client window. The `GetImage` read was extracted from
 //! Arkham's tools 310607d119e66539f6ee875843f05fc873375e7e for Baseball Highlights'
 //! native harness ([Baseball Highlights #116]).
 //!
@@ -9,13 +9,16 @@
 //! as Xvfb and an ordinary 24-bit desktop serve it. Anything else is refused, never
 //! guessed. The fourth byte of each pixel is not read.
 //!
-//! The consumer owns which window it reads and how it knows that window is its
-//! game's, the size it asks for, focus, waiting for a frame, cropping, and where and
-//! how a picture is written. Nothing here checks that the window still has the size
-//! asked for; the server refuses a rectangle outside it.
+//! [`geometry`] reads the drawable size and locates its pixel `(0, 0)` on its own
+//! root window, including through a reparenting window manager. Geometry and
+//! pixels can be sampled independently.
 //!
-//! This repository's tests hold [`decode`] on replies they write. No test here
-//! reaches an X server: [`capture`] runs only on its consumers' native paths.
+//! The consumer owns window selection, identity, focus, size limits, frame waits,
+//! cropping, and image output. It can recheck geometry across a capture when it
+//! needs to detect a move or resize.
+//!
+//! The isolated Xvfb test compares geometry with painted client corners visible
+//! in the root image. Consumer tests exercise their own native capture policy.
 //!
 //! [Baseball Highlights #116]: https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/116
 use anyhow::{Context, Result, ensure};
@@ -26,6 +29,47 @@ use x11rb::{
 
 /// The most pixels a frame may hold, so a corrupt reply cannot ask for gigabytes.
 const MOST_PIXELS: usize = 25_000_000;
+
+/// An X11 client drawable's geometry on its own screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    /// Signed root-relative coordinates of drawable pixel `(0, 0)`.
+    pub origin: (i16, i16),
+    /// Drawable width and height in pixels, excluding the window border.
+    pub size: (u16, u16),
+    /// The zero-based screen number in the connection's setup.
+    pub screen: usize,
+}
+
+/// Read a client drawable's size and translate its origin to its own root.
+///
+/// The two X11 requests sample independently. A caller that needs to detect
+/// subsequent window changes can read again around its operation.
+pub fn geometry(connection: &impl Connection, window: Window) -> Result<Geometry> {
+    let drawable = connection
+        .get_geometry(window)?
+        .reply()
+        .context("X11 GetGeometry failed")?;
+    let origin = connection
+        .translate_coordinates(window, drawable.root, 0, 0)?
+        .reply()
+        .context("X11 TranslateCoordinates failed")?;
+    ensure!(
+        origin.same_screen,
+        "X11 client and root are on different screens"
+    );
+    let screen = connection
+        .setup()
+        .roots
+        .iter()
+        .position(|screen| screen.root == drawable.root)
+        .context("X11 drawable root has no screen in the connection setup")?;
+    Ok(Geometry {
+        origin: (origin.dst_x, origin.dst_y),
+        size: (drawable.width, drawable.height),
+        screen,
+    })
+}
 
 /// A window's pixels as rows of 8-bit red, green and blue, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +99,10 @@ impl Frame {
 }
 
 /// Read `width × height` pixels of `window` from its origin and decode them.
+///
+/// The dimensions select a rectangle. The server refuses a rectangle outside
+/// the drawable. A caller that needs to verify the current size can read
+/// [`geometry`] separately.
 pub fn capture(
     connection: &impl Connection,
     window: Window,

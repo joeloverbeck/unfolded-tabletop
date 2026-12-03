@@ -108,6 +108,16 @@ The ignored `tests/image_set.rs` check also requires a Vulkan render device. It 
 cargo test --locked --features render --test image_set -- --ignored
 ```
 
+The ignored `dev-tools/tests/window_geometry.rs` check needs an isolated Xvfb
+server with two 24-bit X11 screens. It reads a bare client on screen 0 and a
+reparented client on screen 1 through one connection. It compares geometry
+against the painted corners in the root image before and after each resize.
+
+```bash
+xvfb-run -a -s '-screen 0 640x480x24 -screen 1 640x480x24 -nolisten tcp' \
+  cargo test --locked -p unfolded-dev-tools --test window_geometry -- --ignored
+```
+
 Rustup selects the compiler and components in `rust-toolchain.toml`, and the committed lockfile fixes the dependencies. Beyond that:
 
 - **Network** on a cold Cargo cache, to fetch the locked dependencies.
