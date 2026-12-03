@@ -55,7 +55,14 @@ At activation, name the consumers in scope, their checks and the evidence requir
 
 **Focused trial.** At activation of the next eligible change, the owner may select one trial for an additive, opt-in API whose source audit establishes that existing calls and defaults keep their behavior. Name a real entry point and the expected default behavior for every affected consumer. Require the full producer checks, a regression for the opt-in behavior and an executed check of each named consumer path. Use the full route when compatibility scope is uncertain, a named path cannot provide the expected evidence, or the patch changes any behavior covered by the full route. At closeout, compare elapsed verification time, any gaps and any fallback with the full route before the owner decides whether to keep the trial.
 
-Run the consumer checks in separate recorded sessions, one game at a time. Keep the producer head, consumer base, command, log and terminal result. Use `run.json` where the recorder supplies it, and keep the exit code alongside the log otherwise. For a running record, check that the recorded process is still active and read the log's last completed phase. Report the result and elapsed time when each game finishes. After an interruption, resume with the first incomplete command. Record the results in the producer PR. Consumers without an adoption PR take the change at their next production pin move. Once the PR merges, remove every temporary verification worktree (`git worktree remove --force`) and private Cargo target directory created for the run instead of waiting for `user-tmpfiles` to age them out.
+Run the consumer checks in separate recorded sessions, one game at a time. Keep the producer head, consumer base, command, log and terminal result. Use `run.json` where the recorder supplies it, and keep the exit code alongside the log otherwise. For a running record, check that the recorded process is still active and read the log's last completed phase. Report the result and elapsed time when each game finishes. After an interruption, resume with the first incomplete command. Record the results in the producer PR. Consumers without an adoption PR take the change at their next production pin move.
+
+### Verification worktrees and targets
+
+Keep task-private worktrees, Cargo targets and evidence for the owner. For a
+compatibility-only checkout whose cleanup the owner approved, retain its check
+record outside the worktree and remove the approved worktree and target after
+the producer merges.
 
 ## Cross-repository specs
 
@@ -77,6 +84,17 @@ native hardware suite on the reviewed delivery head](https://github.com/joelover
 - The diff from the verified consumer head changes only the shared revision in its manifests and lockfiles.
 
 Otherwise, bring in the current consumer base, review the delta, and rerun the affected consumer checks on the merged producer pin before merging the consumer PR.
+
+### Live base for a final check
+
+Before queueing an expensive consumer delivery check, confirm the recorded
+comparison base is still live. Recheck it inside the queued command after slot
+admission, before the build or native suite starts. Use the game's live-base
+check or compare the revision from
+`git ls-remote --exit-code origin refs/heads/main` with the recorded base.
+When the base moved, inspect the intervening changes and bring in the new base
+before running affected checks. When a known incoming merge affects the
+delivery inputs, schedule the expensive run after it lands when practical.
 
 ## Arkham Unfolded
 
@@ -122,7 +140,13 @@ Otherwise, bring in the current consumer base, review the delta, and rerun the a
 
 ## Baseball Highlights Unfolded
 
-- **Verify:** `scripts/check`, which CI runs: formatting, the game's tests without its table, a typecheck of every target, the table's input, label and playback tests (`cargo test --locked --bin baseball-highlights-unfolded`, which need no GPU) and its native smoke harness's tests. Its root manifest and `tools/Cargo.toml` both pin unfolded-tabletop; move them together. Its native smoke runs under Xvfb with the owner's local card collection; record whether it was run.
+- **Verify.** CI runs `scripts/check` for formatting, tests without the table,
+  typechecking every target, tabletop input, label and playback tests, and the
+  native smoke harness's tests. Move the pins in the root manifest and
+  `tools/Cargo.toml` together. For final manifest or pin changes, run
+  `scripts/check --delivery --base REV --list` to identify equipped-machine
+  checks. Run those checks and retain their evidence as described in
+  [Baseball's delivery verification guide](https://github.com/joeloverbeck/baseball-highlights-unfolded/blob/main/README.md#repository-checks).
 - **Merge:** with a merge commit after CI passes on the reviewed head; activating its issue authorizes pushing the branch and opening the pull request (its `CLAUDE.md`).
 - **Playback:** its draw and recycle beats and its Press Box transfers play through `card_queue`; the seat reports a transfer in flight as unsettled.
 - **Shuffle capture:** the desktop registers the shuffle renderer. Use `scripts/native-routes game-one-late-recycle` under Xvfb for rendered recycle carry and skip evidence. The agent seat serves without the shuffle systems. For the exact rolled carry under the 9× stadium scale, run `cargo test --locked --bin baseball-highlights-unfolded packet_faces_follow_their_scaled_and_rolled_bodies`.

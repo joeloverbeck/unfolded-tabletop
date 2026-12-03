@@ -22,6 +22,36 @@ environment. The recorder writes the command's output to `check.log` and its
 arguments, source fingerprints and terminal outcome to `run.json`. Check the
 record for `finished` and the expected exit code before citing the result.
 
+### Checks that can outlast the shell
+
+Start long or queued checks in a detached user service. Use the consumer's own
+detached entry point when it supports the check. Otherwise, give the service
+the tested checkout, its private Cargo target, and the same slot and memory
+scope as a foreground run.
+
+From the tested checkout, set `recorder` to the absolute path of the built
+`unfolded-dev-tools` executable and `shared_checkout` to the absolute path of
+the producer checkout. Set `CARGO_TARGET_DIR` to the absolute private target
+path and choose a fresh service name `unit` and absolute record path
+`record_dir`.
+
+```bash
+systemd-run --user --collect --property=Type=exec --expand-environment=no \
+  --unit="$unit" --working-directory="$PWD" \
+  --setenv="PATH=$PATH" --setenv="CARGO_TARGET_DIR=$CARGO_TARGET_DIR" -- \
+  "$recorder" record-check --output-dir "$record_dir" -- \
+  "$shared_checkout/scripts/build-slot" -- \
+  systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G \
+  -p MemorySwapMax=1G -- sh -c 'git rev-parse HEAD && exec scripts/check'
+```
+
+A successful launch means the service started. Follow `check.log` and read
+`run.json` for the terminal result. If the shell is interrupted, check
+`systemctl --user is-active "$unit.service"` and resume observing the same
+record while it is active. If the service has ended without a terminal result,
+treat that attempt as incomplete. For a retry, retain the earlier record and
+choose a fresh directory.
+
 ## Run a disposable probe with a game's dependencies
 
 Add a Cargo example in a temporary copy of the consumer at the revision under review. Building there uses the game's lockfile, workspace patches and features. For example, run this from the root of a Cuba Libre checkout to exercise the mesh-picking dependency its table enables.

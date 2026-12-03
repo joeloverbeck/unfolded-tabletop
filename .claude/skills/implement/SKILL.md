@@ -34,8 +34,9 @@ Run the first cold build and every test in a fresh scope with
 `systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`
 unless the game's entry point creates its own scope. From the consumer
 worktree, run each heavy command through the shared checkout's
-`scripts/build-slot -- <command>`. Keep its queue and execution durations with
-the check record. During a wait, run
+`scripts/build-slot -- <command>`. Start long or queued checks with the
+[detached check recipe](../../../docs/testing.md#checks-that-can-outlast-the-shell).
+Keep queue and execution durations with the check record. During a wait, run
 `scripts/build-slot --status` in the same execution context so it can see
 the same processes and scopes. If the cold `unfolded-lettering` test from #137
 queues again, record the peak sampled Cargo process-tree RSS and the fresh
@@ -45,8 +46,10 @@ thresholds before proposing a change to that command's admission.
 Run one recorded check command per game, in sequence. Keep its revision,
 command, log and terminal result before starting the next. Report each result
 as it arrives. After an interruption, resume from the first incomplete
-command. Fetch and bring in each game's `origin/main` before pushing the
-branch and again before merging. Rerun its check when main moved.
+command. For final consumer delivery, [check the live base before queueing
+and after admission](../../../docs/agents/consumers.md#live-base-for-a-final-check).
+Fetch and bring in each game's `origin/main` before pushing the branch and
+again before merging. Rerun its check when main moved.
 
 Choose evidence before editing or starting a cold build. Name the production entry point each probe exercises. For a behavior-preserving consumer change, name what the baseline must prove, the existing production test harness, and the Cargo targets, features and capture commands for both revisions. Check which test and executable artifacts each build actually supplies before starting another build. See [Arkham's baseline guide](https://github.com/joeloverbeck/arkham-unfolded/blob/main/docs/agents/measured-and-baseline-checks.md#behavior-preserving-refactor-baselines) for checking dependency inputs and recording temporary probe edits. Keep the worktree's private target as above.
 
@@ -105,4 +108,5 @@ result leaves GitHub-enforced rules in effect. For this repository, merge with
 
 After verification and retries finish, report the absolute path and current
 size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
-from its worktree. Leave cleanup to the owner and retain the evidence directory.
+from its worktree. Follow [verification worktree and target
+retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
