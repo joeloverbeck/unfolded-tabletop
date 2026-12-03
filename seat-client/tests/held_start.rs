@@ -37,7 +37,12 @@ fn game(arguments: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     match case.as_str() {
-        "ready" | "ready-without-capture" | "ready-with-directory" | "unsettled" => {
+        "ready"
+        | "late-log"
+        | "open-log"
+        | "ready-without-capture"
+        | "ready-with-directory"
+        | "unsettled" => {
             let log = std::fs::File::create(log_of(socket)).unwrap();
             // The seat outlives this launching command, as a launched seat does.
             #[expect(clippy::zombie_processes, reason = "the seat outlives its launcher")]
@@ -77,6 +82,9 @@ fn game(arguments: &[String]) -> ExitCode {
 /// for `quit`. A `key` request ends the session unanswered, as a seat that fails would.
 fn serve(socket: &Path, case: &str) -> ExitCode {
     let listener = UnixListener::bind(socket).unwrap();
+    if case == "late-log" {
+        std::io::stderr().write_all(b"raw byte: \xff\n").unwrap();
+    }
     eprintln!("listening");
     let (mut stream, _) = listener.accept().unwrap();
     for line in BufReader::new(stream.try_clone().unwrap()).lines() {
@@ -105,6 +113,19 @@ fn serve(socket: &Path, case: &str) -> ExitCode {
         }
     }
     std::fs::remove_file(socket).unwrap();
+    drop(stream);
+    if case == "late-log" {
+        // The real seat removes its socket and drops the last connection before
+        // logging shutdown. Keep the writer open long enough to expose that gap.
+        std::thread::sleep(Duration::from_millis(350));
+    }
+    if case == "open-log" {
+        let release = socket.with_extension("release");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !release.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     eprintln!("The agent seat's session ended.");
     ExitCode::SUCCESS
 }
@@ -120,7 +141,7 @@ impl Drop for Scratch {
 
 /// `held-start <out> <case> -- <this executable> game <game case>`, run in `out`.
 fn record(out: &Path, case: &str, game_case: &str) -> std::process::Output {
-    record_from(out, out, case, game_case, &[])
+    record_from(out, out, case, game_case, &[], &[])
 }
 
 /// The same, with a `--request` for each of `requests`.
@@ -130,7 +151,7 @@ fn record_requests(
     game_case: &str,
     requests: &[&str],
 ) -> std::process::Output {
-    record_from(out, out, case, game_case, requests)
+    record_from(out, out, case, game_case, requests, &[])
 }
 
 /// The same, run in `directory` and naming `out` as given, which may be relative to it.
@@ -140,8 +161,10 @@ fn record_from(
     case: &str,
     game_case: &str,
     requests: &[&str],
+    flags: &[&str],
 ) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_held-start"))
+        .args(flags)
         .args(requests.iter().flat_map(|request| ["--request", request]))
         .args([out.to_str().unwrap(), case, "--"])
         .arg(std::env::current_exe().unwrap())
@@ -170,14 +193,21 @@ fn read(path: PathBuf) -> String {
 }
 
 fn a_ready_start_records_its_exchange_and_the_removed_socket(scratch: &Path) {
-    let recorded = record(scratch, "up", "ready");
+    let recorded = record_from(
+        scratch,
+        scratch,
+        "up",
+        "late-log",
+        &[],
+        &["--require-success"],
+    );
     assert!(recorded.status.success(), "{recorded:?}");
     let record = read(scratch.join("up.record"));
     let socket = scratch.join("up.sock");
     let expected = "launcher exit: 0\nlauncher stdout lines: 1\nfirst status: ready\nobserve, quit: observed, bye\nsocket after: removed\nseat log, last lines:\n  listening\n  The agent seat's session ended.\n";
     assert!(record.ends_with(expected), "{record}");
     assert!(
-        record.contains(&format!("game ready --socket {}\n", socket.display())),
+        record.contains(&format!("game late-log --socket {}\n", socket.display())),
         "{record}"
     );
     assert!(
@@ -186,10 +216,56 @@ fn a_ready_start_records_its_exchange_and_the_removed_socket(scratch: &Path) {
     );
     assert_eq!(read(scratch.join("up.stdout")), format!("{READY}\n"));
     assert_eq!(
-        read(scratch.join("up.seat.log")),
-        "listening\nThe agent seat's session ended.\n"
+        std::fs::read(scratch.join("up.seat.log")).unwrap(),
+        b"raw byte: \xff\nlistening\nThe agent seat's session ended.\n"
     );
     assert_eq!(String::from_utf8_lossy(&recorded.stdout), record);
+}
+
+fn a_writer_that_remains_open_leaves_a_marked_partial_log(scratch: &Path) {
+    let start = Instant::now();
+    let output = record_from(
+        scratch,
+        scratch,
+        "open",
+        "open-log",
+        &[],
+        &["--require-success"],
+    );
+    std::fs::write(scratch.join("open.release"), b"").unwrap();
+    assert!(start.elapsed() < Duration::from_secs(18), "{output:?}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let record = read(scratch.join("open.record"));
+    assert!(record.ends_with("observe, quit: observed, bye\nsocket after: removed\nseat log incomplete: the runtime log writer did not close within ten seconds\nseat log, partial last lines:\n  listening\n"), "{record}");
+    assert_eq!(read(scratch.join("open.seat.log")), "listening\n");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+}
+
+fn a_failed_log_destination_is_diagnosed_in_both_modes(scratch: &Path) {
+    for (case, flags, exit) in [
+        ("copy-default", &[][..], 0),
+        ("copy-strict", &["--require-success"][..], 1),
+    ] {
+        let destination = scratch.join(format!("{case}.seat.log"));
+        std::fs::create_dir(&destination).unwrap();
+        let output = record_from(scratch, scratch, case, "ready", &[], flags);
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let record = read(scratch.join(format!("{case}.record")));
+        assert!(
+            record.contains("observe, quit: observed, bye\nsocket after: removed\n"),
+            "{record}"
+        );
+        assert!(
+            record.contains(&format!(
+                "seat log error: cannot save {}",
+                destination.display()
+            )),
+            "{record}"
+        );
+        assert!(!record.contains("last lines:"), "{record}");
+        assert!(destination.is_dir());
+        assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+    }
 }
 
 /// The record names the executable it ran by its SHA-256, so that a capture is tied
@@ -213,11 +289,17 @@ fn a_record_names_the_executable_by_its_sha256(scratch: &Path) {
 }
 
 fn a_refused_start_records_its_error_and_sends_nothing(scratch: &Path) {
+    let start = Instant::now();
     let recorded = record(scratch, "down", "refused");
+    assert!(start.elapsed() < Duration::from_secs(5), "{recorded:?}");
     assert!(recorded.status.success(), "{recorded:?}");
     let record = read(scratch.join("down.record"));
     let expected = "launcher exit: 1\nlauncher stdout lines: 1\nfirst status: refused\nfirst error: The stand-in table refuses.\nsocket after: removed\nseat log, last lines:\n  starting\n  The stand-in table refuses.\n";
     assert!(record.ends_with(expected), "{record}");
+    assert_eq!(
+        read(scratch.join("down.seat.log")),
+        "starting\nThe stand-in table refuses.\n"
+    );
 }
 
 fn a_case_already_recorded_is_refused_and_kept(scratch: &Path) {
@@ -231,7 +313,7 @@ fn a_case_already_recorded_is_refused_and_kept(scratch: &Path) {
 }
 
 fn a_relative_out_directory_still_hands_the_game_an_absolute_socket(scratch: &Path) {
-    let recorded = record_from(scratch, Path::new("relative"), "up", "ready", &[]);
+    let recorded = record_from(scratch, Path::new("relative"), "up", "ready", &[], &[]);
     assert!(recorded.status.success(), "{recorded:?}");
     let record = read(scratch.join("relative/up.record"));
     let socket = scratch.join("relative/up.sock");
@@ -392,15 +474,14 @@ fn require_success_checks_the_launch_exchange_and_picture_after_recording(scratc
             "launcher output error:",
         ),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_held-start"))
-            .arg("--require-success")
-            .args(requests.iter().flat_map(|request| ["--request", request]))
-            .arg(scratch)
-            .args([case, "--"])
-            .arg(std::env::current_exe().unwrap())
-            .args(["game", game])
-            .output()
-            .unwrap();
+        let output = record_from(
+            scratch,
+            scratch,
+            case,
+            game,
+            requests,
+            &["--require-success"],
+        );
         assert_eq!(output.status.code(), Some(exit), "{case}: {output:?}");
         let record = read(scratch.join(format!("{case}.record")));
         assert!(record.contains(evidence), "{record}");
@@ -418,10 +499,14 @@ fn require_success_records_a_game_that_cannot_be_launched(scratch: &Path) {
             .output()
             .unwrap()
     };
+    let start = Instant::now();
     let output = run(&["--require-success"], "strict-spawn");
+    assert!(start.elapsed() < Duration::from_secs(5), "{output:?}");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let record = read(scratch.join("strict-spawn.record"));
     assert!(record.contains("launcher exit: not started\nlauncher error: cannot start "));
+    assert!(record.contains("seat log error: cannot open "), "{record}");
+    assert!(!scratch.join("strict-spawn.seat.log").exists());
     assert_eq!(String::from_utf8_lossy(&output.stdout), record);
 
     let output = run(&[], "default-spawn");
@@ -506,6 +591,10 @@ fn help_prints_the_usage_and_writes_nothing(scratch: &Path) {
         words.contains("A socket path holds at most 107 bytes"),
         "{text}"
     );
+    assert!(
+        words.contains("the complete seat log could not be saved"),
+        "{text}"
+    );
     assert_eq!(std::fs::read_dir(&empty).unwrap().count(), 0);
 }
 
@@ -520,7 +609,7 @@ fn main() -> ExitCode {
         _ => {}
     }
     // In order: the third reads the record the second wrote.
-    let tests: [Test; 13] = [
+    let tests: [Test; 15] = [
         (
             "a_record_names_the_executable_by_its_sha256",
             a_record_names_the_executable_by_its_sha256,
@@ -572,6 +661,14 @@ fn main() -> ExitCode {
         (
             "help_prints_the_usage_and_writes_nothing",
             help_prints_the_usage_and_writes_nothing,
+        ),
+        (
+            "a_writer_that_remains_open_leaves_a_marked_partial_log",
+            a_writer_that_remains_open_leaves_a_marked_partial_log,
+        ),
+        (
+            "a_failed_log_destination_is_diagnosed_in_both_modes",
+            a_failed_log_destination_is_diagnosed_in_both_modes,
         ),
     ];
     if arguments.iter().any(|argument| argument == "--list") {
