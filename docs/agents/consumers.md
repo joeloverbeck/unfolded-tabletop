@@ -93,14 +93,18 @@ Otherwise, bring in the current consumer base, review the delta, and rerun the a
 
 ### Live base for a final check
 
-Before queueing an expensive consumer delivery check, confirm the recorded
-comparison base is still live. Recheck it inside the queued command after slot
-admission, before the build or native suite starts. Use the game's live-base
-check or compare the revision from
+Before queueing an expensive consumer delivery check, run
+`gh pr list --base main --state open` in the consumer checkout. Inspect the
+changed paths of likely overlaps with `gh pr diff <number> --name-only`. If an
+incoming merge affects the planned check and is close to landing, schedule the
+run after it lands when practical.
+
+Confirm the recorded comparison base is still live before queueing. Recheck it
+inside the queued command after slot admission, before the build or native suite
+starts. Use the game's live-base check or compare the revision from
 `git ls-remote --exit-code origin refs/heads/main` with the recorded base.
 When the base moved, inspect the intervening changes and bring in the new base
-before running affected checks. When a known incoming merge affects the
-delivery inputs, schedule the expensive run after it lands when practical.
+before running affected checks.
 
 ## Arkham Unfolded
 
