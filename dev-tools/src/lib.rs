@@ -134,7 +134,7 @@ pub fn copy_verified(
     };
     let parent = destination
         .parent()
-        .context("Copy destination needs a parent")?;
+        .with_context(|| format!("Cannot stage {}: destination needs a parent", transfer()))?;
     let directory = if parent.as_os_str().is_empty() {
         Path::new(".")
     } else {
