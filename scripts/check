@@ -25,6 +25,45 @@ if [[ -n "$undated" ]]; then
   echo "error: a #[deprecated] note must say \"removed in #N\", naming its removal issue" >&2
   exit 1
 fi
+# Any example documenting a standalone `[dependencies]` TOML snippet must list every
+# external crate the example imports, so copying it into a consumer crate builds as written.
+example_drift=$(git ls-files -z -- '*/examples/*.rs' 'examples/*.rs' | xargs -0 -r perl -0777 -ne '
+  next unless m{//!\s*```toml\s*\n((?://!.*\n)+?)//!\s*```}s;
+  my $toml = $1;
+  $toml =~ s{^//!\s?}{}mg;
+  next unless $toml =~ /^\[dependencies\]/m;
+  my %declared;
+  while ($toml =~ /^([A-Za-z0-9_-]+)\s*=/mg) {
+    (my $crate = $1) =~ tr/-/_/;
+    $declared{$crate} = 1;
+  }
+  my $code = $_;
+  $code =~ s{^//.*$}{}mg;
+  $code =~ s{"(?:\\.|[^"\\])*"}{""}gs;
+  my %builtin = map { $_ => 1 } qw(std core alloc self super crate);
+  my %local = %builtin;
+  while ($code =~ /\bmod\s+([a-z][a-z0-9_]*)\b/g) {
+    $local{$1} = 1;
+  }
+  my %missing;
+  while ($code =~ /\buse\s+(?:::)?([a-z][a-z0-9_]*)\s*::([^;]+);/gs) {
+    my ($root, $rest) = ($1, $2);
+    $missing{$root} = 1 unless $local{$root} || $declared{$root};
+    while ($rest =~ /\b([a-z][a-z0-9_]*)\b/g) {
+      $local{$1} = 1;
+    }
+  }
+  while ($code =~ /(?<![A-Za-z0-9_:])([a-z][a-z0-9_]*)::[A-Za-z_][A-Za-z0-9_]*/g) {
+    $missing{$1} = 1 unless $local{$1} || $declared{$1};
+  }
+  for my $crate (sort keys %missing) {
+    print "$ARGV: imports `$crate` not listed in its documented [dependencies] snippet\n";
+  }
+')
+if [[ -n "$example_drift" ]]; then
+  printf '%s\n' "$example_drift" >&2
+  exit 1
+fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings

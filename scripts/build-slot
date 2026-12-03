@@ -27,9 +27,44 @@ fi
 scopes=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice
 cargo_threshold_kib=$((512 * 1024))
 scope_threshold_bytes=$((2 * 1024 ** 3))
+min_free_gib=${BUILD_SLOT_MIN_FREE_GIB:-20}
 holder=
 holder_scope=
 holder_child=
+
+existing_ancestor() {
+  local path=$1
+  while [[ ! -e $path && $path != / ]]; do
+    path=$(dirname -- "$path")
+  done
+  printf '%s\n' "$path"
+}
+
+free_gib() {
+  local target
+  target=$(existing_ancestor "$1")
+  df -BG --output=avail "$target" 2>/dev/null | awk 'NR == 2 { gsub(/[^0-9]/, "", $1); print $1 }'
+}
+
+check_disk_space() {
+  local check_paths=("${CARGO_TARGET_DIR:-.}" "${TMPDIR:-/tmp}")
+  local path avail tmp_root
+  for path in "${check_paths[@]}"; do
+    avail=$(free_gib "$path") || continue
+    [[ -n $avail ]] || continue
+    if ((avail < min_free_gib)); then
+      printf 'build-slot: refusing build: only %s GiB free at %s (need at least %s GiB; set BUILD_SLOT_MIN_FREE_GIB to override).\n' \
+        "$avail" "$path" "$min_free_gib" >&2
+      tmp_root=${TMPDIR:-$HOME/.cache/agent-tmp}
+      if [[ -d $tmp_root ]]; then
+        printf 'build-slot: largest entries under %s:\n' "$tmp_root" >&2
+        du -sh "$tmp_root"/* 2>/dev/null | sort -rh | head -n 5 >&2 || true
+      fi
+      return 1
+    fi
+  done
+  return 0
+}
 
 # Resident memory in KiB for the tree and the PID of its largest child.
 cargo_tree() {
@@ -110,8 +145,14 @@ if "$status_only"; then
   else
     printf 'build-slot: quiet at this sample. Admission requires a 30-second quiet window.\n'
   fi
+  target_free=$(free_gib "${CARGO_TARGET_DIR:-.}" || printf '?')
+  tmp_free=$(free_gib "${TMPDIR:-/tmp}" || printf '?')
+  printf 'build-slot: free disk: target %s GiB, tmp %s GiB (minimum %s GiB).\n' \
+    "$target_free" "$tmp_free" "$min_free_gib"
   exit 0
 fi
+
+check_disk_space
 
 quiet=0
 told=-300
