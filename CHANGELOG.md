@@ -5,6 +5,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 **Breaking** marks a change that can stop a consumer building or change what its game does. Everything else is additive.
 
 ## Unreleased
+- Use `unfolded_dev_tools::window_capture::geometry` with an open connection and a chosen X11 client to read its signed root-relative pixel origin, drawable dimensions and screen number. Geometry and capture are separate reads so consumers can sample and recheck them at their own boundaries (#153).
+
 - Use `unfolded_dev_tools::copy_verified` to install a private staged copy at a fresh path after checking the staged bytes and rereading the source against the selected SHA-256. Supply the intended permissions when they differ from those of the private temporary file (#152).
 
 - Use `unfolded_dev_tools::helper_reachability::ReferenceIndex` for the changed helpers and removed items an item reaches by visible name within a test target. Supply the target-local identities, module paths, visibility and names used by each item. Test discovery, uncertainty and reporting stay in the selector (#151).
