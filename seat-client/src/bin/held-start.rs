@@ -45,8 +45,9 @@ status is `ready`, what `observe` and `quit` answered; each --request as it was 
 its status, and for a capture its file and whether it was written; whether the socket
 was removed within ten seconds; and the saved log's last two lines. After an
 admitted session's exchange, the same ten-second deadline bounds the wait for the
-log writer to close. The record identifies a partial copy and reports any error
-confirming closure, reading the log or saving it.
+log writer to close. Confirming closure needs Linux file leases on the output
+filesystem. The record identifies a partial copy and reports any error confirming
+closure, reading the log or saving it.
 
 Each --request is one seat request, sent in the given order on the same connection
 after `observe` and before `quit`, and only when the start is `ready`; otherwise the
@@ -171,7 +172,7 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     line(&mut record, "revision", &revision);
 
     let runtime_log = file(".sock.log");
-    let log_watch = seat_log::CloseWatch::arm(&out);
+    let previous_log = seat_log::open_runtime(&runtime_log).ok();
     let launch = Command::new(program)
         .args(rest)
         .arg("--socket")
@@ -231,30 +232,34 @@ fn run(mut arguments: &[String]) -> Result<(String, ExitCode)> {
     let (conversation, exchanged) = converse(&socket, &extras, ready);
     record.push_str(&conversation);
     let deadline = Instant::now() + SHUTDOWN;
-    let mut log_record = String::new();
-    let retained = seat_log::retain(&mut log_record, &runtime_log, &file(".seat.log"), || {
-        // The launcher already waits for a seat that refuses admission.
-        if ready {
-            log_watch?.wait(&runtime_log, deadline)
-        } else {
-            Ok(())
+    let removed = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break false;
         }
-    });
-    while socket.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let removed = !socket.exists();
+        if !socket.exists() {
+            break true;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
+    };
     line(
         &mut record,
         "socket after",
         &if removed { "removed" } else { "present" },
     );
-    record.push_str(&log_record);
+    let log_complete = seat_log::retain(
+        &mut record,
+        &runtime_log,
+        &file(".seat.log"),
+        previous_log,
+        // The launcher already waits for a seat that refuses admission.
+        ready.then_some(deadline),
+    );
     fs::write(&record_path, &record)
         .with_context(|| format!("cannot write {}", record_path.display()))?;
     let admitted = first.is_some_and(|answer| answer["ok"].as_bool() == Some(true));
     let exit = if require_success
-        && !(launched && valid_output && admitted && exchanged && removed && retained)
+        && !(launched && valid_output && admitted && exchanged && removed && log_complete)
     {
         ExitCode::FAILURE
     } else {

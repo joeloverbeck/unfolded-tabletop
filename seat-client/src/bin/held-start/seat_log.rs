@@ -4,35 +4,52 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fmt::Write as _,
     fs::File,
-    io::{Read, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
+    io::{self, Read, Write as _},
+    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::Path,
     time::Instant,
 };
 
-/// Report the last lines of the bytes successfully saved at `copy`. If closure
-/// cannot be confirmed, retain only the bytes available at the time of the copy.
+/// Open by descriptor so we can identify the file. Keeping a prior log open
+/// across launch prevents its inode from being reused if the launcher replaces it.
+pub(super) fn open_runtime(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Report the last lines of the bytes successfully saved at the destination.
+/// If closure cannot be confirmed, retain a snapshot marked as partial.
 pub(super) fn retain(
     record: &mut String,
     log: &Path,
     copy: &Path,
-    confirm_closed: impl FnOnce() -> Result<()>,
+    previous: Option<File>,
+    deadline: Option<Instant>,
 ) -> bool {
     let mut complete = false;
     let retained = (|| -> Result<Vec<u8>> {
-        let log = File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(log)
-            .and_then(|file| {
-                if file.metadata()?.is_file() {
-                    Ok(file)
-                } else {
-                    Err(std::io::Error::other("not a regular file"))
-                }
-            })
-            .with_context(|| format!("cannot open {}", log.display()))?;
-        match confirm_closed() {
+        let source = open_runtime(log).with_context(|| format!("cannot open {}", log.display()))?;
+        let metadata = source
+            .metadata()
+            .context("cannot inspect the runtime log")?;
+        ensure!(
+            metadata.is_file(),
+            "{} is not a regular file",
+            log.display()
+        );
+        if let Some(previous) = previous {
+            let previous = previous
+                .metadata()
+                .context("cannot inspect the previous runtime log")?;
+            ensure!(
+                (metadata.dev(), metadata.ino()) != (previous.dev(), previous.ino()),
+                "the launcher did not create a fresh runtime log at {}",
+                log.display()
+            );
+        }
+        match deadline.map_or(Ok(()), |deadline| wait_for_writer(&source, deadline)) {
             Ok(()) => complete = true,
             Err(error) => {
                 let _ = writeln!(record, "seat log incomplete: {error:#}");
@@ -40,16 +57,32 @@ pub(super) fn retain(
         }
         let mut bytes = Vec::new();
         // A writer that is still active must not keep this read chasing EOF.
-        let size = log.metadata().context("cannot size the runtime log")?.len();
-        log.take(size)
+        let size = source
+            .metadata()
+            .context("cannot size the runtime log")?
+            .len();
+        source
+            .take(size)
             .read_to_end(&mut bytes)
             .context("cannot read the runtime log")?;
         ensure!(
             bytes.len() as u64 == size,
             "the runtime log shrank while reading it"
         );
-        let mut destination =
-            File::create_new(copy).with_context(|| format!("cannot save {}", copy.display()))?;
+        let mut destination = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(copy)
+            .and_then(|file| {
+                if !file.metadata()?.is_file() {
+                    return Err(io::Error::other("not a regular file"));
+                }
+                file.set_len(0)?;
+                Ok(file)
+            })
+            .with_context(|| format!("cannot save {}", copy.display()))?;
         destination.write_all(&bytes).with_context(|| {
             format!(
                 "cannot finish saving {} (copy may be partial)",
@@ -78,98 +111,42 @@ pub(super) fn retain(
     complete
 }
 
+/// Linux grants a read lease only when no writer has this regular file open.
+/// The lease lasts until the source descriptor closes after the snapshot is read.
 #[cfg(target_os = "linux")]
-pub(super) struct CloseWatch(rustix::fd::OwnedFd);
+fn wait_for_writer(file: &File, deadline: Instant) -> Result<()> {
+    use std::{os::fd::AsRawFd as _, time::Duration};
 
-#[cfg(target_os = "linux")]
-impl CloseWatch {
-    /// Arm before launch so fast exits cannot close the writer before we watch it.
-    pub(super) fn arm(directory: &Path) -> Result<Self> {
-        use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-
-        let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
-            .context("cannot open the runtime log watch")?;
-        inotify::add_watch(
-            &watch,
-            directory,
-            WatchFlags::CREATE | WatchFlags::CLOSE_WRITE | WatchFlags::DELETE | WatchFlags::MOVE,
-        )
-        .context("cannot watch the runtime log directory")?;
-        Ok(Self(watch))
+    // SAFETY: SIGIO is a valid signal and SIG_IGN is its ignored disposition.
+    // The launcher has already run. This standalone recorder need not handle
+    // notifications from a competing open that will proceed when we close the file.
+    if unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) } == libc::SIG_ERR {
+        return Err(io::Error::last_os_error()).context("cannot ignore runtime log lease signals");
     }
-
-    pub(super) fn wait(self, log: &Path, deadline: Instant) -> Result<()> {
-        use rustix::{
-            event::{PollFd, PollFlags, Timespec, poll},
-            fs::inotify::{ReadFlags, Reader},
-            io::Errno,
-        };
-        use std::mem::MaybeUninit;
-
-        let name = log
-            .file_name()
-            .expect("runtime log file name")
-            .as_encoded_bytes();
-        let mut buffer = [MaybeUninit::uninit(); 4096];
-        let mut reader = Reader::new(&self.0, &mut buffer);
-        let mut created = false;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            ensure!(
-                !remaining.is_zero(),
-                "the runtime log writer did not close within ten seconds"
-            );
-            match reader.next() {
-                Ok(event) => {
-                    let flags = event.events();
-                    ensure!(
-                        !flags.intersects(ReadFlags::QUEUE_OVERFLOW | ReadFlags::IGNORED),
-                        "the runtime log watch lost events"
-                    );
-                    if event.file_name().is_none_or(|file| file.to_bytes() != name) {
-                        continue;
-                    }
-                    // The launcher creates a fresh file and passes one writable
-                    // file description to the seat as stderr.
-                    if flags.contains(ReadFlags::CREATE) {
-                        created = true;
-                    } else if flags
-                        .intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM | ReadFlags::MOVED_TO)
-                    {
-                        created = false;
-                    } else if created && flags.contains(ReadFlags::CLOSE_WRITE) {
-                        return Ok(());
-                    }
-                }
-                Err(Errno::AGAIN) => {
-                    let timeout = Timespec::try_from(remaining).context("invalid log deadline")?;
-                    match poll(&mut [PollFd::new(&self.0, PollFlags::IN)], Some(&timeout)) {
-                        Ok(_) | Err(Errno::INTR) => {}
-                        Err(error) => return Err(error).context("cannot wait for the runtime log"),
-                    }
-                }
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(error).context("cannot read runtime log events"),
-            }
+    loop {
+        ensure!(
+            Instant::now() < deadline,
+            "the runtime log writer did not close within ten seconds"
+        );
+        // SAFETY: the live read-only file owns this descriptor; F_SETLEASE takes an int.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLEASE, libc::F_RDLCK) } != -1 {
+            return Ok(());
         }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EAGAIN) {
+            return Err(error).context("cannot confirm runtime log closure with a read lease");
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) struct CloseWatch;
-
-#[cfg(not(target_os = "linux"))]
-impl CloseWatch {
-    pub(super) fn arm(_: &Path) -> Result<Self> {
-        Ok(Self)
-    }
-
-    pub(super) fn wait(self, _: &Path, _: Instant) -> Result<()> {
-        anyhow::bail!("runtime log closure requires Linux");
-    }
+fn wait_for_writer(_: &File, _: Instant) -> Result<()> {
+    anyhow::bail!("runtime log closure requires Linux");
 }
 
-/// `line` without the terminal's colour sequences, which Bevy's log writes.
+/// Strip the terminal's colour sequences, which Bevy's log writes.
 fn plain(line: &str) -> String {
     let mut text = String::with_capacity(line.len());
     let mut characters = line.chars();

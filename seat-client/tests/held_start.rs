@@ -115,6 +115,13 @@ fn serve(socket: &Path, case: &str) -> ExitCode {
     std::fs::remove_file(socket).unwrap();
     drop(stream);
     if case == "late-log" {
+        // A separate writer can close without ending the inherited stderr.
+        drop(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(log_of(socket))
+                .unwrap(),
+        );
         // The real seat removes its socket and drops the last connection before
         // logging shutdown. Keep the writer open long enough to expose that gap.
         std::thread::sleep(Duration::from_millis(350));
@@ -508,6 +515,22 @@ fn require_success_records_a_game_that_cannot_be_launched(scratch: &Path) {
     assert!(record.contains("seat log error: cannot open "), "{record}");
     assert!(!scratch.join("strict-spawn.seat.log").exists());
     assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+
+    std::fs::write(scratch.join("stale-spawn.sock.log"), b"prior run log\n").unwrap();
+    let output = run(&["--require-success"], "stale-spawn");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let record = read(scratch.join("stale-spawn.record"));
+    assert!(record.contains("launcher error: cannot start "), "{record}");
+    assert!(
+        record.contains("the launcher did not create a fresh runtime log"),
+        "{record}"
+    );
+    assert!(!record.contains("prior run log"), "{record}");
+    assert!(!scratch.join("stale-spawn.seat.log").exists());
+    assert_eq!(
+        read(scratch.join("stale-spawn.sock.log")),
+        "prior run log\n"
+    );
 
     let output = run(&[], "default-spawn");
     assert_eq!(output.status.code(), Some(2), "{output:?}");
