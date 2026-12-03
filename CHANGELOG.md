@@ -5,6 +5,7 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 **Breaking** marks a change that can stop a consumer building or change what its game does. Everything else is additive.
 
 ## Unreleased
+- Use `unfolded_dev_tools::helper_reachability::ReferenceIndex` for the changed helpers and removed items an item reaches by visible name within a test target. Supply the target-local identities, module paths, visibility and names used by each item. Test discovery, uncertainty and reporting stay in the selector (#151).
 
 - `held-start` waits for the admitted seat's stderr writer to close and quotes the last two lines of the retained copy. If the log is incomplete or cannot be saved, the record names the cause and `--require-success` exits 1 after writing it (#150).
 
