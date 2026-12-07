@@ -77,6 +77,7 @@ It makes no claim of general framework fitness, and it does not cover a mechanis
 | `helper_reachability` | Baseball Highlights extension for changed-test selection in Cuba Libre and Baseball Highlights | #151 |
 | `unfolded_dev_tools::copy_verified` | Baseball Highlights extension for native executable retention in Arkham and Baseball Highlights | #152 |
 | `unfolded_dev_tools::window_capture::geometry` | Baseball Highlights extension for the real X11 client bounds read by Arkham's native capture and session and by Baseball Highlights' native harness and Start Game report | #153 |
+| `drawable_text` | Baseball Highlights extension for normalizing externally authored UTF-8 talk text to printable ASCII for Bevy's built-in default typeface in Arkham Unfolded's table talk and Baseball Highlights' Combined Press Box | [Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264) |
 | `unfolded-random`'s generator, index and shuffle | Third-consumer waiver | this file |
 | `capture` | Third-consumer waiver | this file |
 | `pipeline::is_ready` | [Cuba Libre extension accepted 2026-11-14](https://github.com/joeloverbeck/cuba-libre-unfolded/blob/38e988442dfa6ac287baf0a373e77fde5ac77764/docs/foundation/03-engineering-and-reuse.md#accepted-evid-6-waiver), for the render-cache checks in Arkham and Cuba Libre | #103 |
