@@ -41,6 +41,7 @@ Libre Unfolded, Baseball Highlights Unfolded, and two private repositories,
 | `unfolded-tabletop::pipeline`, feature `render` | Whether the render pipeline cache is ready when sampled | Bevy 0.20.0 |
 | `unfolded-tabletop::image_set`, feature `render` | Render queue acknowledgements for a fixed set of GPU images | Bevy 0.20.0 |
 | `unfolded-tabletop::printed`, feature `render` | Text rows printed as ink on flat planes in the world | Bevy 0.20.0 |
+| `unfolded-tabletop::drawable_text`, feature `render` | Normalizing externally authored text to printable ASCII for Bevy's built-in default typeface | Bevy 0.20.0 |
 | `unfolded-tabletop::label_anchor`, feature `render` | Keeping a UI node of your own over a world point or entity | Bevy 0.20.0 |
 | `unfolded-tabletop::window_size`, feature `render` | A log line for each size the primary window settles at | Bevy 0.20.0 |
 | `unfolded-tabletop::seat`, feature `seat` | The agent seat, in batch form or held on a local socket; enables `render` | Bevy 0.20.0 |

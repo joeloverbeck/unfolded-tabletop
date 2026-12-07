@@ -47,3 +47,4 @@ To withdraw a change here, first revert each adopting consumer's adapter and its
 | `compare-captures` | Written here | #52 |
 | `unfolded_dev_tools::window_capture` | Arkham `310607d119e66539f6ee875843f05fc873375e7e`: `X11::capture` and `ClientImage` in `tools/src/desktop.rs` | [Baseball Highlights #116](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/116), of [Baseball Highlights #115](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/115) |
 | `window_capture::geometry` | Arkham `e3cdbfa9889a8dda82dee1076b16d38f8e283364`: `X11::geometry` in `tools/src/desktop.rs`. Baseball's framed-client offset is recorded in #153. | #153 |
+| `drawable_text` | Arkham `bea3f376cb328be8fb31f0cfd22d0775a990ccdc`: `drawable_text` in `src/tabletop_support.rs`. Game-specific spellings (`§`, `·`) remain in each consumer's adapter. | [Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264) |

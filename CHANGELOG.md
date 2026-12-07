@@ -5,6 +5,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 **Breaking** marks a change that can stop a consumer building or change what its game does. Everything else is additive.
 
 ## Unreleased
+- Use `unfolded_tabletop::drawable_text::ascii` (feature `render`) to normalize externally authored UTF-8 text (such as agent-player messages, names, drafts, and notices) into printable ASCII (`' '..='~'`) and newlines for Bevy's built-in default typeface. Game-specific symbol spellings, raw UTF-8 storage, and font-asset checks stay in each consumer's adapter ([Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264)).
+
 - Use `unfolded_dev_tools::window_capture::geometry` with an open connection and a chosen X11 client to read its signed root-relative pixel origin, drawable dimensions and screen number. Geometry and capture are separate reads so consumers can sample and recheck them at their own boundaries (#153).
 
 - Use `unfolded_dev_tools::copy_verified` to install a private staged copy at a fresh path after checking the staged bytes and rereading the source against the selected SHA-256. Supply the intended permissions when they differ from those of the private temporary file (#152).
