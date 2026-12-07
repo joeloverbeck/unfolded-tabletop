@@ -4,11 +4,16 @@
 //!
 //! Reads the manifests as text without invoking Cargo. Each declaration referencing this
 //! repository must be written as a one-line inline table with a 40-character hexadecimal
-//! `rev`; unreadable forms (table headers, multi-line tables, dotted keys, missing or
-//! short revisions) are refused rather than silently skipped.
+//! `rev`. Refusals:
+//! - an empty manifest list;
+//! - any manifest declaring zero packages from this repository;
+//! - missing `rev`, `branch`/`tag`-only pins, or `rev` values other than 40 ASCII hex digits;
+//! - unreadable or multi-line declarations, repeated inline-table keys, dotted `git` keys,
+//!   or table headers naming this repository.
 //!
-//! What no test here holds: consumer Cargo lockfile consistency or CI workflow wiring,
-//! which stay in each consumer's own checks.
+//! What stays in the consumer: choosing which manifests to pass, CLI command naming, and
+//! local/CI wiring. What no test here holds: consumer Cargo lockfile consistency or CI
+//! workflow wiring, which stay in each consumer's own checks.
 
 use std::{
     fmt::{self, Write as _},
@@ -22,7 +27,7 @@ pub const REPOSITORY: &str = "github.com/joeloverbeck/unfolded-tabletop";
 #[derive(Debug, Clone, clap::Args)]
 pub struct Args {
     /// Cargo manifests to compare (for example `Cargo.toml` and `tools/Cargo.toml`).
-    #[arg(value_name = "MANIFEST")]
+    #[arg(required = true, num_args = 1.., value_name = "MANIFEST")]
     pub manifests: Vec<PathBuf>,
 }
 
@@ -43,11 +48,9 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoManifests => f.write_str("usage: check-shared-pins MANIFEST..."),
-            Self::Read { path, source } => {
-                write!(f, "check-shared-pins: read {}: {source}", path.display())
-            }
-            Self::Check(report) => write!(f, "check-shared-pins: {report}"),
+            Self::NoManifests => f.write_str("expected at least one manifest"),
+            Self::Read { path, source } => write!(f, "read {}: {source}", path.display()),
+            Self::Check(report) => f.write_str(report),
         }
     }
 }
@@ -217,6 +220,26 @@ fn names_repository(text: &str) -> bool {
     text.to_ascii_lowercase().contains(REPOSITORY)
 }
 
+/// Whether a table header spells the repository's URL directly or inside a quoted/escaped key.
+fn header_names_repository(line: &str) -> bool {
+    if names_repository(line) {
+        return true;
+    }
+    let mut rest = line;
+    while let Some(pos) = rest.find(['"', '\'']) {
+        let mut cursor = Cursor(&rest[pos..]);
+        if let Ok(decoded) = cursor.string() {
+            if names_repository(&decoded) {
+                return true;
+            }
+            rest = cursor.0;
+        } else {
+            rest = &rest[pos + 1..];
+        }
+    }
+    false
+}
+
 /// Whether a `git` source is the repository.
 fn is_repository(git: &str) -> bool {
     let git = git.to_ascii_lowercase();
@@ -294,8 +317,12 @@ fn declaration(line: &str, spells_repository: bool) -> Result<Option<(String, St
     }
 }
 
-/// Returns a summary when every declaration across the manifests names one revision, and
-/// otherwise a report naming each revision with its declarations, or each unreadable line.
+/// Returns a summary when every declaration across the manifests names one 40-character
+/// hexadecimal revision, and otherwise a report naming each revision with its declarations,
+/// each unreadable/invalid line, or each manifest that declared no pin.
+///
+/// Refuses an empty `manifests` slice and any manifest that declares zero packages from
+/// [`REPOSITORY`].
 pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
     if manifests.is_empty() {
         return Err("expected at least one manifest\n".into());
@@ -305,6 +332,7 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
     let mut problems = String::new();
     for (manifest, text) in manifests {
         let before = found.len();
+        let problems_before = problems.len();
         for (index, line) in text.lines().enumerate() {
             let trimmed = line.trim_start();
             if trimmed.starts_with('#') {
@@ -313,7 +341,7 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
             let spells_repository = names_repository(line);
             let location = format!("{manifest}:{}", index + 1);
             let result = if trimmed.starts_with('[') {
-                if !spells_repository {
+                if !header_names_repository(trimmed) {
                     continue;
                 }
                 Err(
@@ -334,7 +362,7 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
             }
         }
         let count = found.len() - before;
-        if count == 0 {
+        if count == 0 && problems.len() == problems_before {
             writeln!(
                 problems,
                 "  {manifest}: declares no package from {REPOSITORY}"
@@ -383,21 +411,18 @@ pub fn check_files<P: AsRef<Path>>(paths: &[P]) -> Result<String, Failure> {
     if paths.is_empty() {
         return Err(Failure::NoManifests);
     }
-    let mut labels = Vec::with_capacity(paths.len());
-    let mut texts = Vec::with_capacity(paths.len());
+    let mut loaded = Vec::with_capacity(paths.len());
     for path in paths {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path).map_err(|source| Failure::Read {
             path: path.to_path_buf(),
             source,
         })?;
-        labels.push(path.display().to_string());
-        texts.push(text);
+        loaded.push((path.display().to_string(), text));
     }
-    let manifests: Vec<(&str, &str)> = labels
+    let manifests: Vec<(&str, &str)> = loaded
         .iter()
-        .map(String::as_str)
-        .zip(texts.iter().map(String::as_str))
+        .map(|(label, text)| (label.as_str(), text.as_str()))
         .collect();
     check(&manifests).map_err(Failure::Check)
 }

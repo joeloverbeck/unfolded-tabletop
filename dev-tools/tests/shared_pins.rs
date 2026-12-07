@@ -1,20 +1,22 @@
 use unfolded_dev_tools::shared_pins::{Args, Failure, REPOSITORY, check, check_files, run};
 
+const REPO_URL: &str = "https://github.com/joeloverbeck/unfolded-tabletop";
 const REV_A: &str = "5e4ca4d3a5d9e50db1b0864123e19d511278a3c0";
 const REV_B: &str = "9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8";
 
 fn sample_manifests(revision: &str) -> (String, String) {
-    let url = format!("https://{REPOSITORY}");
     let root = format!(
         "[dependencies]\n\
-         unfolded-assets = {{ git = \"{url}\", rev = \"{revision}\" }}\n\
-         unfolded-random = {{ git = \"{url}\", rev = \"{revision}\" }}\n\
+         unfolded-assets = {{ git = \"{REPO_URL}\", rev = \"{revision}\" }}\n\
+         unfolded-random = {{ git = \"{REPO_URL}\", rev = \"{revision}\" }}\n\
+         [dev-dependencies]\n\
+         unfolded-seat-protocol = {{ git = \"{REPO_URL}\", rev = \"{revision}\" }}\n\
          [patch.crates-io]\n\
-         wgpu-hal = {{ git = \"{url}\", rev = \"{revision}\" }}\n"
+         wgpu-hal = {{ git = \"{REPO_URL}\", rev = \"{revision}\" }}\n"
     );
     let tools = format!(
         "[dependencies]\n\
-         unfolded-dev-tools = {{ git = \"{url}\", rev = \"{revision}\" }}\n"
+         unfolded-dev-tools = {{ git = \"{REPO_URL}\", rev = \"{revision}\" }}\n"
     );
     (root, tools)
 }
@@ -24,7 +26,7 @@ fn drift(text: &str, name: &str, from: &str, to: &str) -> String {
     let lines: Vec<_> = text
         .lines()
         .map(|line| {
-            if line.starts_with(&format!("{name} = ")) && line.contains(REPOSITORY) {
+            if line.starts_with(&format!("{name} = ")) && line.contains(REPO_URL) {
                 moved += 1;
                 line.replace(from, to)
             } else {
@@ -38,12 +40,13 @@ fn drift(text: &str, name: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn aligned_manifests_pass_with_summary() {
+    assert_eq!(REPOSITORY, "github.com/joeloverbeck/unfolded-tabletop");
     let (root, tools) = sample_manifests(REV_A);
     let summary = check(&[("Cargo.toml", &root), ("tools/Cargo.toml", &tools)]).unwrap();
-    assert!(summary.contains("All 4 declarations"), "{summary}");
+    assert!(summary.contains("All 5 declarations"), "{summary}");
     assert!(summary.contains(REV_A), "{summary}");
     assert!(
-        summary.ends_with("(Cargo.toml: 3, tools/Cargo.toml: 1)"),
+        summary.ends_with("(Cargo.toml: 4, tools/Cargo.toml: 1)"),
         "{summary}"
     );
 }
@@ -56,6 +59,16 @@ fn one_drifting_declaration_in_either_manifest_names_both_revisions() {
             "unfolded-random",
             check(&[
                 ("Cargo.toml", &drift(&root, "unfolded-random", REV_A, REV_B)),
+                ("tools/Cargo.toml", &tools),
+            ]),
+        ),
+        (
+            "unfolded-seat-protocol",
+            check(&[
+                (
+                    "Cargo.toml",
+                    &drift(&root, "unfolded-seat-protocol", REV_A, REV_B),
+                ),
                 ("tools/Cargo.toml", &tools),
             ]),
         ),
@@ -98,8 +111,7 @@ fn a_coordinated_update_to_another_revision_passes() {
 
 #[test]
 fn short_or_non_hex_revisions_are_refused() {
-    let url = format!("https://{REPOSITORY}");
-    let valid = format!("a = {{ git = \"{url}\", rev = \"{REV_A}\" }}");
+    let valid = format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_A}\" }}");
     for (case, bad_rev) in [
         ("short sha", "0510364"),
         ("empty", ""),
@@ -111,7 +123,10 @@ fn short_or_non_hex_revisions_are_refused() {
             "5e4ca4d3a5d9e50db1b0864123e19d511278a3cg",
         ),
     ] {
-        let bad = format!("b = {{ git = \"{url}\", rev = \"{bad_rev}\" }}");
+        if case == "40 chars with non-hex" {
+            assert_eq!(bad_rev.len(), 40);
+        }
+        let bad = format!("b = {{ git = \"{REPO_URL}\", rev = \"{bad_rev}\" }}");
         let report = check(&[
             ("Cargo.toml", &valid),
             ("tools/Cargo.toml", &format!("{valid}\n{bad}")),
@@ -123,48 +138,54 @@ fn short_or_non_hex_revisions_are_refused() {
         );
         assert!(report.contains("tools/Cargo.toml:2:"), "{case}: {report}");
     }
-    let agreed_short = format!("a = {{ git = \"{url}\", rev = \"0510364\" }}");
+    // A single-pin manifest with an invalid rev reports the invalid rev without a false
+    // "declares no package" line.
+    let agreed_short = format!("a = {{ git = \"{REPO_URL}\", rev = \"0510364\" }}");
     let report = check(&[
         ("Cargo.toml", &agreed_short),
         ("tools/Cargo.toml", &agreed_short),
     ])
     .unwrap_err();
     assert!(report.contains("40-character hexadecimal"), "{report}");
+    assert!(!report.contains("declares no package"), "{report}");
 }
 
 #[test]
 fn declarations_the_check_cannot_read_are_refused_not_skipped() {
-    let url = format!("https://{REPOSITORY}");
-    let pinned = format!("a = {{ git = \"{url}\", rev = \"{REV_B}\" }}");
+    let pinned = format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_B}\" }}");
     for (case, text) in [
         (
             "dotted table",
-            format!("[dependencies.a]\ngit = \"{url}\"\nrev = \"{REV_B}\""),
+            format!("[dependencies.a]\ngit = \"{REPO_URL}\"\nrev = \"{REV_B}\""),
         ),
         (
             "branch",
-            format!("a = {{ git = \"{url}\", branch = \"main\" }}"),
+            format!("a = {{ git = \"{REPO_URL}\", branch = \"main\" }}"),
         ),
-        ("no revision", format!("a = {{ git = \"{url}\" }}")),
+        (
+            "tag",
+            format!("a = {{ git = \"{REPO_URL}\", tag = \"v0.1.0\" }}"),
+        ),
+        ("no revision", format!("a = {{ git = \"{REPO_URL}\" }}")),
         (
             "multi-line",
-            format!("a = {{ git = \"{url}\", features = [\n  \"x\",\n] }}"),
+            format!("a = {{ git = \"{REPO_URL}\", features = [\n  \"x\",\n] }}"),
         ),
         (
             "unterminated",
-            format!("a = {{ git = \"{url}, rev = \"{REV_B}\" }}"),
+            format!("a = {{ git = \"{REPO_URL}, rev = \"{REV_B}\" }}"),
         ),
         (
             "repeated",
-            format!("a = {{ git = \"{url}\", rev = \"{REV_B}\", rev = \"x\" }}"),
+            format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_B}\", rev = \"x\" }}"),
         ),
         ("trailing text", format!("{pinned} b")),
         (
             "quoted git key",
-            format!("[dependencies.b]\n\"git\" = \"{url}\""),
+            format!("[dependencies.b]\n\"git\" = \"{REPO_URL}\""),
         ),
-        ("spaced dotted key", format!("b . git = \"{url}\"")),
-        ("quoted dotted key", format!("b.\"git\" = \"{url}\"")),
+        ("spaced dotted key", format!("b . git = \"{REPO_URL}\"")),
+        ("quoted dotted key", format!("b.\"git\" = \"{REPO_URL}\"")),
         (
             "letter case",
             "[dependencies.b]\ngit = \"https://github.com/JoelOverbeck/unfolded-tabletop\""
@@ -180,15 +201,19 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
         ),
         (
             "patch header",
-            format!("[patch.\"{url}\"]\nunfolded-assets = {{ path = \"x\" }}"),
+            format!("[patch.\"{REPO_URL}\"]\nunfolded-assets = {{ path = \"x\" }}"),
+        ),
+        (
+            "escaped patch header",
+            "[patch.\"https://github.com/joeloverbeck/unfolded\\u002Dtabletop\"]\nunfolded-assets = { path = \"x\" }".to_owned(),
         ),
         (
             "continuation",
-            format!("b = {{\n  version = \"1\", git = \"{url}\", rev = \"{REV_B}\" }}"),
+            format!("b = {{\n  version = \"1\", git = \"{REPO_URL}\", rev = \"{REV_B}\" }}"),
         ),
         (
             "invalid escape",
-            format!("b = {{ git = \"{url}\", rev = \"\\u00\" }}"),
+            format!("b = {{ git = \"{REPO_URL}\", rev = \"\\u00\" }}"),
         ),
     ] {
         let report = check(&[
@@ -209,7 +234,7 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
 
 #[test]
 fn unusual_spellings_of_the_repository_join_the_comparison() {
-    let pinned = format!("a = {{ git = \"https://{REPOSITORY}\", rev = \"{REV_B}\" }}");
+    let pinned = format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_B}\" }}");
     for git in [
         "https://github.com/JoelOverbeck/Unfolded-Tabletop",
         "https://github.com/joeloverbeck/unfolded\\u002Dtabletop",
@@ -228,25 +253,24 @@ fn unusual_spellings_of_the_repository_join_the_comparison() {
 
 #[test]
 fn other_values_and_spellings_are_read_as_toml() {
-    let url = format!("https://{REPOSITORY}");
     let text = [
-        format!("# {url} at any revision"),
-        format!("homepage = \"{url}\""),
+        format!("# {REPO_URL} at any revision"),
+        format!("homepage = \"{REPO_URL}\""),
         "other = { git = \"https://github.com/joeloverbeck/other\", branch = \"main\" }".into(),
         format!(
-            "a = {{ git = \"{url}.git\", rev = \"{REV_B}\", features = [\"x\", \"y\"], optional = true }} # pin"
+            "a = {{ git = \"{REPO_URL}.git\", rev = \"{REV_B}\", features = [\"x\", \"y\"], optional = true }} # pin"
         ),
         format!(
-            "b = {{ version = \"1\", git = '{url}/', rev = '{REV_B}', default-features = false, }}"
+            "b = {{ version = \"1\", git = '{REPO_URL}/', rev = '{REV_B}', default-features = false, }}"
         ),
-        format!("\"c\" = {{ rev = \"{REV_B}\", git = \"{url}\", package = \"d\" }}"),
+        format!("\"c\" = {{ rev = \"{REV_B}\", git = \"{REPO_URL}\", package = \"d\" }}"),
     ]
     .join("\n");
     let summary = check(&[
         ("Cargo.toml", &text),
         (
             "tools/Cargo.toml",
-            &format!("a = {{ git = \"{url}\", rev = \"{REV_B}\" }}"),
+            &format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_B}\" }}"),
         ),
     ])
     .unwrap();
