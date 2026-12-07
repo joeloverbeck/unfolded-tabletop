@@ -3,8 +3,8 @@
 //! This crate is independent of the tabletop runtime and rendering dependencies,
 //! and the runtime crate does not depend on it.
 //!
-//! A consumer may embed [`reader`], [`check`], [`process`], [`window_capture`],
-//! [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
+//! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`],
+//! [`window_capture`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
 //! recording commands in a
 //! process of their own, which installs its interrupt handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
@@ -26,6 +26,7 @@ pub mod check;
 pub mod helper_reachability;
 pub mod process;
 pub mod reader;
+pub mod shared_pins;
 pub mod window_capture;
 
 #[derive(Parser)]

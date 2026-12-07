@@ -5,6 +5,8 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 **Breaking** marks a change that can stop a consumer building or change what its game does. Everything else is additive.
 
 ## Unreleased
+- Use `unfolded_dev_tools::shared_pins` (`check`, `check_files`, `Args`, `run`) to verify that every declaration of this repository across a consumer's Cargo manifests is a readable one-line inline table pinning the same full 40-character hexadecimal `rev`. Which manifests to check and how the check runs in local scripts or CI stay in each consumer ([Baseball Highlights #273](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/273)).
+
 - Use `unfolded_tabletop::drawable_text::ascii` (feature `render`) to normalize externally authored UTF-8 text (such as agent-player messages, names, drafts, and notices) into printable ASCII (`' '..='~'`) and newlines for Bevy's built-in default typeface. Game-specific symbol spellings, raw UTF-8 storage, and font-asset checks stay in each consumer's adapter ([Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264)).
 
 - Use `unfolded_dev_tools::window_capture::geometry` with an open connection and a chosen X11 client to read its signed root-relative pixel origin, drawable dimensions and screen number. Geometry and capture are separate reads so consumers can sample and recheck them at their own boundaries (#153).
