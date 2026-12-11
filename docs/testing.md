@@ -45,6 +45,12 @@ systemd-run --user --collect --property=Type=exec --expand-environment=no \
   -p MemorySwapMax=1G -- sh -c 'git rev-parse HEAD && exec scripts/check'
 ```
 
+If a consumer names the nested scope with `--unit`, the name must start with
+`run-` (for example `--unit="run-$unit"`) so `scripts/build-slot` still sees
+its memory after Cargo exits, and the scope must set
+`-p "BindsTo=$unit.service" -p "After=$unit.service"` so stopping the service
+also stops its process-group grandchildren, such as `timeout` and `Xvfb`.
+
 A successful launch means the service started. Follow `check.log` and read
 `run.json` for the terminal result. If the shell is interrupted, check
 `systemctl --user is-active "$unit.service"` and resume observing the same
