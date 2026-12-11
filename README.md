@@ -25,6 +25,7 @@ Libre Unfolded, Baseball Highlights Unfolded, and two private repositories,
 | `unfolded-seat-protocol` | The agent seat's wire vocabulary: requests, statuses and the `refused` start line | never |
 | `unfolded-seat-client` | A client for a held agent seat and for a live interactive stdio agent seat, on Unix, the keeping of a held table running, and the `held-start` tool | never |
 | `unfolded-agent-players` | For a game's agent players, on Unix: the player's side of its socket, one request and one answer, the folders their sessions run in, and the table's record of who holds each seat and of what each session waits for | never |
+| `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
 | `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, X11 client geometry and pixels, and the `compare-captures` tool | never |
 | `unfolded-dev-tools::helper_reachability` | Changed helpers and removed items reached by visible name in one test target | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
@@ -46,7 +47,7 @@ Libre Unfolded, Baseball Highlights Unfolded, and two private repositories,
 | `unfolded-tabletop::label_anchor`, feature `render` | Keeping a UI node of your own over a world point or entity | Bevy 0.20.0 |
 | `unfolded-tabletop::window_size`, feature `render` | A log line for each size the primary window settles at | Bevy 0.20.0 |
 | `unfolded-tabletop::seat`, feature `seat` | The agent seat, in batch form or held on a local socket; enables `render` | Bevy 0.20.0 |
-| `unfolded-tabletop::agent_transport`, feature `seat` | A running game's side of its socket for agent players: requests taken by a frame, each answered on it or on a later one | Bevy 0.20.0 |
+| `unfolded-tabletop::agent_transport`, feature `seat` | `unfolded-agent-transport`'s items under this path, and a waker for a table in a winit window | Bevy 0.20.0 |
 
 "Never" holds under every feature set, and `scripts/check` fails if Bevy appears
 below any of those packages. `unfolded-random` has no dependencies at all.
@@ -76,7 +77,8 @@ wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "<
 - **Keep Bevy out of crates without an interface.** A crate with no interface in it
   depends only on the Bevy-free packages it uses, so Cargo can never link Bevy into
   it. The crate that holds your interface also depends on `unfolded-tabletop`, which
-  brings none of the other packages except, under `seat`, `unfolded-seat-protocol`.
+  brings none of the other packages except, under `seat`, `unfolded-seat-protocol` and
+  `unfolded-agent-transport`.
 - **Name each mechanism by its own package**: `unfolded_random::SeededRandom`, not
   a path through `unfolded_tabletop`.
 - **Moving your pin:** read `CHANGELOG.md` for what changed between the two
