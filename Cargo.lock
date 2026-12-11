@@ -4738,6 +4738,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "unfolded-agent-transport"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.6",
+ "tempfile",
+]
+
+[[package]]
 name = "unfolded-assets"
 version = "0.1.0"
 dependencies = [
@@ -4818,6 +4826,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "tempfile",
+ "unfolded-agent-transport",
  "unfolded-seat-protocol",
 ]
 

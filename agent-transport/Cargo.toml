@@ -1,0 +1,13 @@
+[package]
+name = "unfolded-agent-transport"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+# A request held for a client waits with `poll`, and a claimed path's socket is made in
+# a private directory before it is linked into place.
+[dependencies]
+rustix = { version = "1", features = ["event"] }
+tempfile = "3"
