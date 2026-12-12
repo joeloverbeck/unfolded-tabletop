@@ -2,9 +2,10 @@
 //! capture and the agent seat, behind `render` and `seat`.
 //!
 //! Seeded randomness, hover, recoverable file replacement, asset reads, the held-seat
-//! client and the agent players' client live in packages of their own that cannot
-//! depend on Bevy: `unfolded-random`, `unfolded-hover`, `unfolded-record-replacement`,
-//! `unfolded-assets`, `unfolded-seat-client` and `unfolded-agent-players`.
+//! client, the agent players' client and the game's side of their socket live in
+//! packages of their own that cannot depend on Bevy: `unfolded-random`,
+//! `unfolded-hover`, `unfolded-record-replacement`, `unfolded-assets`,
+//! `unfolded-seat-client`, `unfolded-agent-players` and `unfolded-agent-transport`.
 #[cfg(feature = "seat")]
 pub mod agent_transport;
 #[cfg(feature = "render")]
