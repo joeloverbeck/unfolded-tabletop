@@ -9,8 +9,8 @@ Unfolded.
 This is a bounded candidate with real consumers, not a general tabletop framework.
 It makes no promise of general reuse or API stability, and it is not published to
 crates.io. Its current consumers are Arkham Unfolded, Netrunner Unfolded, Cuba
-Libre Unfolded, Baseball Highlights Unfolded, and two private repositories,
-`mudsong` and Between Tides.
+Libre Unfolded, Baseball Highlights Unfolded, Campaign Unfolded, and two private
+repositories, `mudsong` and Between Tides.
 `GLOSSARY.md` defines the terms used here.
 
 ## Mechanisms
@@ -58,7 +58,9 @@ workspace, so that you read the revision you pin.
 
 ## Using it
 
-Depend on each package you use, and patch `wgpu-hal`, all at one immutable `rev`:
+Depend on each package you use at one immutable `rev`. If you build Bevy rendering,
+through `unfolded-tabletop`'s `render` feature or `seat`, which enables it, also patch
+`wgpu-hal` at that `rev`:
 
 ```toml
 [dependencies]
