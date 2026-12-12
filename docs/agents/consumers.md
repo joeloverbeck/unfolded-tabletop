@@ -1,6 +1,6 @@
 # Consumers
 
-What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16; each repository's own instructions win where they differ.
+What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, and Campaign Unfolded's at `5e79be4` on 2026-12-12; each repository's own instructions win where they differ.
 
 To find a consumer's use of an API here, search its main checkout with `--exclude-dir=target --exclude-dir=local --exclude-dir=.claude`; those hold build output, evidence snapshots and stale worktrees.
 
@@ -169,5 +169,14 @@ before running affected checks.
 - **Merge:** each piece of work reaches its main through its own pull request once its check passes on the exact head and the owner has chosen everything a player sees in it. An extraction's issue there links each pull request here and in the games it migrates, and records the new revision and the rollback, which is reverting the pins.
 - **Pins:** every package from this repository and the `wgpu-hal` patch come from one revision, moved together.
 - **Work-item limit:** set by the owner for each run of its work.
+
+## Campaign Unfolded
+
+- **No Bevy:** of this repository's packages it depends on `unfolded-agent-players` and `unfolded-agent-transport`, both pinned in `table/Cargo.toml`, which bring `unfolded-seat-client` and `unfolded-seat-protocol`. It carries no `wgpu-hal` patch. Its text table plays at a console with no window and does not use the agent seat, so no held capture or native inspection applies.
+- **Seats:** its headless text table holds its seats in `Seats` and serves them on `Transport`, and its seat's MCP server, `campaign-seat`, reaches the table through `client::request`, which asks with `Connection::ask`. `table/tests/running.rs` runs the real `campaign-table` and `campaign-seat` over the table's socket; `an_agent_seat_and_the_owner_play_the_same_running_table_until_the_party_stops` plays through all three.
+- **Verify:** `scripts/check-workspace`: formatting, Clippy with warnings denied and the workspace's tests, then a check that every package from this repository in `Cargo.lock` comes from one full revision and that no Bevy package is in the workspace's dependency tree. `scripts/check-docs` checks its Markdown's local links with Lychee 0.24.2. CI runs both on every pull request, with the tests of `tools/party-readback`, which keeps its own manifest and lock and pins nothing from here.
+- **Adopting a revision:** when a mechanism moves here for it, Campaign pins the merged revision only after the shared and migrating consumers' pull requests merge, each affected local `main` is pulled and its required checks pass there; its spec or linked work records those pull requests, revisions and results. An unmerged branch pin does not count ([its engineering foundation](https://github.com/joeloverbeck/campaign-unfolded/blob/main/docs/foundation/engineering.md#before-settling-a-spec), step 4).
+- **Merge:** its instructions name no merge command, and its `main` has no branch protection. [#19](https://github.com/joeloverbeck/campaign-unfolded/pull/19), its first pin of this repository, merged with a merge commit after CI passed on its head.
+- **Work-item limit:** Constitution default. Its constitution, revision 2026-11-28.1, records no limit of its own, so `WORK-3`'s three completed work items apply.
 
 Keep this public file to what kind of change each game needs. Leave out mudsong's and Between Tides' paths, identifiers and content.
