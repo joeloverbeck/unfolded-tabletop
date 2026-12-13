@@ -3,7 +3,8 @@
 Read `README.md` and `GLOSSARY.md` before work. Then read what the work touches:
 the mechanism's rustdoc; `docs/governance.md` before extracting a mechanism or
 adding a consumer; `docs/testing.md` before running or changing tests;
-`docs/agents/consumers.md` before work in a consumer. Issues in this repository own
+`docs/agents/consumers.md` before work in a consumer; `docs/agents/clients.md` before
+setting up Claude Code or Codex for an agent player. Issues in this repository own
 current work. Preserve consumer rules, layout, asset policy and native-operation
 policy in their repositories.
 
