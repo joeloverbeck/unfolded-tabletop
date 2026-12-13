@@ -1,0 +1,14 @@
+# Heavy, scoped, and queued builds
+
+Run the first cold build and every test in a fresh scope with
+`systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`
+unless the game's entry point creates its own scope. From the consumer
+worktree, run each heavy command through the shared checkout's
+`scripts/build-slot -- <command>`. Start long or queued checks with the
+[detached check recipe](../../../docs/testing.md#checks-that-can-outlast-the-shell).
+Keep queue and execution durations with the check record. During a wait, run
+`scripts/build-slot --status` in the same execution context so it can see
+the same processes and scopes. If the cold `unfolded-lettering` test from #137
+queues again, record the peak sampled Cargo process-tree RSS and the fresh
+scope's `memory.peak` during that run. Compare them with the build-slot
+thresholds before proposing a change to that command's admission.

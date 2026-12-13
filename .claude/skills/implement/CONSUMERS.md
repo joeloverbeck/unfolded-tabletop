@@ -1,0 +1,47 @@
+# Consumer work
+
+## Setup and worktrees
+
+When work spans repositories, read every affected game's row in
+[`docs/agents/consumers.md`](../../../docs/agents/consumers.md).
+Before opening a consumer issue, creating a worktree or queuing a build,
+resolve `WORK-3` for every affected game from its constitution and current
+owner rulings. Record the allocations in the work record and ask for any
+required owner decisions together. Read a game's limit issue just before
+recording a ruling there and again afterward to catch concurrent changes.
+
+Open the game's issue before its first commit and cite `For #N` in each
+commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
+with `CARGO_TARGET_DIR` set to that worktree's own `target`. This keeps the
+owner's checkout and other tasks' test executables separate.
+
+Run one recorded check command per game, in sequence. Keep its revision,
+command, log and terminal result before starting the next. Report each result
+as it arrives. After an interruption, resume from the first incomplete
+command. For final consumer delivery, [check the live base before queueing
+and after admission](../../../docs/agents/consumers.md#live-base-for-a-final-check).
+Fetch and bring in each game's `origin/main` before pushing the branch and
+again before merging. Rerun its check when main moved.
+
+## Baselines and capture
+
+For a behavior-preserving consumer change, name what the baseline must prove, the existing production test harness, and the Cargo targets, features and capture commands for both revisions. Check which test and executable artifacts each build actually supplies before starting another build. See [Arkham's baseline guide](https://github.com/joeloverbeck/arkham-unfolded/blob/main/docs/agents/measured-and-baseline-checks.md#behavior-preserving-refactor-baselines) for checking dependency inputs and recording temporary probe edits. Keep the worktree's private target as above.
+
+### Capture route
+
+Use the [consumer's capture route](../../../docs/agents/consumers.md) for changes to rendering or to input, admission or behavior at the held seat.
+
+## Pinning and adoption
+
+When a producer change affects consumers, commit and check the producer, then push the candidate so Cargo can fetch its revision. Wait for that check to pass before moving consumer pins, including when Cargo can fetch the candidate locally. Before merging the producer, use `move-pin` to pin each affected consumer's worktree to that revision and pass its checks there. Follow [Compatibility checks](../../../docs/agents/consumers.md#compatibility-checks) for consumers that need no adoption PR. After the producer merges, follow [Adopting the merged pin](../../../docs/agents/consumers.md#adopting-the-merged-pin) for consumer PRs.
+
+## Review
+
+When the work spans repositories, review each repository's pull request before it merges and check its Evidence section against the logs it cites.
+
+## Closeout
+
+After verification and retries finish, report the absolute path and current
+size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
+from its worktree. Follow [verification worktree and target
+retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
