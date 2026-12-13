@@ -26,7 +26,10 @@ use std::{
 use unfolded_agent_players::{
     client,
     folder::{CODEX_WAIT, Folders, install},
-    seats::{Ended, Event, Game, Joining, Pending, Seats, Submitted, Told, Waiting},
+    seats::{
+        AfterSubmit, Ended, Event, Game, Heard, Joining, Pending, Seats, Submitted, Then, Told,
+        Waiting,
+    },
 };
 
 const RED: &str = "red";
@@ -184,13 +187,18 @@ fn serve(listener: &UnixListener, mut game: Position, acts: &Receiver<Act>) {
             );
         }
         let decision = (game.turn() == RED).then_some(game.revision);
-        let ids: Vec<String> = seats.sessions().map(str::to_owned).collect();
-        for id in ids {
-            let due = decision.map(Event::<()>::Decision);
-            if let Some((reply, told)) = seats.tell(&id, due, Instant::now()) {
-                assert!(matches!(told, Told::Decision { .. }), "{told:?}");
-                say(&reply, "decision", &game);
-            }
+        let frame = seats.frame(
+            |_| false,
+            |_, _| decision.map(Event::<()>::Decision),
+            Instant::now(),
+        );
+        for woken in frame.answers {
+            assert!(
+                matches!(woken.told, Told::Decision { .. }),
+                "{:?}",
+                woken.told
+            );
+            say(&woken.reply, "decision", &game);
         }
         thread::sleep(Duration::from_millis(2));
     }
@@ -204,15 +212,21 @@ fn request(seats: &mut Waits, game: &mut Position, asked: &Value, reply: UnixStr
         return;
     }
     let id = asked["player"].as_str().unwrap();
+    let Heard::Seated(_) = seats.hear(id, now) else {
+        say(&reply, "refused", game);
+        return;
+    };
     if asked["op"] == "choose" {
         let revision = asked["revision"].as_u64().unwrap();
-        let submitted = seats.submit(id, revision, "march".into(), game);
-        assert_eq!(submitted, Submitted::Applied);
-        if game.turn() == RED {
-            seats.told_in_answer(id, game.revision);
+        let submitted = seats.submit(id, revision, "march".into(), game, |_| ());
+        assert_eq!(submitted, Submitted::Applied(()));
+        let decision = (game.turn() == RED).then_some(game.revision);
+        if let AfterSubmit::Answer(reply) =
+            seats.after_submit(id, reply, Some(()), Then::Wait(None), decision, now)
+        {
             say(&reply, "applied", game);
-            return;
         }
+        return;
     }
     let pending = if game.turn() == RED {
         Pending::Decision(game.revision)
