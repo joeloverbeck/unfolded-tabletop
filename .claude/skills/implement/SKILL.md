@@ -17,9 +17,9 @@ A list of rule IDs in a ticket is not a reading. The work record names the IDs y
 
 Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
 
-When the work spans repositories, changes a consumer, or affects consumers (compatibility checks, pin moves, or adoption PRs), read [`CONSUMERS.md`](CONSUMERS.md).
+When the work spans repositories or affects a consumer (consumer changes, compatibility checks, pin moves, or adoption PRs), read [`CONSUMERS.md`](CONSUMERS.md).
 
-When running a cold build, memory-scoped test, `scripts/build-slot`, or detached or queued check, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
+When running a cold build, a heavy build or test (including in a consumer worktree or fresh memory scope), `scripts/build-slot`, or a detached or queued check, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
 
 Choose evidence before editing or starting a cold build. Name the production entry point each probe exercises.
 
