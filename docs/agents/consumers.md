@@ -2,6 +2,8 @@
 
 What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, and Campaign Unfolded's at `5e79be4` on 2026-12-12; each repository's own instructions win where they differ.
 
+**Setting up Claude Code or Codex for an agent player.** Start from what the games have already found of each client version, in [`clients.md`](clients.md).
+
 To find a consumer's use of an API here, search its main checkout with `--exclude-dir=target --exclude-dir=local --exclude-dir=.claude`; those hold build output, evidence snapshots and stale worktrees.
 
 Commit messages and pull requests in a game say `For #N`. Closing an issue is the owner's acceptance, so leave closing keywords out. Each game deletes a branch on GitHub when its pull request merges.
