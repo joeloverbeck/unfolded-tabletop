@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Check that the local links and heading anchors in this repository's own Markdown
+# resolve. Remote links are not fetched. `vendor/` is upstream's text,
+# `docs/principles/` is the adopted constitution kept verbatim, and `AGENTS.md` is
+# a symlink to `CLAUDE.md`, which is checked.
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# CI pins Lychee 0.24.2 in .github/workflows/check.yml; install the same one locally.
+command -v lychee >/dev/null || {
+  echo "error: check-docs needs Lychee: cargo install lychee --locked --version 0.24.2" >&2
+  exit 1
+}
+git ls-files -z -- '*.md' ':(exclude)vendor/' ':(exclude)docs/principles/' ':(exclude)AGENTS.md' |
+  xargs -0 -r lychee --offline --include-fragments=anchor-only --no-progress --root-dir "$PWD" --
