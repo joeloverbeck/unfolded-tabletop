@@ -1,6 +1,6 @@
 # Coding standards
 
-These are the review rules for this repository. They are judgement calls that no automated check holds; `scripts/check` enforces formatting, strict Clippy, the tests and the searches `docs/testing.md` lists.
+These are the review rules for this repository. They are judgement calls that no automated check holds; `scripts/check` enforces formatting, local Markdown links, strict Clippy, the tests and the searches `docs/testing.md` lists.
 
 ## Tests
 
