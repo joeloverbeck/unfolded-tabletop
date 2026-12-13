@@ -15,6 +15,8 @@ commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
 with `CARGO_TARGET_DIR` set to that worktree's own `target`. This keeps the
 owner's checkout and other tasks' test executables separate.
 
+For cold builds, memory scopes, `scripts/build-slot`, and detached checks in that worktree, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
+
 Run one recorded check command per game, in sequence. Keep its revision,
 command, log and terminal result before starting the next. Report each result
 as it arrives. After an interruption, resume from the first incomplete
@@ -23,13 +25,9 @@ and after admission](../../../docs/agents/consumers.md#live-base-for-a-final-che
 Fetch and bring in each game's `origin/main` before pushing the branch and
 again before merging. Rerun its check when main moved.
 
-## Baselines and capture
+## Baselines
 
 For a behavior-preserving consumer change, name what the baseline must prove, the existing production test harness, and the Cargo targets, features and capture commands for both revisions. Check which test and executable artifacts each build actually supplies before starting another build. See [Arkham's baseline guide](https://github.com/joeloverbeck/arkham-unfolded/blob/main/docs/agents/measured-and-baseline-checks.md#behavior-preserving-refactor-baselines) for checking dependency inputs and recording temporary probe edits. Keep the worktree's private target as above.
-
-### Capture route
-
-Use the [consumer's capture route](../../../docs/agents/consumers.md) for changes to rendering or to input, admission or behavior at the held seat.
 
 ## Pinning and adoption
 
