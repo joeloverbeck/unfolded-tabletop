@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 use unfolded_agent_players::seats::{
-    Accepted, AfterSubmit, ClaimRefused, Ended, Event, Game, Heard, Holder, Joining, Pending,
-    Refusal, Released, Seats, Settled, Submitted, Then, Told, Waiting,
+    Accepted, AfterSubmit, ClaimRefused, Ended, Event, Game, Heard, Holder, Joining, Outcome,
+    Pending, Refusal, Released, Seats, Settled, Submitted, Then, Told, Waiting,
 };
 
 const RED: &str = "red";
@@ -1402,8 +1402,11 @@ fn merged_submission_and_settle_update_following_and_refuse_own_move_waits() {
     );
     game.settled = true;
     assert_eq!(
-        seats.settle(&mut game, |entry, applied| {
-            entry.1 = if applied { "applied" } else { "released" };
+        seats.settle(&mut game, |entry, outcome| {
+            entry.1 = match outcome {
+                Outcome::Applied => "applied",
+                Outcome::Released => "released",
+            };
         }),
         [Settled {
             identity: red.clone(),
@@ -1448,8 +1451,11 @@ fn merged_submission_and_settle_update_following_and_refuse_own_move_waits() {
     );
     game.revision = 10;
     assert_eq!(
-        seats.settle(&mut game, |entry, applied| {
-            entry.1 = if applied { "applied" } else { "released" };
+        seats.settle(&mut game, |entry, outcome| {
+            entry.1 = match outcome {
+                Outcome::Applied => "applied",
+                Outcome::Released => "released",
+            };
         }),
         [Settled {
             identity: red.clone(),

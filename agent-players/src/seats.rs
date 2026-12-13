@@ -184,6 +184,13 @@ pub struct Released<C> {
     pub why: Refusal,
 }
 
+/// What became of a held choice when [`Seats::settle`] finished with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Applied,
+    Released,
+}
+
 /// What became of one held choice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settled {
@@ -602,13 +609,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             session
                 .released
                 .retain(|release| release.telling == Telling::Untold);
-            if let Some(existing) = session
-                .wait
-                .as_mut()
-                .and_then(|wait| wait.following.as_mut())
-            {
-                existing.clone_from(following);
-            }
+            session.update_following(following);
         }
     }
 
@@ -630,21 +631,17 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             return AfterSubmit::Answer(reply);
         };
         session.heard = now;
-        if let (Some(submission), Then::Wait(period)) = (following, then) {
-            let refuse = decision.is_some() && session.held.is_none();
-            if !refuse {
-                let pending = decision.map_or(Pending::Nothing, Pending::Decision);
-                return match self.hold_wait(id, (reply, Some(submission)), period, pending, now) {
-                    Waiting::Held { replaced } => AfterSubmit::Waiting { replaced },
-                    Waiting::Refused(reply) => AfterSubmit::Answer(reply),
-                };
-            }
+        if let (Some(submission), Then::Wait(period)) = (following, then)
+            && !(decision.is_some() && session.held.is_none())
+        {
+            let pending = decision.map_or(Pending::Nothing, Pending::Decision);
+            let allowed = session.prepare_wait(pending, now);
+            debug_assert!(allowed);
+            let replaced = session.install_wait((reply, Some(submission)), period, pending, now);
+            return AfterSubmit::Waiting { replaced };
         }
         if let Some(revision) = decision {
-            session.told = Some(ToldDecision {
-                revision,
-                telling: Telling::Read,
-            });
+            session.mark_told(revision);
         }
         AfterSubmit::Answer(reply)
     }
@@ -679,12 +676,12 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
 
     /// Apply the held choices whose moment has come, in the order they were held, release
     /// those the position has passed or the game now refuses, and update what each settled
-    /// session's held wait follows (`applied` is true when applied, false when released).
-    /// Does nothing when no held choice is due.
+    /// session's held wait follows with the choice's [`Outcome`]. Does nothing when no
+    /// held choice is due.
     pub fn settle(
         &mut self,
         game: &mut impl Game<Seat = S, Choice = C>,
-        mut update: impl FnMut(&mut F, bool),
+        mut update: impl FnMut(&mut F, Outcome),
     ) -> Vec<Settled> {
         if !self.is_settle_due(game.revision(), game.settled()) {
             return Vec::new();
@@ -708,18 +705,19 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             });
             let held = session.held.take().expect("Listed as holding");
             let applied = result.is_ok();
+            let outcome = if applied {
+                Outcome::Applied
+            } else {
+                Outcome::Released
+            };
             if let Err(why) = result {
                 session.release(Released {
                     choice: held.choice,
                     why,
                 });
             }
-            if let Some(following) = session
-                .wait
-                .as_mut()
-                .and_then(|wait| wait.following.as_mut())
-            {
-                update(following, applied);
+            if let Some(following) = session.following_mut() {
+                update(following, outcome);
             }
             settled.push(Settled {
                 identity: id,
@@ -740,51 +738,14 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         pending: Pending,
         now: Instant,
     ) -> Waiting<R> {
-        self.hold_wait(id, (reply, None), period, pending, now)
-    }
-
-    fn hold_wait(
-        &mut self,
-        id: &str,
-        (reply, following): (R, Option<F>),
-        period: Option<Duration>,
-        pending: Pending,
-        now: Instant,
-    ) -> Waiting<R> {
         let Some(session) = self.session_mut(id) else {
             return Waiting::Refused(reply);
         };
-        session.heard = now;
-        for release in &mut session.released {
-            release.telling.waited();
+        if !session.prepare_wait(pending, now) {
+            return Waiting::Refused(reply);
         }
-        if pending == Pending::Nothing {
-            session.told = None;
-        }
-        let before = match pending {
-            Pending::Before(revision) => Some(revision),
-            _ => None,
-        };
-        if let Some(told) = &mut session.told {
-            // A wait that is not for its decision does not ask for it.
-            if before.is_none() {
-                told.telling.waited();
-            }
-            if pending == Pending::Decision(told.revision)
-                && told.telling == Telling::Read
-                && session.held.is_none()
-            {
-                return Waiting::Refused(reply);
-            }
-        }
-        let wait = Wait {
-            reply,
-            deadline: period.and_then(|period| now.checked_add(period)),
-            before,
-            following,
-        };
         Waiting::Held {
-            replaced: session.wait.replace(wait).map(|older| older.reply),
+            replaced: session.install_wait((reply, None), period, pending, now),
         }
     }
 
@@ -804,6 +765,11 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
     /// answer every remaining held wait whose moment has come: with a choice of its own
     /// that was released, the first of `events` it has not been told, or the end of its
     /// period. `events` is called only for sessions that still wait, in join order.
+    ///
+    /// Games with held choices settle them with [`settle`](Self::settle) before calling
+    /// `frame`: settling tells no wait, so a dead wait is never told a release or a new
+    /// decision, while the game's mutable table borrow for [`Game`] stays separate from
+    /// reading `events`.
     #[must_use = "The answered waits are to be sent"]
     pub fn frame<N, I>(
         &mut self,
@@ -890,10 +856,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             return Vec::new();
         };
         if let Some(revision) = decision {
-            session.told = Some(ToldDecision {
-                revision,
-                telling: Telling::Read,
-            });
+            session.mark_told(revision);
         } else if let Some(told) = &mut session.told
             && told.telling == Telling::Unread
         {
@@ -954,6 +917,69 @@ impl<S, C: Clone, R, F> Session<S, C, R, F> {
 }
 
 impl<S, C, R, F> Session<S, C, R, F> {
+    fn mark_told(&mut self, revision: u64) {
+        self.told = Some(ToldDecision {
+            revision,
+            telling: Telling::Read,
+        });
+    }
+
+    fn following_mut(&mut self) -> Option<&mut F> {
+        self.wait.as_mut()?.following.as_mut()
+    }
+
+    fn update_following(&mut self, following: &F)
+    where
+        F: Clone,
+    {
+        if let Some(existing) = self.following_mut() {
+            existing.clone_from(following);
+        }
+    }
+
+    fn prepare_wait(&mut self, pending: Pending, now: Instant) -> bool {
+        self.heard = now;
+        for release in &mut self.released {
+            release.telling.waited();
+        }
+        if pending == Pending::Nothing {
+            self.told = None;
+        }
+        if let Some(told) = &mut self.told {
+            // A wait that is not for its decision does not ask for it.
+            if !matches!(pending, Pending::Before(_)) {
+                told.telling.waited();
+            }
+            if pending == Pending::Decision(told.revision)
+                && told.telling == Telling::Read
+                && self.held.is_none()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn install_wait(
+        &mut self,
+        (reply, following): (R, Option<F>),
+        period: Option<Duration>,
+        pending: Pending,
+        now: Instant,
+    ) -> Option<R> {
+        let before = match pending {
+            Pending::Before(revision) => Some(revision),
+            _ => None,
+        };
+        let wait = Wait {
+            reply,
+            deadline: period.and_then(|period| now.checked_add(period)),
+            before,
+            following,
+        };
+        self.wait.replace(wait).map(|older| older.reply)
+    }
+
     /// A choice of its own that was held is not applied, and its decision is its own
     /// again.
     fn release(&mut self, released: Released<C>) {
