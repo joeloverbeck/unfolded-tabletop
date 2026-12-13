@@ -44,7 +44,7 @@ jobs:
         with:
           key: ${{ hashFiles('.github/workflows/check.yml', 'scripts/check', '.cargo/config.toml') }}
           cache-bin: false
-      - name: Formatting, Clippy and tests
+      - name: Formatting, links, Clippy and tests
         run: scripts/check
       - name: Install Xvfb for X11 geometry
         run: |
