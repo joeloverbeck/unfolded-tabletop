@@ -13,7 +13,7 @@ The architectural review is rendered as a single self-contained HTML file in the
     <script src="https://cdn.tailwindcss.com"></script>
     <script type="module">
       import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose", deterministicIds: true });
     </script>
     <style>
       /* small custom layer for things Tailwind doesn't cover cleanly:
@@ -44,14 +44,16 @@ The diagrams carry the weight. Prose is sparse, plain, and uses the glossary ter
 Each candidate is one `<article>`:
 
 - **Title**: short, names the deepening (e.g. "Collapse the Order intake pipeline").
-- **Badge row**: recommendation strength (`Strong` = emerald, `Worth exploring` = amber, `Speculative` = slate), plus a tag for the dependency category (`in-process`, `local-substitutable`, `ports & adapters`, `mock`).
+- **Badge row**: recommendation strength, the grade [EVIDENCE.md](EVIDENCE.md) gives the card's Evidence (`Strong` = emerald, `Worth exploring` = amber, `Speculative` = slate), plus a tag for the dependency category (`in-process`, `local-substitutable`, `ports & adapters`, `mock`).
 - **Files**: revision-pinned source links, `font-mono text-sm`.
 - **Probe evidence**: when a finding relies on a short disposable probe, embed its HTML-escaped source in a `<details>` block with a `<summary>Probe source</summary>` and `<pre><code>`. Open a copy of the HTML from a directory containing only that file and check that the source is readable there.
 - **Before / After diagram**: the centrepiece. Two columns, side by side. See patterns below.
 - **Problem**: one sentence. What hurts.
+- **Evidence**: bullets, one dated fact each: commits by day, consumers by name and count, the issue that owes the work or leaves it with the consumer.
 - **Solution**: one sentence. What changes.
 - **Wins**: bullets, ≤6 words each. e.g. "Tests hit one interface", "Pricing logic stops leaking", "Delete 4 shallow wrappers".
 - **ADR callout** (if applicable): one line in an amber-tinted box.
+- **Revision note** (once the card is explored): a dated box saying what the checks showed and the result, a linked ticket or "no ticket".
 
 No paragraphs of explanation. If the diagram needs a paragraph to be understood, redraw the diagram.
 
@@ -62,6 +64,8 @@ Pick the pattern that fits the candidate. Mix them. Don't make every diagram loo
 ### Mermaid graph (the workhorse for dependencies / call flow)
 
 Use a Mermaid `flowchart` or `graph` when the point is "X calls Y calls Z, and look at the mess." Wrap it in a Tailwind-styled card so it doesn't feel parachuted in. Style with classDef to colour leakage edges red and the deep module dark. Sequence diagrams work well for "before: 6 round-trips; after: 1."
+
+Mermaid scales a diagram down to fit its column, so keep it narrow: a short sequence diagram with messages of a few words, or a small top-to-bottom flowchart. A left-to-right flowchart of six labelled nodes, or four nodes on one rank, shrinks to unreadable text in a before/after column: build those by hand. `deterministicIds` in the scaffold keeps diagrams rendered in the same millisecond from sharing an id and drawing into each other's panels. Render the file headless (`google-chrome --headless=new --screenshot=<png> <file>`) and look at every panel before the launch.
 
 ```html
 <div class="rounded-lg border border-slate-200 bg-white p-4">

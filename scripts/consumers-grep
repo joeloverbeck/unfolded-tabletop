@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Search the consumers that pin this repository, each at its `origin/main`.
+# `scripts/consumers-grep --help` says how; `docs/agents/consumers.md` says when.
+set -euo pipefail
+
+repository=github.com/joeloverbeck/unfolded-tabletop
+
+usage() {
+  cat <<'EOF'
+usage: scripts/consumers-grep [--lines | --files] [--fixed] [--in PATHSPEC]...
+                              [--fetch] [--root DIR] [--] PATTERN...
+
+Search the consumers that pin this repository, each at its `origin/main`, and print
+how many lines match each pattern in each one.
+
+  scripts/consumers-grep 'Seat::open\(' '\.respond\('    a row per pattern, a column per consumer
+  scripts/consumers-grep --lines '\.respond\('           consumer:path:line:text for each match
+  scripts/consumers-grep --files unfolded_seat_protocol  consumer:path for each file with a match
+  scripts/consumers-grep --fixed --in '*.md' 'held seat' a fixed string, in Markdown
+
+A consumer is a directory beside this repository's main checkout, or under --root,
+that is a Git checkout of its own (not a linked worktree) and whose `origin/main`
+tracks a Cargo.toml naming this repository: a game, or anything else that pins a
+package or the `wgpu-hal` patch. No list is kept here: a new consumer is found by its
+pin, and one with no checkout there is not searched. The consumers read are printed
+first, each with the commit and date of its `origin/main`; compare that list with the
+consumers you expect before trusting a count.
+
+Each consumer is read at the `origin/main` its checkout already has, whatever branch
+is checked out and whatever its working tree holds. --fetch fetches each one first.
+
+  PATTERN      an extended regular expression (`git grep -E`); a fixed string with --fixed
+  --in SPEC    a Git pathspec to search, repeatable; the default is '*.rs'
+  --lines      print each matching line, cut to 200 characters
+  --files      print each file with a match
+  --fetch      run `git fetch origin main` in each consumer first
+  --root DIR   the directory holding the consumers' checkouts
+
+Exit status: 0 when the search ran, whatever it found; 2 for a usage error, a pattern
+Git refuses, or when no consumer was found.
+EOF
+}
+
+fail() {
+  echo "consumers-grep: $1" >&2
+  exit 2
+}
+
+mode=count
+matcher=-E
+fetch=0
+root=
+specs=()
+while (( $# > 0 )); do
+  case $1 in
+    --lines) mode=lines ;;
+    --files) mode=files ;;
+    --fixed) matcher=-F ;;
+    --fetch) fetch=1 ;;
+    --in)
+      (( $# > 1 )) || fail "--in needs a pathspec"
+      specs+=("$2")
+      shift
+      ;;
+    --root)
+      (( $# > 1 )) || fail "--root needs a directory"
+      root=$2
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*) fail "unknown option $1 (see --help)" ;;
+    *) break ;;
+  esac
+  shift
+done
+(( $# > 0 )) || fail "give at least one pattern (see --help)"
+patterns=("$@")
+(( ${#specs[@]} > 0 )) || specs=('*.rs')
+
+# A linked worktree of this repository shares the main checkout's Git directory, so
+# the consumers are found beside the main checkout from either.
+here=$(dirname -- "${BASH_SOURCE[0]}")
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
+self=$(dirname -- "$common")
+[[ -n $root ]] || root=$(dirname -- "$self")
+[[ -d $root ]] || fail "$root is not a directory"
+
+consumers=()
+for dir in "$root"/*/; do
+  dir=${dir%/}
+  [[ -d $dir/.git ]] || continue
+  [[ $dir -ef $self ]] && continue
+  git -C "$dir" rev-parse -q --verify origin/main >/dev/null 2>&1 || continue
+  git -C "$dir" grep -q -I -F -e "$repository" origin/main -- '*Cargo.toml' 2>/dev/null || continue
+  consumers+=("$dir")
+done
+(( ${#consumers[@]} > 0 )) ||
+  fail "no checkout under $root pins $repository on its origin/main (give --root DIR)"
+
+echo "consumers under $root, each read at its origin/main:"
+for dir in "${consumers[@]}"; do
+  name=${dir##*/}
+  if (( fetch )) && ! git -C "$dir" fetch --quiet origin main; then
+    echo "consumers-grep: could not fetch $name; reading the origin/main it has" >&2
+  fi
+  printf '  %-34s %s\n' "$name" \
+    "$(git -C "$dir" log -1 --abbrev=10 --format='%h %cd' --date=short origin/main)"
+done
+
+# Matching lines of one pattern in one consumer, as `git grep` prints them. Git exits
+# 1 for no match and above 1 for a pattern or pathspec it refuses.
+search() {
+  local dir=$1 pattern=$2 status=0
+  shift 2
+  found=$(git -C "$dir" grep -I "$matcher" "$@" -e "$pattern" origin/main -- "${specs[@]}") ||
+    status=$?
+  (( status <= 1 )) || exit 2
+}
+
+if [[ $mode == count ]]; then
+  width=7
+  for pattern in "${patterns[@]}"; do
+    (( ${#pattern} <= width )) || width=${#pattern}
+  done
+  echo "lines matching in ${specs[*]}:"
+  printf '%-*s' "$width" pattern
+  for dir in "${consumers[@]}"; do
+    name=${dir##*/}
+    name=${name%-unfolded}
+    printf '  %14s' "${name:0:14}"
+  done
+  echo
+  for pattern in "${patterns[@]}"; do
+    printf '%-*s' "$width" "$pattern"
+    for dir in "${consumers[@]}"; do
+      search "$dir" "$pattern" -h
+      count=0
+      [[ -z $found ]] || count=$(wc -l <<<"$found")
+      printf '  %14s' "$count"
+    done
+    echo
+  done
+  exit 0
+fi
+
+flag=-n
+[[ $mode == lines ]] || flag=-l
+for pattern in "${patterns[@]}"; do
+  (( ${#patterns[@]} == 1 )) || echo "== $pattern =="
+  for dir in "${consumers[@]}"; do
+    name=${dir##*/}
+    search "$dir" "$pattern" "$flag"
+    [[ -n $found ]] || continue
+    while IFS= read -r line; do
+      line="$name:${line#origin/main:}"
+      echo "${line:0:200}"
+    done <<<"$found"
+  done
+done

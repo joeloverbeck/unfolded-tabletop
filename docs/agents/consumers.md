@@ -4,17 +4,17 @@ What each game needs from work that changes it: how it renders at the seat, how 
 
 **Setting up Claude Code or Codex for an agent player.** Start from what the games have already found of each client version, in [`clients.md`](clients.md).
 
-To find a consumer's use of an API here, search its main checkout with `--exclude-dir=target --exclude-dir=local --exclude-dir=.claude`; those hold build output, evidence snapshots and stale worktrees.
+To find the consumers' use of an item here, run `scripts/consumers-grep '<regex>'` (`--help`). It reads each consumer's checkout beside this one at its `origin/main` and prints a count for each, the matching lines with `--lines`, or the files with `--files`. A search of a working tree instead reads whatever branch is checked out, and the build output, evidence snapshots and stale worktrees under `target`, `local` and `.claude`.
 
 Commit messages and pull requests in a game say `For #N`. Closing an issue is the owner's acceptance, so leave closing keywords out. Each game deletes a branch on GitHub when its pull request merges.
 
-**Changing shared text.** For each sentence a change rewords, search every game's main checkout for its first three words and its last three words (`grep -rnF --include=*.rs`), since a test may read either end. A changed error type changes text too where a game prints its `Debug`: search for `fn main() -> ` returning a `Result`, whose error Rust prints as `Debug`. Name each match in the pull request.
+**Changing shared text.** For each sentence a change rewords, search every game's main for its first three words and its last three words (`scripts/consumers-grep --fixed --lines '<words>'`), since a test may read either end. A changed error type changes text too where a game prints its `Debug`: search for `fn main() -> ` returning a `Result`, whose error Rust prints as `Debug`. Name each match in the pull request.
 
-**Changing a game's test.** Search that game's Markdown for the test's name (`grep -rn --include=*.md`): its README and art notes describe what some tests check, numbers included. Update each match with the test.
+**Changing a game's test.** Search that game's Markdown for the test's name (`scripts/consumers-grep --lines --in '*.md' '<name>'`): its README and art notes describe what some tests check, numbers included. Update each match with the test.
 
-**Adding a protocol request or status.** A new `unfolded_seat_protocol::Request` or `Status` variant breaks a game that matches either type exhaustively. In each game's main checkout, list the files that name the crate, `git grep -l unfolded_seat_protocol origin/main -- '*.rs'`, and read each `match` on `Request` or `Status` in them for a `_` arm. Record the search in the CHANGELOG entry.
+**Adding a protocol request or status.** A new `unfolded_seat_protocol::Request` or `Status` variant breaks a game that matches either type exhaustively. List each game's files that name the crate, `scripts/consumers-grep --files unfolded_seat_protocol`, and read each `match` on `Request` or `Status` in them for a `_` arm. Record the search in the CHANGELOG entry.
 
-**Changing a public item's signature.** A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. In each game's main checkout, `git grep -n '\.<item>(' origin/main -- '*.rs'`, and read each match: a game's own method of the same name is no call. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
+**Changing a public item's signature.** A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. Run `scripts/consumers-grep --lines '\.<item>\('`, and read each match: a game's own method of the same name is no call. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
 
 **Rewriting an adapter.** List the old file's user-facing strings (`git show main:<file> | grep -oE '"[A-Z][^"]+ [^"]+"'`) and account for each one in the pull request: kept, moved, or changed and why.
 
