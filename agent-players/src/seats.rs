@@ -9,34 +9,43 @@
 //! own session identifiers it gives ([`client::session`](crate::client::session)): one
 //! that holds a seat is refused another. A session that gives neither is a new one.
 //!
-//! **Submissions.** [`Seats::submit`] answers at once: applied, held or refused. A held
-//! choice waits for the table, never for another player. [`Seats::settle`] applies it
-//! once the game says the table is settled, at the revision it was made for, and
-//! releases it with the reason otherwise. Taking the seat back cancels it. A game that
-//! holds a choice in a way of its own releases it with [`Seats::release`].
+//! **Requests.** [`Seats::hear`] resolves a request's identity to the seat it holds and
+//! marks it heard at once, or reports that its session ended or is unknown ([`Heard`]).
 //!
-//! **Waiting.** A wait has no period unless the session asks for one. A session has one
-//! wait: a newer one replaces it, and one whose client has died ends
-//! ([`Seats::end_hung_up`]). A wait may be for everything but the decision its seat has as
-//! it begins ([`Pending::Before`]). A session that waits is not silent, unless its wait
-//! cannot tell it the decision its seat has ([`Seats::silence`]). Another request of the
-//! session's leaves the wait's reply and deadline in place, unless the game ends it
-//! ([`Seats::end_wait`]). For
-//! a request that submits and then waits, the game can [hold its reply with the
-//! submission](Seats::wait_following). A later [accepted submission](Seats::accepted_submission)
-//! of the same session becomes what that wait follows, even when the later request
-//! answers at once. The game supplies the submission and its standing.
+//! **Submissions.** [`Seats::submit`] answers at once — applied, held or refused — and
+//! updates any existing wait that follows a submission in the same step. A held choice
+//! waits for the table, never for another player. [`Seats::settle`] checks whether any
+//! held choice is due, applies it once the game says the table is settled at the revision
+//! it was made for or releases it with the reason otherwise, and updates what each
+//! settled session's held wait follows. Taking the seat back cancels a held choice. A
+//! game that accepts or holds a choice in a way of its own records it with
+//! [`Seats::decided`] (which also updates an existing following wait) and releases it
+//! with [`Seats::release`]. After a submission — and any poll of its own the game runs
+//! between them — [`Seats::after_submit`] decides whether the request waits following the
+//! accepted submission or answers at once, recording any decision that answer shows.
 //!
-//! **Events.** Each is told once. A session's own decision is told by the answer to its
-//! submission ([`Seats::told_in_answer`]) or by its wait ([`Seats::tell`]), whichever
-//! comes first; a view in another answer shows it and does not tell it, but for one to a
-//! wait that tells something else. A wait may be one
-//! nobody reads any more, whose tool was interrupted and left its client running. So a
-//! decision told only by a wait is told again to the session's next wait, unless since
-//! then an answer other than a wait's has shown it ([`Seats::read`]) or the session has
-//! submitted. A wait whose session was told its decision, and which the game says nothing
-//! else may end ([`Pending`]), is refused ([`Waiting::Refused`]) rather than held for the
-//! session's own move, unless it is to tell that decision again.
+//! **Waiting and frames.** A wait has no period unless the session asks for one. A
+//! session has one wait: a newer one replaces it. A plain wait arrives through
+//! [`Seats::wait`]; it may be for everything but the decision its seat has as it begins
+//! ([`Pending::Before`]). A session that waits is not silent, unless its wait cannot tell
+//! it the decision its seat has ([`Seats::silence`]). Another request of the session's
+//! leaves the wait's reply and deadline in place, unless the game ends it
+//! ([`Seats::end_wait`]). On each frame, [`Seats::frame`] ends every held wait whose
+//! client has died first, before anything is told to it, and then answers every remaining
+//! held wait whose moment has come. [`Seats::due`] reports whether a frame has work now:
+//! a dead wait, a held choice due to settle, or a wait [`Seats::frame`] would answer.
+//!
+//! **Events.** Each is told once. A session's own decision is told by an answer that
+//! shows it ([`Seats::after_submit`] or [`Seats::read`]) or by its wait
+//! ([`Seats::frame`]), whichever comes first; a view in another answer with
+//! `decision: None` shows it and does not tell it, but for one to a wait that tells
+//! something else. A wait may be one nobody reads any more, whose tool was interrupted
+//! and left its client running. So a decision told only by a wait is told again to the
+//! session's next wait, unless since then an answer other than a wait's has shown it
+//! ([`Seats::read`]) or the session has submitted. A wait whose session was told its
+//! decision, and which the game says nothing else may end ([`Pending`]), is refused
+//! ([`Waiting::Refused`]) rather than held for the session's own move, unless it is to
+//! tell that decision again.
 //!
 //! A held choice's release is told by a wait or by an answer that is not a wait's,
 //! whichever comes first. While only waits have told it, the next of either tells it
@@ -44,7 +53,7 @@
 //! game's to know, and to tell again if it will.
 //!
 //! The end of a session is for the game to tell its held wait ([`Ended`]), and each later
-//! request of its identity ([`Seats::ended`]) unless it left, when the identity is
+//! request of its identity ([`Heard::Ended`]) unless it left, when the identity is
 //! unknown.
 //!
 //! What no test here holds is a real tool: that its interrupted wait runs on, and that its
@@ -86,6 +95,17 @@ pub enum Holder {
     Session(String),
 }
 
+/// What a request's identity resolves to when heard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard<'a, S> {
+    /// The session holds this seat and was marked heard.
+    Seated(&'a S),
+    /// The session ended earlier for this reason.
+    Ended(&'a str),
+    /// No current or ended session has this identity.
+    Unknown,
+}
+
 /// What a joining session says of itself.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Joining<'a> {
@@ -110,13 +130,40 @@ pub enum ClaimRefused<S> {
     Humans,
 }
 
-/// What became of a submission, at once.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Submitted {
+/// How an accepted submission stood at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accepted {
     Applied,
     /// It waits for the table to settle, in place of any choice the session had held.
     Held,
+}
+
+/// What became of a submission, at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Submitted<F = ()> {
+    Applied(F),
+    /// It waits for the table to settle, in place of any choice the session had held.
+    Held(F),
     Refused(Refusal),
+}
+
+/// Whether a submission request asks to wait after it is accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// Answer the submission at once.
+    Answer,
+    /// Wait after an accepted submission, for this period or without one.
+    Wait(Option<Duration>),
+}
+
+/// What became of a submission request once the game decided whether to answer or wait.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AfterSubmit<R> {
+    /// The request is held as a wait following the accepted submission, in place of any
+    /// older wait of the session's, which is to be answered so.
+    Waiting { replaced: Option<R> },
+    /// The request is answered at once; any decision given was recorded as told.
+    Answer(R),
 }
 
 /// Why a submission was refused, or a held choice released. Nothing changed.
@@ -135,6 +182,13 @@ pub enum Refusal {
 pub struct Released<C> {
     pub choice: C,
     pub why: Refusal,
+}
+
+/// What became of a held choice when [`Seats::settle`] finished with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Applied,
+    Released,
 }
 
 /// What became of one held choice.
@@ -178,6 +232,25 @@ pub enum Told<C, N> {
     News(N),
     /// The period the session asked for ended.
     Elapsed,
+}
+
+/// One held wait answered on a frame.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Woken<S, C, R, F, N> {
+    pub identity: String,
+    pub seat: S,
+    pub reply: R,
+    pub told: Told<C, N>,
+    pub following: Option<F>,
+}
+
+/// What one frame ended and answered.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Frame<S, C, R, F, N> {
+    /// Sessions whose held waits ended because their client hung up, in join order.
+    pub hung_up: Vec<(String, S)>,
+    /// Held waits whose moment came, in join order.
+    pub answers: Vec<Woken<S, C, R, F, N>>,
 }
 
 /// What the game has for a session as its wait arrives.
@@ -344,22 +417,18 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             })
     }
 
-    /// The seat the session `id` holds.
-    pub fn seat(&self, id: &str) -> Option<&S> {
-        self.session(id).map(|session| &session.seat)
-    }
-
-    /// The identities of the sessions that hold a seat, in the order they joined.
-    pub fn sessions(&self) -> impl Iterator<Item = &str> {
-        self.sessions.iter().map(|session| session.id.as_str())
-    }
-
-    /// Why the session that had this identity ended, for any request it still makes.
-    pub fn ended(&self, id: &str) -> Option<&str> {
-        self.ended
-            .iter()
-            .find(|(ended, _)| ended == id)
-            .map(|(_, reason)| reason.as_str())
+    /// Resolve a request's identity: if seated, mark it heard at `now` and return its
+    /// seat; otherwise say why its session ended, or that it is unknown.
+    pub fn hear(&mut self, id: &str, now: Instant) -> Heard<'_, S> {
+        if let Some(index) = self.sessions.iter().position(|session| session.id == id) {
+            let session = &mut self.sessions[index];
+            session.heard = now;
+            return Heard::Seated(&session.seat);
+        }
+        match self.ended.iter().find(|(ended, _)| ended == id) {
+            Some((_, reason)) => Heard::Ended(reason.as_str()),
+            None => Heard::Unknown,
+        }
     }
 
     /// Hand `seat` over, for a session to claim. One already handed over stays as it is.
@@ -416,8 +485,8 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
     /// Whether a joining session already holds a seat, whichever it would claim: an
     /// error if it does, as [`claim`](Self::claim) gives.
     pub fn recognise(&self, joining: Joining) -> Result<(), ClaimRefused<S>> {
-        if let Some(seat) = joining.identity.and_then(|id| self.seat(id)) {
-            return Err(ClaimRefused::Holds(seat.clone()));
+        if let Some(session) = joining.identity.and_then(|id| self.session(id)) {
+            return Err(ClaimRefused::Holds(session.seat.clone()));
         }
         let same = joining.session.and_then(|tool| {
             self.sessions
@@ -440,7 +509,11 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
     /// handed over.
     #[must_use = "The ended sessions' waits are to be answered"]
     pub fn close(&mut self, reason: &str) -> Vec<Ended<C, R>> {
-        let ids: Vec<String> = self.sessions().map(str::to_owned).collect();
+        let ids: Vec<String> = self
+            .sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
         ids.iter().filter_map(|id| self.end(id, reason)).collect()
     }
 
@@ -460,13 +533,6 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         })
     }
 
-    /// The session `id` sent something.
-    pub fn heard(&mut self, id: &str, now: Instant) {
-        if let Some(session) = self.session_mut(id) {
-            session.heard = now;
-        }
-    }
-
     /// How long since the session that holds `seat` was last heard from, or its last wait
     /// answered. Zero while its choice is held, when nothing is asked of it, and while it
     /// waits, unless that wait cannot tell it the decision its seat has now, at the
@@ -483,52 +549,101 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         })
     }
 
-    /// The session `id` submits `choice`, made at `revision`. Refused, it changes
-    /// nothing, a choice held earlier included.
+    /// The session `id` submits `choice`, made at `revision`. When accepted, builds the
+    /// game's account of the submission from `following` and updates any existing wait of
+    /// the session's that follows a submission. Refused, it changes nothing, a choice held
+    /// earlier included.
     pub fn submit(
         &mut self,
         id: &str,
         revision: u64,
         choice: C,
         game: &mut impl Game<Seat = S, Choice = C>,
-    ) -> Submitted {
-        let Some(seat) = self.seat(id).cloned() else {
+        following: impl FnOnce(Accepted) -> F,
+    ) -> Submitted<F>
+    where
+        F: Clone,
+    {
+        let Some(seat) = self.session(id).map(|session| session.seat.clone()) else {
             return Submitted::Refused(Refusal::Unseated);
         };
         if let Err(refusal) = check(game, revision, &seat, &choice) {
             return Submitted::Refused(refusal);
         }
-        if game.settled() {
+        let standing = if game.settled() {
             if let Err(reason) = game.commit(&seat, &choice) {
                 return Submitted::Refused(Refusal::Game(reason));
             }
-            self.decided(id);
+            Accepted::Applied
+        } else {
+            self.order += 1;
+            let order = self.order;
+            self.session_mut(id).expect("Seated").held = Some(HeldChoice {
+                revision,
+                choice,
+                order,
+            });
+            Accepted::Held
+        };
+        let submission = following(standing);
+        self.decided(id, &submission);
+        if standing == Accepted::Applied {
             let _ = self.withdraw(id);
-            return Submitted::Applied;
+            Submitted::Applied(submission)
+        } else {
+            Submitted::Held(submission)
         }
-        self.decided(id);
-        let _ = self.withdraw(id);
-        self.order += 1;
-        let order = self.order;
-        self.session_mut(id).expect("Seated").held = Some(HeldChoice {
-            revision,
-            choice,
-            order,
-        });
-        Submitted::Held
     }
 
     /// The session `id` answered its decision in a way of the game's own, as
     /// [`submit`](Self::submit) says for itself. The decision it was told is over, so one
-    /// that comes to it again is told again; and it has gone on from what its last wait
-    /// told it, a release included.
-    pub fn decided(&mut self, id: &str) {
+    /// that comes to it again is told again; it has gone on from what its last wait told
+    /// it, a release included; and any existing wait of the session's that follows a
+    /// submission now follows `following`.
+    pub fn decided(&mut self, id: &str, following: &F)
+    where
+        F: Clone,
+    {
         if let Some(session) = self.session_mut(id) {
             session.told = None;
             session
                 .released
                 .retain(|release| release.telling == Telling::Untold);
+            session.update_following(following);
         }
+    }
+
+    /// Decide whether a submission request of the session `id` waits following its
+    /// accepted submission (`following: Some(..)`) or answers at once. When `then` asks to
+    /// wait for an accepted submission and the session does not already have an unheld
+    /// `decision` of its own to make now, holds the wait; otherwise records `decision` as
+    /// told in the immediate answer (when `Some`) and returns `reply` to be answered.
+    pub fn after_submit(
+        &mut self,
+        id: &str,
+        reply: R,
+        following: Option<F>,
+        then: Then,
+        decision: Option<u64>,
+        now: Instant,
+    ) -> AfterSubmit<R> {
+        let Some(session) = self.session_mut(id) else {
+            return AfterSubmit::Answer(reply);
+        };
+        session.heard = now;
+        if let (Some(submission), Then::Wait(period)) = (following, then)
+            && !(decision.is_some() && session.held.is_none())
+        {
+            let pending = decision.map_or(Pending::Nothing, Pending::Decision);
+            let allowed = session.prepare_wait(pending, now);
+            debug_assert!(allowed);
+            let replaced = session.install_wait((reply, Some(submission)), period, pending, now);
+            return AfterSubmit::Waiting { replaced };
+        }
+        if let Some(revision) = decision {
+            session.mark_told(revision);
+        }
+        AfterSubmit::Answer(reply)
     }
 
     /// Cancel the choice the session `id` has held: the cancelled choice.
@@ -552,18 +667,25 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         Some((held.revision, &held.choice))
     }
 
-    /// Whether [`settle`](Self::settle) has something to do at this revision, with the
-    /// table `settled` or not.
-    pub fn settle_due(&self, revision: u64, settled: bool) -> bool {
+    fn is_settle_due(&self, revision: u64, settled: bool) -> bool {
         self.sessions
             .iter()
             .filter_map(|session| session.held.as_ref())
             .any(|held| settled || held.revision != revision)
     }
 
-    /// Apply the held choices whose moment has come, in the order they were held, and
-    /// release those the position has passed or the game now refuses.
-    pub fn settle(&mut self, game: &mut impl Game<Seat = S, Choice = C>) -> Vec<Settled> {
+    /// Apply the held choices whose moment has come, in the order they were held, release
+    /// those the position has passed or the game now refuses, and update what each settled
+    /// session's held wait follows with the choice's [`Outcome`]. Does nothing when no
+    /// held choice is due.
+    pub fn settle(
+        &mut self,
+        game: &mut impl Game<Seat = S, Choice = C>,
+        mut update: impl FnMut(&mut F, Outcome),
+    ) -> Vec<Settled> {
+        if !self.is_settle_due(game.revision(), game.settled()) {
+            return Vec::new();
+        }
         let mut holding: Vec<(u64, String)> = self
             .sessions
             .iter()
@@ -583,11 +705,19 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
             });
             let held = session.held.take().expect("Listed as holding");
             let applied = result.is_ok();
+            let outcome = if applied {
+                Outcome::Applied
+            } else {
+                Outcome::Released
+            };
             if let Err(why) = result {
                 session.release(Released {
                     choice: held.choice,
                     why,
                 });
+            }
+            if let Some(following) = session.following_mut() {
+                update(following, outcome);
             }
             settled.push(Settled {
                 identity: id,
@@ -597,7 +727,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         settled
     }
 
-    /// Hold a wait of the session `id`, unless it is [refused](Waiting::Refused).
+    /// Hold a plain wait of the session `id`, unless it is [refused](Waiting::Refused).
     /// `pending` is what the game has for the session now. `period` is the one the
     /// session asked for; one beyond what the clock can count is none.
     pub fn wait(
@@ -608,80 +738,14 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         pending: Pending,
         now: Instant,
     ) -> Waiting<R> {
-        self.hold_wait(id, (reply, None), period, pending, now)
-    }
-
-    /// Like [`wait`](Self::wait), with the accepted submission from the same request.
-    pub fn wait_following(
-        &mut self,
-        id: &str,
-        (reply, submission): (R, F),
-        period: Option<Duration>,
-        pending: Pending,
-        now: Instant,
-    ) -> Waiting<R> {
-        self.hold_wait(id, (reply, Some(submission)), period, pending, now)
-    }
-
-    /// Record an accepted submission before polling or answering the held wait and
-    /// before deciding whether the new request also waits.
-    /// Only an existing wait that follows a submission changes what it follows.
-    pub fn accepted_submission(&mut self, id: &str, submission: &F)
-    where
-        F: Clone,
-    {
-        if let Some(following) = self.following_mut(id) {
-            following.clone_from(submission);
-        }
-    }
-
-    /// The submission the held wait follows, if any, for the game to update its standing.
-    pub fn following_mut(&mut self, id: &str) -> Option<&mut F> {
-        self.session_mut(id)?.wait.as_mut()?.following.as_mut()
-    }
-
-    fn hold_wait(
-        &mut self,
-        id: &str,
-        (reply, following): (R, Option<F>),
-        period: Option<Duration>,
-        pending: Pending,
-        now: Instant,
-    ) -> Waiting<R> {
         let Some(session) = self.session_mut(id) else {
             return Waiting::Refused(reply);
         };
-        session.heard = now;
-        for release in &mut session.released {
-            release.telling.waited();
+        if !session.prepare_wait(pending, now) {
+            return Waiting::Refused(reply);
         }
-        if pending == Pending::Nothing {
-            session.told = None;
-        }
-        let before = match pending {
-            Pending::Before(revision) => Some(revision),
-            _ => None,
-        };
-        if let Some(told) = &mut session.told {
-            // A wait that is not for its decision does not ask for it.
-            if before.is_none() {
-                told.telling.waited();
-            }
-            if pending == Pending::Decision(told.revision)
-                && told.telling == Telling::Read
-                && session.held.is_none()
-            {
-                return Waiting::Refused(reply);
-            }
-        }
-        let wait = Wait {
-            reply,
-            deadline: period.and_then(|period| now.checked_add(period)),
-            before,
-            following,
-        };
         Waiting::Held {
-            replaced: session.wait.replace(wait).map(|older| older.reply),
+            replaced: session.install_wait((reply, None), period, pending, now),
         }
     }
 
@@ -697,39 +761,132 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         Some(self.session_mut(id)?.wait.take()?.reply)
     }
 
-    /// Answer the wait of the session `id` if its moment has come: with a choice of its
-    /// own that was released, the first of `events` it has not been told, or the end of
-    /// its period. `events` are the game's, in the order to tell them.
-    pub fn tell<N>(
+    /// End every held wait whose client has died, as `hung_up` says of its reply, and then
+    /// answer every remaining held wait whose moment has come: with a choice of its own
+    /// that was released, the first of `events` it has not been told, or the end of its
+    /// period. `events` is called only for sessions that still wait, in join order.
+    ///
+    /// Games with held choices settle them with [`settle`](Self::settle) before calling
+    /// `frame`: settling tells no wait, so a dead wait is never told a release or a new
+    /// decision, while the game's mutable table borrow for [`Game`] stays separate from
+    /// reading `events`.
+    #[must_use = "The answered waits are to be sent"]
+    pub fn frame<N, I>(
         &mut self,
-        id: &str,
-        events: impl IntoIterator<Item = Event<N>>,
+        hung_up: impl Fn(&R) -> bool,
+        mut events: impl FnMut(&str, &S) -> I,
         now: Instant,
-    ) -> Option<(R, Told<C, N>)> {
-        self.tell_following(id, events, now)
-            .map(|(reply, told, _)| (reply, told))
+    ) -> Frame<S, C, R, F, N>
+    where
+        I: IntoIterator<Item = Event<N>>,
+    {
+        let mut hung = Vec::new();
+        for session in &mut self.sessions {
+            if session.wait.take_if(|wait| hung_up(&wait.reply)).is_some() {
+                session.heard = now;
+                hung.push((session.id.clone(), session.seat.clone()));
+            }
+        }
+        let mut answers = Vec::new();
+        for session in &mut self.sessions {
+            if session.wait.is_none() {
+                continue;
+            }
+            let list: Vec<Event<N>> = events(&session.id, &session.seat).into_iter().collect();
+            if let Some((reply, told, following)) = session.tell(list, now) {
+                answers.push(Woken {
+                    identity: session.id.clone(),
+                    seat: session.seat.clone(),
+                    reply,
+                    told,
+                    following,
+                });
+            }
+        }
+        Frame {
+            hung_up: hung,
+            answers,
+        }
     }
 
-    /// Like [`tell`](Self::tell), with the submission its answered wait followed, if any.
-    pub fn tell_following<N>(
+    /// Whether a frame has work now: a held wait whose client has died, a held choice that
+    /// [`settle`](Self::settle) would apply or release at `revision` with `settled`, or a
+    /// held wait that [`frame`](Self::frame) would answer. `events` is called only for
+    /// sessions that hold a wait, stopping at the first that would be answered.
+    pub fn due<N, I>(
+        &self,
+        revision: u64,
+        settled: bool,
+        hung_up: impl Fn(&R) -> bool,
+        mut events: impl FnMut(&str, &S) -> I,
+        now: Instant,
+    ) -> bool
+    where
+        I: IntoIterator<Item = Event<N>>,
+    {
+        if self
+            .sessions
+            .iter()
+            .filter_map(|session| session.wait.as_ref())
+            .any(|wait| hung_up(&wait.reply))
+        {
+            return true;
+        }
+        if self.is_settle_due(revision, settled) {
+            return true;
+        }
+        self.sessions
+            .iter()
+            .filter(|session| session.wait.is_some())
+            .any(|session| {
+                let list: Vec<Event<N>> = events(&session.id, &session.seat).into_iter().collect();
+                session.due(&list, now).is_some()
+            })
+    }
+
+    /// The session `id` is answered something, other than a wait, that shows it its
+    /// position. With `decision: Some(revision)`, that answer tells the session its own
+    /// decision at `revision`. With `decision: None`, it settles that the session knows
+    /// any decision its last wait told it, unless it has asked to wait since, while leaving
+    /// an untold decision to be told. Returns the releases it has been told of by no
+    /// answer, or only by a wait, for this answer to tell: they are not told again.
+    #[must_use = "The answer is to tell them"]
+    pub fn read(&mut self, id: &str, decision: Option<u64>) -> Vec<Released<C>> {
+        let Some(session) = self.session_mut(id) else {
+            return Vec::new();
+        };
+        if let Some(revision) = decision {
+            session.mark_told(revision);
+        } else if let Some(told) = &mut session.told
+            && told.telling == Telling::Unread
+        {
+            told.telling = Telling::Read;
+        }
+        session
+            .released
+            .drain(..)
+            .map(|release| release.released)
+            .collect()
+    }
+}
+
+impl<S, C: Clone, R, F> Session<S, C, R, F> {
+    fn tell<N>(
         &mut self,
-        id: &str,
-        events: impl IntoIterator<Item = Event<N>>,
+        mut events: Vec<Event<N>>,
         now: Instant,
     ) -> Option<(R, Told<C, N>, Option<F>)> {
-        let session = self.session_mut(id)?;
-        let mut events: Vec<Event<N>> = events.into_iter().collect();
-        let due = session.due(&events, now)?;
+        let due = self.due(&events, now)?;
         let shown = events.iter().find_map(|event| match event {
             Event::Decision(revision) => Some(*revision),
             Event::News(_) => None,
         });
-        let again = session
+        let again = self
             .told
             .is_some_and(|told| Some(told.revision) == shown && told.telling == Telling::Again);
         let told = match due {
             Due::Release(index) => {
-                let release = &mut session.released[index];
+                let release = &mut self.released[index];
                 let again = release.telling == Telling::Again;
                 release.telling = Telling::Unread;
                 Told::Released {
@@ -746,87 +903,83 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
         // The answer shows the decision that is pending beside what it tells.
         if !matches!(told, Told::Elapsed)
             && let Some(revision) = shown
-            && session.untold::<N>(&Event::Decision(revision))
+            && self.untold::<N>(&Event::Decision(revision))
         {
-            session.told = Some(ToldDecision {
+            self.told = Some(ToldDecision {
                 revision,
                 telling: Telling::Unread,
             });
         }
-        session.heard = now;
-        let wait = session.wait.take().expect("Due");
+        self.heard = now;
+        let wait = self.wait.take().expect("Due");
         Some((wait.reply, told, wait.following))
-    }
-
-    /// Whether [`tell`](Self::tell) would answer the wait of the session `id`.
-    pub fn would_tell<N>(
-        &self,
-        id: &str,
-        events: impl IntoIterator<Item = Event<N>>,
-        now: Instant,
-    ) -> bool {
-        let events: Vec<Event<N>> = events.into_iter().collect();
-        self.session(id)
-            .is_some_and(|session| session.due(&events, now).is_some())
-    }
-
-    /// The answer to a submission of the session `id` shows it its own decision at
-    /// `revision`.
-    pub fn told_in_answer(&mut self, id: &str, revision: u64) {
-        if let Some(session) = self.session_mut(id) {
-            session.told = Some(ToldDecision {
-                revision,
-                telling: Telling::Read,
-            });
-        }
-    }
-
-    /// The session `id` is answered something, other than a wait, that shows it its
-    /// position. So it knows the decision its last wait told it, which no wait tells
-    /// again, unless it has asked to wait since, for that. A decision no wait told it is
-    /// still to be told. Returns the releases it has been told of by no answer, or only by
-    /// a wait, for this answer to tell: they are not told again.
-    #[must_use = "The answer is to tell them"]
-    pub fn read(&mut self, id: &str) -> Vec<Released<C>> {
-        let Some(session) = self.session_mut(id) else {
-            return Vec::new();
-        };
-        if let Some(told) = &mut session.told
-            && told.telling == Telling::Unread
-        {
-            told.telling = Telling::Read;
-        }
-        session
-            .released
-            .drain(..)
-            .map(|release| release.released)
-            .collect()
-    }
-
-    /// Whether a held wait's client has died, as `hung_up` says of its reply.
-    pub fn hung_up(&self, hung_up: impl Fn(&R) -> bool) -> bool {
-        self.sessions
-            .iter()
-            .filter_map(|session| session.wait.as_ref())
-            .any(|wait| hung_up(&wait.reply))
-    }
-
-    /// End each held wait whose client has died, before anything is told to it: its
-    /// session was last heard from now, and what its wait would have told stays to be
-    /// told. Its seat and its held choice stay as they are. The sessions' identities.
-    pub fn end_hung_up(&mut self, hung_up: impl Fn(&R) -> bool, now: Instant) -> Vec<String> {
-        let mut ended = Vec::new();
-        for session in &mut self.sessions {
-            if session.wait.take_if(|wait| hung_up(&wait.reply)).is_some() {
-                session.heard = now;
-                ended.push(session.id.clone());
-            }
-        }
-        ended
     }
 }
 
 impl<S, C, R, F> Session<S, C, R, F> {
+    fn mark_told(&mut self, revision: u64) {
+        self.told = Some(ToldDecision {
+            revision,
+            telling: Telling::Read,
+        });
+    }
+
+    fn following_mut(&mut self) -> Option<&mut F> {
+        self.wait.as_mut()?.following.as_mut()
+    }
+
+    fn update_following(&mut self, following: &F)
+    where
+        F: Clone,
+    {
+        if let Some(existing) = self.following_mut() {
+            existing.clone_from(following);
+        }
+    }
+
+    fn prepare_wait(&mut self, pending: Pending, now: Instant) -> bool {
+        self.heard = now;
+        for release in &mut self.released {
+            release.telling.waited();
+        }
+        if pending == Pending::Nothing {
+            self.told = None;
+        }
+        if let Some(told) = &mut self.told {
+            // A wait that is not for its decision does not ask for it.
+            if !matches!(pending, Pending::Before(_)) {
+                told.telling.waited();
+            }
+            if pending == Pending::Decision(told.revision)
+                && told.telling == Telling::Read
+                && self.held.is_none()
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn install_wait(
+        &mut self,
+        (reply, following): (R, Option<F>),
+        period: Option<Duration>,
+        pending: Pending,
+        now: Instant,
+    ) -> Option<R> {
+        let before = match pending {
+            Pending::Before(revision) => Some(revision),
+            _ => None,
+        };
+        let wait = Wait {
+            reply,
+            deadline: period.and_then(|period| now.checked_add(period)),
+            before,
+            following,
+        };
+        self.wait.replace(wait).map(|older| older.reply)
+    }
+
     /// A choice of its own that was held is not applied, and its decision is its own
     /// again.
     fn release(&mut self, released: Released<C>) {

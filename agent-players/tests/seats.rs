@@ -1,11 +1,12 @@
 //! Seam: who holds a seat and how its session waits, against a stand-in game with no
 //! window, no socket and no model. Expectations come from Cuba Libre #197 ("The shared
-//! mechanism") and #201, with its corrections 17 to 23.
+//! mechanism") and #201, with its corrections 17 to 23, and #179 for the merged host
+//! sequence.
 
 use std::time::{Duration, Instant};
 use unfolded_agent_players::seats::{
-    ClaimRefused, Ended, Event, Game, Holder, Joining, Pending, Refusal, Released, Seats, Settled,
-    Submitted, Told, Waiting,
+    Accepted, AfterSubmit, ClaimRefused, Ended, Event, Game, Heard, Holder, Joining, Outcome,
+    Pending, Refusal, Released, Seats, Settled, Submitted, Then, Told, Waiting,
 };
 
 const RED: &str = "red";
@@ -81,6 +82,66 @@ fn join(seats: &mut Table, seat: &'static str, now: Instant) -> String {
     seats.claim(&seat, Joining::default(), now).unwrap()
 }
 
+fn submit(
+    seats: &mut Table,
+    id: &str,
+    revision: u64,
+    choice: &'static str,
+    game: &mut impl Game<Seat = &'static str, Choice = &'static str>,
+) -> Submitted<()> {
+    seats.submit(id, revision, choice, game, |_| ())
+}
+
+fn settle(
+    seats: &mut Table,
+    game: &mut impl Game<Seat = &'static str, Choice = &'static str>,
+) -> Vec<Settled> {
+    seats.settle(game, |_, _| {})
+}
+
+fn tell_one<N: Copy>(
+    seats: &mut Table,
+    target: &str,
+    events: &[Event<N>],
+    now: Instant,
+) -> Option<(u32, Told<&'static str, N>)> {
+    let frame = seats.frame(
+        |_| false,
+        |id, _| {
+            if id == target {
+                events.to_vec()
+            } else {
+                Vec::new()
+            }
+        },
+        now,
+    );
+    frame
+        .answers
+        .into_iter()
+        .find(|woken| woken.identity == target)
+        .map(|woken| (woken.reply, woken.told))
+}
+
+fn due_for<N: Copy>(seats: &Table, target: &str, events: &[Event<N>], now: Instant) -> bool {
+    // Pass `settled: false` and a revision matching any held choice? Here callers test
+    // wait-telling when no held choice is due, so use `revision: 0, settled: false` only
+    // when no choice is held.
+    seats.due(
+        0,
+        false,
+        |_| false,
+        |id, _| {
+            if id == target {
+                events.to_vec()
+            } else {
+                Vec::new()
+            }
+        },
+        now,
+    )
+}
+
 #[test]
 fn a_wait_follows_an_accepted_replacement_until_the_wait_itself_is_replaced() {
     let mut seats = Seats::<_, &'static str, _, _>::with_following([RED]);
@@ -89,30 +150,40 @@ fn a_wait_follows_an_accepted_replacement_until_the_wait_itself_is_replaced() {
     let id = seats.claim(&RED, Joining::default(), now).unwrap();
     let period = Duration::from_secs(10);
     assert_eq!(
-        seats.wait_following(
+        seats.after_submit(
             &id,
-            (1, "first choice"),
-            Some(period),
-            Pending::Nothing,
+            1,
+            Some("first choice"),
+            Then::Wait(Some(period)),
+            None,
             now
         ),
-        Waiting::Held { replaced: None }
+        AfterSubmit::Waiting { replaced: None }
     );
-    seats.accepted_submission(&id, &"replacement");
+    seats.decided(&id, &"replacement");
+    let frame = seats.frame(|_| false, |_, _| [] as [Event<()>; 0], now + period);
+    assert_eq!(frame.answers.len(), 1);
+    let woken = &frame.answers[0];
     assert_eq!(
-        seats.tell_following(&id, [] as [Event<()>; 0], now + period),
-        Some((1, Told::Elapsed, Some("replacement")))
+        (woken.reply, &woken.told, woken.following),
+        (1, &Told::Elapsed, Some("replacement"))
     );
 
-    seats.wait_following(&id, (2, "another choice"), None, Pending::Nothing, now);
+    assert_eq!(
+        seats.after_submit(&id, 2, Some("another choice"), Then::Wait(None), None, now),
+        AfterSubmit::Waiting { replaced: None }
+    );
     assert_eq!(
         seats.wait(&id, 3, Some(period), Pending::Nothing, now),
         Waiting::Held { replaced: Some(2) }
     );
-    seats.accepted_submission(&id, &"later choice");
+    seats.decided(&id, &"later choice");
+    let frame = seats.frame(|_| false, |_, _| [] as [Event<()>; 0], now + period);
+    assert_eq!(frame.answers.len(), 1);
+    let woken = &frame.answers[0];
     assert_eq!(
-        seats.tell_following(&id, [] as [Event<()>; 0], now + period),
-        Some((3, Told::Elapsed, None))
+        (woken.reply, &woken.told, woken.following),
+        (3, &Told::Elapsed, None)
     );
 }
 
@@ -135,7 +206,7 @@ fn decision(
     revision: u64,
     now: Instant,
 ) -> Option<(u32, Told<&'static str, &'static str>)> {
-    seats.tell(id, [Event::Decision(revision)], now)
+    tell_one(seats, id, &[Event::Decision(revision)], now)
 }
 
 fn news(
@@ -144,7 +215,7 @@ fn news(
     news: &'static str,
     now: Instant,
 ) -> Option<(u32, Told<&'static str, &'static str>)> {
-    seats.tell(id, [Event::News(news)], now)
+    tell_one(seats, id, &[Event::News(news)], now)
 }
 
 fn told_released(
@@ -163,9 +234,12 @@ fn released(now: Instant) -> (Table, Position, String) {
     let (mut seats, mut game) = (table(), position());
     let red = join(&mut seats, RED, now);
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     game.revision = 8;
-    assert_eq!(seats.settle(&mut game).len(), 1);
+    assert_eq!(settle(&mut seats, &mut game).len(), 1);
     game.settled = true;
     (seats, game, red)
 }
@@ -175,7 +249,7 @@ fn nothing(
     id: &str,
     now: Instant,
 ) -> Option<(u32, Told<&'static str, &'static str>)> {
-    seats.tell(id, [], now)
+    tell_one(seats, id, &[], now)
 }
 
 #[test]
@@ -187,7 +261,7 @@ fn a_seat_is_the_humans_handed_over_or_held() {
     assert_eq!(seats.holder(&RED), Holder::Unclaimed);
     let red = join(&mut seats, RED, now);
     assert_eq!(seats.holder(&RED), Holder::Session(red.clone()));
-    assert_eq!(seats.seat(&red), Some(&RED));
+    assert_eq!(seats.hear(&red, now), Heard::Seated(&RED));
     assert_eq!(seats.holder(&BLUE), Holder::Human);
     assert_eq!(seats.holder(&"no such seat"), Holder::Human);
     // Handing over a seat that is held changes nothing.
@@ -204,7 +278,7 @@ fn a_seat_is_the_humans_handed_over_or_held() {
         })
     );
     assert_eq!(seats.holder(&RED), Holder::Unclaimed);
-    assert_eq!((seats.seat(&red), seats.ended(&red)), (None, None));
+    assert_eq!(seats.hear(&red, now), Heard::Unknown);
     assert_ne!(join(&mut seats, RED, now), red);
 }
 
@@ -261,7 +335,7 @@ fn one_session_holds_one_seat_by_its_tools_identifiers() {
     );
     assert_eq!(format!("{seats:?}"), before);
     // It is recognised at a join and nowhere else: the identity is what holds the seat.
-    assert_eq!(seats.seat("thread 1"), None);
+    assert_eq!(seats.hear("thread 1", now), Heard::Unknown);
     assert!(seats.claim(&BLUE, joining("thread 2"), now).is_ok());
     // Once it holds no seat it may join again.
     let _ = seats.take_back(&RED, "Taken back.");
@@ -295,8 +369,8 @@ fn a_submission_is_applied_at_once_at_a_settled_table() {
     let (mut seats, mut game) = (table(), position());
     let red = join(&mut seats, RED, now);
     assert_eq!(
-        seats.submit(&red, 7, "march", &mut game),
-        Submitted::Applied
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Applied(())
     );
     assert_eq!(game.revision, 8);
     assert_eq!(game.save, ["the opening", "red: march"]);
@@ -329,7 +403,7 @@ fn a_refused_submission_leaves_the_position_the_save_and_every_seat_unchanged() 
             ),
         ] {
             assert_eq!(
-                seats.submit(id, revision, choice, &mut game),
+                submit(&mut seats, id, revision, choice, &mut game),
                 Submitted::Refused(refusal)
             );
         }
@@ -341,7 +415,7 @@ fn a_refused_submission_leaves_the_position_the_save_and_every_seat_unchanged() 
     game.broken = true;
     let before = game.clone();
     assert_eq!(
-        seats.submit(&red, 7, "march", &mut game),
+        submit(&mut seats, &red, 7, "march", &mut game),
         Submitted::Refused(Refusal::Game("The save could not be written.".into()))
     );
     assert_eq!((game, seats.held(&red)), (before, None));
@@ -354,15 +428,18 @@ fn a_choice_at_an_unsettled_table_is_held_until_it_settles() {
     let red = join(&mut seats, RED, now);
     game.settled = false;
     let before = game.clone();
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
-    assert!(!seats.settle_due(7, false));
-    assert_eq!(seats.settle(&mut game), []);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
+    assert!(!seats.due(7, false, |_| false, |_, _| [] as [Event<()>; 0], now));
+    assert_eq!(settle(&mut seats, &mut game), []);
     assert_eq!(game, before);
     assert_eq!(seats.held(&red), Some((7, &"march")));
     game.settled = true;
-    assert!(seats.settle_due(7, true));
+    assert!(seats.due(7, true, |_| false, |_, _| [] as [Event<()>; 0], now));
     assert_eq!(
-        seats.settle(&mut game),
+        settle(&mut seats, &mut game),
         [Settled {
             identity: red.clone(),
             applied: true
@@ -381,16 +458,25 @@ fn a_later_choice_replaces_the_held_one_and_a_refused_one_does_not() {
     let (mut seats, mut game) = (table(), position());
     let red = join(&mut seats, RED, now);
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     assert!(matches!(
-        seats.submit(&red, 7, "impossible", &mut game),
+        submit(&mut seats, &red, 7, "impossible", &mut game),
         Submitted::Refused(_)
     ));
     assert_eq!(seats.held(&red), Some((7, &"march")));
-    assert_eq!(seats.submit(&red, 7, "rally", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "rally", &mut game),
+        Submitted::Held(())
+    );
     game.settled = true;
-    assert_eq!(seats.submit(&red, 7, "pass", &mut game), Submitted::Applied);
-    assert_eq!(seats.settle(&mut game), []);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "pass", &mut game),
+        Submitted::Applied(())
+    );
+    assert_eq!(settle(&mut seats, &mut game), []);
     assert_eq!(game.save, ["the opening", "red: pass"]);
 }
 
@@ -403,25 +489,31 @@ fn a_held_choice_is_released_with_the_reason() {
         let (mut seats, mut game) = (table(), position());
         let red = join(&mut seats, RED, now);
         game.settled = false;
-        assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+        assert_eq!(
+            submit(&mut seats, &red, 7, "march", &mut game),
+            Submitted::Held(())
+        );
         // The answer showed the decision it was made in.
-        seats.told_in_answer(&red, 7);
+        assert_eq!(
+            seats.after_submit(&red, 0, Some(()), Then::Answer, Some(7), now),
+            AfterSubmit::Answer(0)
+        );
         wait(&mut seats, &red, 1, None, now);
         (seats, game, red)
     };
 
     let (mut seats, mut game, red) = held(now);
     game.revision = 8;
-    assert!(seats.settle_due(8, false));
+    assert!(seats.due(8, false, |_| false, |_, _| [] as [Event<()>; 0], now));
     assert_eq!(
-        seats.settle(&mut game),
+        settle(&mut seats, &mut game),
         [Settled {
             identity: red.clone(),
             applied: false
         }]
     );
     assert_eq!(game.save, ["the opening"]);
-    assert!(seats.would_tell::<()>(&red, [], now));
+    assert!(due_for::<()>(&seats, &red, &[], now));
     let why = Refusal::Stale { current: 8 };
     assert_eq!(
         nothing(&mut seats, &red, now),
@@ -431,7 +523,7 @@ fn a_held_choice_is_released_with_the_reason() {
     // (correction 20), until an answer that is no wait's tells it.
     for reply in [2, 3] {
         wait(&mut seats, &red, reply, None, now);
-        assert!(seats.would_tell::<()>(&red, [], now));
+        assert!(due_for::<()>(&seats, &red, &[], now));
         assert_eq!(
             nothing(&mut seats, &red, now),
             Some((reply, told_released("march", why.clone(), true)))
@@ -441,8 +533,8 @@ fn a_held_choice_is_released_with_the_reason() {
         choice: "march",
         why,
     };
-    assert_eq!(seats.read(&red), [march]);
-    assert_eq!(seats.read(&red), []);
+    assert_eq!(seats.read(&red, None), [march]);
+    assert_eq!(seats.read(&red, None), []);
     wait(&mut seats, &red, 4, None, now);
     assert_eq!(nothing(&mut seats, &red, now), None);
 
@@ -457,14 +549,14 @@ fn a_held_choice_is_released_with_the_reason() {
         change(&mut game);
         game.settled = true;
         let before = game.clone();
-        assert_eq!(seats.settle(&mut game).len(), 1);
+        assert_eq!(settle(&mut seats, &mut game).len(), 1);
         assert_eq!(game, before);
         // The decision is the session's again, and it is told of it with the release.
         assert_eq!(
             decision(&mut seats, &red, 7, now),
             Some((1, told_released("march", Refusal::Game(why.into()), false)))
         );
-        assert_eq!(seats.read(&red).len(), 1);
+        assert_eq!(seats.read(&red, None).len(), 1);
         // That answer showed it the decision too, so a wait would be for its own move.
         assert_eq!(
             seats.wait(&red, 2, None, pending(Some(7)), now),
@@ -491,10 +583,10 @@ fn a_decision_that_came_with_a_release_is_still_told_to_the_next_wait() {
     );
     // A submission since: what the waits told it is over.
     assert_eq!(
-        seats.submit(&red, 8, "rally", &mut game),
-        Submitted::Applied
+        submit(&mut seats, &red, 8, "rally", &mut game),
+        Submitted::Applied(())
     );
-    assert_eq!(seats.read(&red), []);
+    assert_eq!(seats.read(&red, None), []);
     wait(&mut seats, &red, 3, None, now);
     assert_eq!(nothing(&mut seats, &red, now), None);
 }
@@ -511,11 +603,11 @@ fn a_later_submission_or_withdrawal_discards_no_untold_release() {
             game.settled = settled;
             let stale = Refusal::Stale { current: 8 };
             assert!(matches!(
-                seats.submit(&red, 7, "rally", &mut game),
+                submit(&mut seats, &red, 7, "rally", &mut game),
                 Submitted::Refused(_)
             ));
             assert!(!matches!(
-                seats.submit(&red, 8, "rally", &mut game),
+                submit(&mut seats, &red, 8, "rally", &mut game),
                 Submitted::Refused(_)
             ));
             assert_eq!(seats.withdraw(&red).is_some(), !settled);
@@ -524,7 +616,7 @@ fn a_later_submission_or_withdrawal_discards_no_untold_release() {
                     choice: "march",
                     why: stale,
                 };
-                assert_eq!(seats.read(&red), [march]);
+                assert_eq!(seats.read(&red, None), [march]);
             } else {
                 wait(&mut seats, &red, 1, None, now);
                 assert_eq!(
@@ -538,10 +630,10 @@ fn a_later_submission_or_withdrawal_discards_no_untold_release() {
     wait(&mut seats, &red, 1, None, now);
     assert!(nothing(&mut seats, &red, now).is_some());
     assert!(matches!(
-        seats.submit(&red, 7, "rally", &mut game),
+        submit(&mut seats, &red, 7, "rally", &mut game),
         Submitted::Refused(_)
     ));
-    assert_eq!(seats.read(&red).len(), 1);
+    assert_eq!(seats.read(&red, None).len(), 1);
 }
 
 /// A choice held here and one the game held in a way of its own: each release is told, in
@@ -567,19 +659,23 @@ fn each_of_a_sessions_releases_is_told() {
     );
     // Told by a wait and untold alike, an answer that is no wait's tells them all.
     wait(&mut seats, &red, 2, None, now);
-    let told: Vec<_> = seats.read(&red).into_iter().map(|r| r.choice).collect();
+    let told: Vec<_> = seats
+        .read(&red, None)
+        .into_iter()
+        .map(|r| r.choice)
+        .collect();
     assert_eq!(told, ["march", "strike"]);
     assert_eq!(nothing(&mut seats, &red, now), None);
     // The decision the game released it from is the session's again, told with the release
     // by a wait nobody may have read.
-    seats.told_in_answer(&red, 8);
+    let _ = seats.read(&red, Some(8));
     seats.release(&red, strike());
     assert_eq!(
         decision(&mut seats, &red, 8, now),
         Some((2, told_released("strike", gone.clone(), false)))
     );
     wait(&mut seats, &red, 2, Some(8), now);
-    assert_eq!(seats.read(&red), [strike()]);
+    assert_eq!(seats.read(&red, None), [strike()]);
     assert_eq!(
         decision(&mut seats, &red, 8, now),
         Some((2, Told::Decision { again: true }))
@@ -587,16 +683,19 @@ fn each_of_a_sessions_releases_is_told() {
     // A wait for the decision that an answer told is refused, and what refuses it tells
     // the release.
     seats.release(&red, strike());
-    seats.told_in_answer(&red, 8);
+    assert_eq!(
+        seats.after_submit(&red, 0, None, Then::Answer, Some(8), now),
+        AfterSubmit::Answer(0)
+    );
     assert_eq!(
         seats.wait(&red, 2, None, pending(Some(8)), now),
         Waiting::Refused(2)
     );
-    assert_eq!(seats.read(&red), [strike()]);
+    assert_eq!(seats.read(&red, None), [strike()]);
     seats.release(&red, strike());
     wait(&mut seats, &red, 3, Some(8), now);
     assert!(nothing(&mut seats, &red, now).is_some());
-    assert_eq!(seats.read(&red).len(), 1);
+    assert_eq!(seats.read(&red, None).len(), 1);
 }
 
 /// The game's own way of answering a decision ends what a wait told, as a submission does;
@@ -605,11 +704,11 @@ fn each_of_a_sessions_releases_is_told() {
 fn a_decision_answered_in_the_games_own_way_ends_what_a_wait_told() {
     let now = Instant::now();
     let (mut seats, _, red) = released(now);
-    seats.decided(&red);
+    seats.decided(&red, &());
     wait(&mut seats, &red, 1, None, now);
     assert!(nothing(&mut seats, &red, now).is_some(), "It was untold");
-    seats.decided(&red);
-    assert_eq!(seats.read(&red), []);
+    seats.decided(&red, &());
+    assert_eq!(seats.read(&red, None), []);
 }
 
 /// Two choices held for one position: the first in time is applied, and the other is
@@ -638,11 +737,17 @@ fn held_choices_are_applied_in_the_order_they_were_held() {
     let red = join(&mut seats, RED, now);
     let blue = join(&mut seats, BLUE, now);
     game.0.settled = false;
-    assert_eq!(seats.submit(&blue, 7, "strike", &mut game), Submitted::Held);
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &blue, 7, "strike", &mut game),
+        Submitted::Held(())
+    );
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     game.0.settled = true;
     assert_eq!(
-        seats.settle(&mut game),
+        settle(&mut seats, &mut game),
         [
             Settled {
                 identity: blue,
@@ -667,7 +772,10 @@ fn taking_a_seat_back_ends_its_session_and_cancels_its_held_choice() {
     wait(&mut seats, &blue, 1, None, now);
     let other = format!("{:?}", seats.holder(&BLUE));
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     wait(&mut seats, &red, 2, None, now);
     assert_eq!(
         seats.take_back(&RED, "The table took red back."),
@@ -679,18 +787,21 @@ fn taking_a_seat_back_ends_its_session_and_cancels_its_held_choice() {
     );
     assert_eq!(seats.holder(&RED), Holder::Human);
     game.settled = true;
-    assert_eq!(seats.settle(&mut game), []);
+    assert_eq!(settle(&mut seats, &mut game), []);
     assert_eq!(game.save, ["the opening"]);
     // Told again to whatever the session still sends, in case nobody read it.
-    assert_eq!(seats.ended(&red), Some("The table took red back."));
     assert_eq!(
-        seats.submit(&red, 7, "march", &mut game),
+        seats.hear(&red, now),
+        Heard::Ended("The table took red back.")
+    );
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
         Submitted::Refused(Refusal::Unseated)
     );
     // The other session is as it was.
     assert_eq!(format!("{:?}", seats.holder(&BLUE)), other);
     assert!(seats.waits(&blue));
-    assert_eq!(seats.ended(&blue), None);
+    assert_eq!(seats.hear(&blue, now), Heard::Seated(&BLUE));
     // Taking back a seat nobody holds ends nothing.
     assert_eq!(seats.take_back(&RED, "Again."), None);
 }
@@ -719,7 +830,7 @@ fn closing_ends_each_session_once() {
         ]
     );
     assert_eq!(seats.close("The table closed."), []);
-    assert_eq!(seats.ended(&red), Some("The table closed."));
+    assert_eq!(seats.hear(&red, now), Heard::Ended("The table closed."));
     // The seats are still handed over, as when a table starts again.
     assert_eq!(seats.holder(&RED), Holder::Unclaimed);
     join(&mut seats, RED, now);
@@ -732,7 +843,7 @@ fn a_wait_has_no_period_unless_the_session_asks_for_one() {
     let mut seats = table();
     let red = join(&mut seats, RED, now);
     wait(&mut seats, &red, 1, None, now);
-    assert!(!seats.would_tell::<()>(&red, [], year));
+    assert!(!due_for::<()>(&seats, &red, &[], year));
     assert_eq!(nothing(&mut seats, &red, year), None);
 
     let minute = Duration::from_secs(60);
@@ -741,9 +852,9 @@ fn a_wait_has_no_period_unless_the_session_asks_for_one() {
         Waiting::Held { replaced: Some(1) }
     );
     let before = now + minute - Duration::from_millis(1);
-    assert!(!seats.would_tell::<()>(&red, [], before));
+    assert!(!due_for::<()>(&seats, &red, &[], before));
     assert_eq!(nothing(&mut seats, &red, before), None);
-    assert!(seats.would_tell::<()>(&red, [], now + minute));
+    assert!(due_for::<()>(&seats, &red, &[], now + minute));
     assert_eq!(
         nothing(&mut seats, &red, now + minute),
         Some((2, Told::Elapsed))
@@ -766,11 +877,14 @@ fn a_decision_told_by_the_answer_to_a_submission_is_not_told_by_a_wait() {
     // A wait of the session's is held meanwhile, as a background one is.
     wait(&mut seats, &red, 1, Some(7), now);
     assert_eq!(
-        seats.submit(&red, 7, "march", &mut game),
-        Submitted::Applied
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Applied(())
     );
-    seats.told_in_answer(&red, 8);
-    assert!(!seats.would_tell::<()>(&red, [Event::Decision(8)], now));
+    assert_eq!(
+        seats.after_submit(&red, 0, Some(()), Then::Answer, Some(8), now),
+        AfterSubmit::Answer(0)
+    );
+    assert!(!due_for::<()>(&seats, &red, &[Event::Decision(8)], now));
     assert_eq!(decision(&mut seats, &red, 8, now), None);
     // Another wait could tell only the same: it is refused, and not held for a move of
     // the session's own. The first stays.
@@ -791,8 +905,8 @@ fn a_decision_told_by_the_answer_to_a_submission_is_not_told_by_a_wait() {
     );
     // A decision after this one is told.
     assert_eq!(
-        seats.submit(&red, 8, "rally", &mut game),
-        Submitted::Applied
+        submit(&mut seats, &red, 8, "rally", &mut game),
+        Submitted::Applied(())
     );
     wait(&mut seats, &red, 3, None, now);
     assert_eq!(nothing(&mut seats, &red, now), None);
@@ -821,15 +935,15 @@ fn a_decision_told_only_to_a_wait_is_told_again_to_the_sessions_next_wait() {
         );
     }
     // An answer that is no wait's and shows the session the position settles that it knows.
-    assert_eq!(seats.read(&red), []);
+    assert_eq!(seats.read(&red, None), []);
     assert_eq!(
         seats.wait(&red, 4, None, pending(Some(7)), now),
         Waiting::Refused(4)
     );
     // As does its own submission, after which a wait is for what comes next.
     assert_eq!(
-        seats.submit(&red, 7, "march", &mut game),
-        Submitted::Applied
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Applied(())
     );
     wait(&mut seats, &red, 4, None, now);
     assert_eq!(nothing(&mut seats, &red, now), None);
@@ -844,7 +958,12 @@ fn a_decision_that_came_with_other_news_is_still_told_to_the_next_wait() {
     let red = join(&mut seats, RED, now);
     wait(&mut seats, &red, 1, Some(7), now);
     assert_eq!(
-        seats.tell(&red, [Event::News("a message"), Event::Decision(7)], now),
+        tell_one(
+            &mut seats,
+            &red,
+            &[Event::News("a message"), Event::Decision(7)],
+            now
+        ),
         Some((1, Told::News("a message")))
     );
     wait(&mut seats, &red, 2, Some(7), now);
@@ -870,10 +989,10 @@ fn a_decision_only_shown_is_told_to_a_wait() {
     for (reply, again) in [(1, false), (2, true)] {
         // Before the wait that tells it, and while that wait is held.
         if !again {
-            let _ = seats.read(&red);
+            let _ = seats.read(&red, None);
         }
         wait(&mut seats, &red, reply, Some(7), now);
-        let _ = seats.read(&red);
+        let _ = seats.read(&red, None);
         assert_eq!(
             decision(&mut seats, &red, 7, now),
             Some((reply, Told::Decision { again }))
@@ -887,7 +1006,7 @@ fn a_decision_that_was_over_is_told_when_it_comes_back() {
     let now = Instant::now();
     let mut seats = table();
     let red = join(&mut seats, RED, now);
-    seats.told_in_answer(&red, 7);
+    let _ = seats.read(&red, Some(7));
     wait(&mut seats, &red, 1, None, now);
     assert_eq!(nothing(&mut seats, &red, now), None);
     assert_eq!(
@@ -927,16 +1046,26 @@ fn events_are_told_in_the_games_order() {
     let red = join(&mut seats, RED, now);
     wait(&mut seats, &red, 1, Some(7), now);
     assert_eq!(
-        seats.tell(&red, [Event::Decision(7), Event::News("a message")], now),
+        tell_one(
+            &mut seats,
+            &red,
+            &[Event::Decision(7), Event::News("a message")],
+            now
+        ),
         Some((1, Told::Decision { again: false }))
     );
-    let _ = seats.read(&red);
+    let _ = seats.read(&red, None);
     assert_eq!(
         seats.wait(&red, 2, None, Pending::Other, now),
         Waiting::Held { replaced: None }
     );
     assert_eq!(
-        seats.tell(&red, [Event::Decision(7), Event::News("a message")], now),
+        tell_one(
+            &mut seats,
+            &red,
+            &[Event::Decision(7), Event::News("a message")],
+            now
+        ),
         Some((2, Told::News("a message")))
     );
 }
@@ -949,10 +1078,16 @@ fn a_decision_whose_choice_is_held_is_not_told() {
         let (mut seats, mut game) = (table(), position());
         let red = join(&mut seats, RED, now);
         game.settled = false;
-        assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+        assert_eq!(
+            submit(&mut seats, &red, 7, "march", &mut game),
+            Submitted::Held(())
+        );
         // The answer that said it was held may show the decision still pending.
         if shown {
-            seats.told_in_answer(&red, 7);
+            assert_eq!(
+                seats.after_submit(&red, 0, Some(()), Then::Answer, Some(7), now),
+                AfterSubmit::Answer(0)
+            );
         }
         wait(&mut seats, &red, 1, Some(7), now);
         assert_eq!(decision(&mut seats, &red, 7, now), None);
@@ -989,21 +1124,31 @@ fn a_wait_whose_client_died_ends() {
     let red = join(&mut seats, RED, now);
     let blue = join(&mut seats, BLUE, now);
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     wait(&mut seats, &red, 1, None, now);
     wait(&mut seats, &blue, 2, None, now);
     assert_eq!(seats.silence(&RED, None, later), Some(Duration::ZERO));
 
     let dead = |reply: &u32| *reply == 1;
-    assert!(seats.hung_up(dead));
-    assert_eq!(seats.end_hung_up(dead, later), [red.as_str()]);
-    assert!(!seats.hung_up(dead));
+    assert!(seats.due(7, false, dead, |_, _| [] as [Event<()>; 0], later));
+    // Even if an event is ready on the same frame, the dead wait ends before telling.
+    let frame = seats.frame(
+        dead,
+        |id, _| (id == red).then_some(Event::<()>::Decision(9)),
+        later,
+    );
+    assert_eq!(frame.hung_up, [(red.clone(), RED)]);
+    assert!(frame.answers.is_empty());
+    assert!(!seats.due(7, false, dead, |_, _| [] as [Event<()>; 0], later));
     assert!(!seats.waits(&red));
     assert!(seats.waits(&blue));
     // Its seat and its held choice are still its own.
     assert_eq!(seats.holder(&RED), Holder::Session(red.clone()));
     game.settled = true;
-    assert_eq!(seats.settle(&mut game).len(), 1);
+    assert_eq!(settle(&mut seats, &mut game).len(), 1);
     assert_eq!(game.save, ["the opening", "red: march"]);
     // Last heard from as its client died, and not while its wait was held.
     assert_eq!(
@@ -1030,7 +1175,7 @@ fn silence_is_counted_from_the_last_request_or_the_last_answer_to_a_wait() {
         seats.silence(&RED, None, after(90)),
         Some(Duration::from_secs(90))
     );
-    seats.heard(&red, after(100));
+    assert_eq!(seats.hear(&red, after(100)), Heard::Seated(&RED));
     assert_eq!(
         seats.silence(&RED, None, after(130)),
         Some(Duration::from_secs(30))
@@ -1052,7 +1197,10 @@ fn a_session_whose_choice_is_held_is_not_silent() {
     let (mut seats, mut game) = (table(), position());
     let red = join(&mut seats, RED, now);
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     assert_eq!(seats.silence(&RED, None, later), Some(Duration::ZERO));
     // A choice the game takes another way is withdrawn, and not applied here.
     assert_eq!(seats.withdraw(&red), Some("march"));
@@ -1061,7 +1209,7 @@ fn a_session_whose_choice_is_held_is_not_silent() {
         Some(Duration::from_secs(300))
     );
     game.settled = true;
-    assert_eq!(seats.settle(&mut game), []);
+    assert_eq!(settle(&mut seats, &mut game), []);
     assert_eq!(game.save, ["the opening"]);
 }
 
@@ -1073,11 +1221,11 @@ fn a_decision_that_comes_again_after_it_was_answered_is_told_again() {
     let red = join(&mut seats, RED, now);
     wait(&mut seats, &red, 1, Some(7), now);
     assert!(decision(&mut seats, &red, 7, now).is_some());
-    let _ = seats.read(&red);
+    let _ = seats.read(&red, None);
     wait(&mut seats, &red, 2, None, now);
-    seats.told_in_answer(&red, 7);
+    let _ = seats.read(&red, Some(7));
     assert_eq!(decision(&mut seats, &red, 7, now), None);
-    seats.decided(&red);
+    seats.decided(&red, &());
     assert_eq!(nothing(&mut seats, &red, now), None);
     // Another player's change at the same revision asks for it again.
     assert_eq!(
@@ -1119,8 +1267,11 @@ fn a_wait_that_cannot_tell_the_decision_does_not_keep_its_session_from_being_sil
     assert_eq!(silent(&seats, after(900)), counted(0));
 
     // It was told by the answer to a submission, whether the wait began before or after.
-    seats.heard(&red, after(900));
-    seats.told_in_answer(&red, 7);
+    assert_eq!(seats.hear(&red, after(900)), Heard::Seated(&RED));
+    assert_eq!(
+        seats.after_submit(&red, 0, None, Then::Answer, Some(7), after(900)),
+        AfterSubmit::Answer(0)
+    );
     assert_eq!(silent(&seats, after(950)), counted(50));
     assert!(seats.waits(&red));
     // Nothing is asked of it without that decision, or at another.
@@ -1135,7 +1286,10 @@ fn a_wait_that_cannot_tell_the_decision_does_not_keep_its_session_from_being_sil
     // While its choice is held, nothing is asked of it.
     let mut game = position();
     game.settled = false;
-    assert_eq!(seats.submit(&red, 7, "march", &mut game), Submitted::Held);
+    assert_eq!(
+        submit(&mut seats, &red, 7, "march", &mut game),
+        Submitted::Held(())
+    );
     assert_eq!(silent(&seats, after(2000)), counted(0));
 
     // The wait is for everything but that decision, told or not.
@@ -1143,7 +1297,7 @@ fn a_wait_that_cannot_tell_the_decision_does_not_keep_its_session_from_being_sil
         let mut seats = table();
         let red = join(&mut seats, RED, now);
         if told {
-            seats.told_in_answer(&red, 7);
+            let _ = seats.read(&red, Some(7));
         }
         assert!(matches!(
             seats.wait(&red, 1, None, Pending::Before(7), after(30)),
@@ -1168,10 +1322,15 @@ fn a_wait_before_a_decision_is_told_everything_else_and_does_not_ask_for_it() {
     let mut seats = table();
     let red = join(&mut seats, RED, now);
     before(&mut seats, &red, 1);
-    assert!(!seats.would_tell::<()>(&red, [Event::Decision(7)], now));
+    assert!(!due_for::<()>(&seats, &red, &[Event::Decision(7)], now));
     assert_eq!(decision(&mut seats, &red, 7, now), None);
     assert_eq!(
-        seats.tell(&red, [Event::Decision(7), Event::News("a message")], now),
+        tell_one(
+            &mut seats,
+            &red,
+            &[Event::Decision(7), Event::News("a message")],
+            now
+        ),
         Some((1, Told::News("a message")))
     );
     before(&mut seats, &red, 2);
@@ -1190,7 +1349,7 @@ fn a_wait_before_a_decision_is_told_everything_else_and_does_not_ask_for_it() {
         before(&mut seats, &red, 2);
         assert!(news(&mut seats, &red, "a message", now).is_some());
         if shown {
-            let _ = seats.read(&red);
+            let _ = seats.read(&red, None);
             assert_eq!(
                 seats.wait(&red, 3, None, pending(Some(7)), now),
                 Waiting::Refused(3)
@@ -1203,4 +1362,137 @@ fn a_wait_before_a_decision_is_told_everything_else_and_does_not_ask_for_it() {
             );
         }
     }
+}
+
+/// Merged submission and settle sequences (#179): `submit` updates an existing following
+/// wait before any poll, `after_submit` refuses to wait when the session already has an
+/// unheld decision and holds when a choice is held, and `settle` updates what the held
+/// wait follows on apply and on release.
+#[test]
+fn merged_submission_and_settle_update_following_and_refuse_own_move_waits() {
+    let now = Instant::now();
+    let period = Duration::from_secs(10);
+    let mut seats: Seats<&'static str, &'static str, u32, (&'static str, &'static str)> =
+        Seats::with_following([RED, BLUE]);
+    seats.hand_over(&RED);
+    let mut game = position();
+    let red = seats.claim(&RED, Joining::default(), now).unwrap();
+
+    // Unsettled submission: held, so `after_submit` holds the wait even when RED's
+    // decision at rev 7 is still pending, and `settle` updates the following standing.
+    game.settled = false;
+    let submitted = seats.submit(&red, 7, "march", &mut game, |standing| match standing {
+        Accepted::Applied => ("march", "applied"),
+        Accepted::Held => ("march", "held"),
+    });
+    assert_eq!(submitted, Submitted::Held(("march", "held")));
+    let Submitted::Held(following) = submitted else {
+        unreachable!();
+    };
+    assert_eq!(
+        seats.after_submit(
+            &red,
+            1,
+            Some(following),
+            Then::Wait(Some(period)),
+            Some(7),
+            now
+        ),
+        AfterSubmit::Waiting { replaced: None }
+    );
+    game.settled = true;
+    assert_eq!(
+        seats.settle(&mut game, |entry, outcome| {
+            entry.1 = match outcome {
+                Outcome::Applied => "applied",
+                Outcome::Released => "released",
+            };
+        }),
+        [Settled {
+            identity: red.clone(),
+            applied: true,
+        }]
+    );
+    let frame = seats.frame(|_| false, |_, _| [] as [Event<()>; 0], now + period);
+    assert_eq!(frame.answers.len(), 1);
+    assert_eq!(frame.answers[0].following, Some(("march", "applied")));
+
+    // Applied submission when RED still decides at rev 9: `after_submit` refuses to hold
+    // a wait for RED's own move and records rev 9 as told.
+    let submitted = seats.submit(&red, 8, "rally", &mut game, |standing| match standing {
+        Accepted::Applied => ("rally", "applied"),
+        Accepted::Held => ("rally", "held"),
+    });
+    let Submitted::Applied(following) = submitted else {
+        panic!("expected applied: {submitted:?}");
+    };
+    assert_eq!(
+        seats.after_submit(&red, 2, Some(following), Then::Wait(None), Some(9), now),
+        AfterSubmit::Answer(2)
+    );
+    assert_eq!(
+        seats.wait(&red, 3, None, Pending::Decision(9), now),
+        Waiting::Refused(3)
+    );
+
+    // Held submission released on stale revision updates following standing to "released".
+    game.settled = false;
+    let Submitted::Held(following) =
+        seats.submit(&red, 9, "pass", &mut game, |standing| match standing {
+            Accepted::Applied => ("pass", "applied"),
+            Accepted::Held => ("pass", "held"),
+        })
+    else {
+        panic!("expected held");
+    };
+    assert_eq!(
+        seats.after_submit(&red, 4, Some(following), Then::Wait(None), Some(9), now),
+        AfterSubmit::Waiting { replaced: None }
+    );
+    game.revision = 10;
+    assert_eq!(
+        seats.settle(&mut game, |entry, outcome| {
+            entry.1 = match outcome {
+                Outcome::Applied => "applied",
+                Outcome::Released => "released",
+            };
+        }),
+        [Settled {
+            identity: red.clone(),
+            applied: false,
+        }]
+    );
+    let frame = seats.frame(|_| false, |_, _| [] as [Event<()>; 0], now);
+    assert_eq!(frame.answers.len(), 1);
+    assert_eq!(frame.answers[0].following, Some(("pass", "released")));
+    assert!(matches!(
+        frame.answers[0].told,
+        Told::Released {
+            released: Released {
+                choice: "pass",
+                why: Refusal::Stale { current: 10 },
+            },
+            again: false,
+        }
+    ));
+
+    // A newer `submit` atomically replaces what an existing following wait follows before
+    // any frame runs (no separate `accepted_submission` call).
+    game.settled = true;
+    let Submitted::Applied(first) =
+        seats.submit(&red, 10, "first", &mut game, |_| ("first", "applied"))
+    else {
+        panic!("expected applied");
+    };
+    assert_eq!(
+        seats.after_submit(&red, 5, Some(first), Then::Wait(Some(period)), None, now),
+        AfterSubmit::Waiting { replaced: None }
+    );
+    assert!(matches!(
+        seats.submit(&red, 11, "second", &mut game, |_| ("second", "applied")),
+        Submitted::Applied(("second", "applied"))
+    ));
+    let frame = seats.frame(|_| false, |_, _| [] as [Event<()>; 0], now + period);
+    assert_eq!(frame.answers.len(), 1);
+    assert_eq!(frame.answers[0].following, Some(("second", "applied")));
 }
