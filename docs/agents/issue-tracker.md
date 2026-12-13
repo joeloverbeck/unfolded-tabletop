@@ -54,6 +54,10 @@ adds a newline, so use `jq -j`.
 gh issue view "$issue_number" --json comments | jq -j '.comments[-1].body' | cmp - "$body_file"
 ```
 
+## Source citations
+
+Cite source in an issue or pull request with a full-commit link, `https://github.com/<owner>/<repository>/blob/<40-character commit>/<path>#L12-L15`, so the lines stay the ones cited. Before publishing a draft that holds such links, run `scripts/check-source-links DRAFT.md` (`--help`). It reads each link from local Git, in this checkout or in the cited repository's checkout beside it, and prints the first and last line of each range. Compare those lines with the claim.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

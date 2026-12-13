@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Check an architecture review report's own form before it is shown: its visible text
+# holds none of the four words SKILL.md bans for the architecture, and its Mermaid
+# diagrams get deterministic ids (HTML-REPORT.md, "Scaffold"). The report's source
+# links are checked by `scripts/check-source-links`.
+#
+# usage: check-report REPORT.html
+# Exit status: 0 when the report passes, 1 when it does not, 2 for a usage error.
+set -euo pipefail
+
+if (( $# != 1 )) || [[ ! -r $1 ]]; then
+  echo "usage: $0 REPORT.html" >&2
+  exit 2
+fi
+
+perl -0777 -ne '
+  my $failed = 0;
+  if (/class="mermaid"/ && !/deterministicIds:\s*true/) {
+    print "Mermaid diagrams without `deterministicIds: true` in mermaid.initialize\n";
+    $failed = 1;
+  }
+  my $text = $_;
+  $text =~ s{<(script|style)\b.*?</\1>}{ }gsi;
+  $text =~ s{<[^>]+>}{ }gs;
+  $text =~ s{\s+}{ }g;
+  while ($text =~ /\b(components?|services?|APIs?|boundar(?:y|ies))\b/gi) {
+    my $from = $-[0] > 50 ? $-[0] - 50 : 0;
+    print "\"$1\" in: ...", substr($text, $from, 100 + length $1), "...\n";
+    $failed = 1;
+  }
+  my $words = () = $text =~ /\S+/g;
+  print "report passes: $words words of visible text\n" unless $failed;
+  exit $failed;
+' "$1"

@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Check the GitHub source citations in ticket, report or pull request drafts.
+# `scripts/check-source-links --help` says how; `docs/agents/issue-tracker.md` says when.
+# Ported from Cuba Libre Unfolded's script of the same name, which reads its own
+# repository only and prints every cited line.
+set -euo pipefail
+
+owner=https://github.com/joeloverbeck/
+
+usage() {
+  cat <<'EOF'
+usage: scripts/check-source-links [--lines] DRAFT [DRAFT ...]
+
+Check every `https://github.com/joeloverbeck/<repository>/blob/<commit>/<path>` link in
+each draft, Markdown or HTML. A link must name a full 40-character commit that local
+Git has, a file in that commit, and, with `#L12` or `#L12-L15`, lines the file has.
+
+A link to this repository is read from this checkout's Git. A link to another
+repository is read from the checkout named after it beside this repository's main
+checkout; with no checkout there, the link is reported as not checked.
+
+For each cited range it prints the first and the last line, so a range that ends a
+line early or late shows. --lines prints every line of each range. A file or range
+cited twice is printed once. A `#heading` anchor on a Markdown file is not verified.
+
+Exit status: 0 when every link was read; 1 when a draft holds no link, a link could
+not be read, or a link was not checked; 2 for a usage error.
+EOF
+}
+
+every_line=0
+while (( $# > 0 )); do
+  case $1 in
+    --lines) every_line=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "check-source-links: unknown option $1 (see --help)" >&2
+      exit 2
+      ;;
+    *) break ;;
+  esac
+  shift
+done
+if (( $# < 1 )); then
+  echo "check-source-links: give at least one draft (see --help)" >&2
+  exit 2
+fi
+
+here=$(dirname -- "${BASH_SOURCE[0]}")
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
+self=$(dirname -- "$common")
+beside=$(dirname -- "$self")
+# This repository's name on GitHub, from its remote; without one, its directory's name.
+this=$(git -C "$self" remote get-url origin 2>/dev/null || true)
+this=${this%/}
+this=${this%.git}
+this=${this##*[/:]}
+[[ -n $this ]] || this=${self##*/}
+
+url_end='^[^[:space:]<>()`"]*'
+line_anchor='^L([1-9][0-9]*)(-L([1-9][0-9]*))?$'
+declare -A seen=()
+
+already_seen() {
+  [[ -n ${seen[$1]:-} ]] || return 1
+  echo "$2"
+}
+
+# One link, as `<repository>/blob/<commit>/<path>[#fragment]`.
+check_link() {
+  local repository=${1%%/*} target checkout revision path fragment first last object key label
+  target=${1#*/}
+  if [[ $target != blob/*/* ]]; then
+    # A link to an issue, a pull request or a commit cites no source lines.
+    return 2
+  fi
+  target=${target#blob/}
+  revision=${target%%/*}
+  label="$repository $target"
+  if [[ $repository == "$this" ]]; then
+    checkout=$self
+  else
+    checkout=$beside/$repository
+  fi
+  if ! git -C "$checkout" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "not checked, no checkout of $repository beside this one: $target" >&2
+    return 1
+  fi
+  if [[ ! $revision =~ ^[[:xdigit:]]{40}$ ]] ||
+    [[ $(git -C "$checkout" cat-file -t "$revision" 2>/dev/null) != commit ]]; then
+    echo "expected a full commit that the checkout of $repository has in $target" >&2
+    return 1
+  fi
+  path=${target#*/}
+  fragment=
+  if [[ $path == *'#'* ]]; then
+    fragment=${path#*#}
+    path=${path%%#*}
+  fi
+  path=${path%%\?*}
+  # Decode GitHub's percent-escaped path without interpreting literal backslashes.
+  if [[ $path == *%00* || ${path//%[[:xdigit:]][[:xdigit:]]/} == *%* ]]; then
+    echo "invalid URL encoding in $label" >&2
+    return 1
+  fi
+  path=${path//\\/\\\\}
+  printf -v path '%b' "${path//%/\\x}"
+  object=$revision:$path
+  if [[ $(git -C "$checkout" cat-file -t "$object" 2>/dev/null) != blob ]]; then
+    echo "missing source file in $repository: $object" >&2
+    return 1
+  fi
+  if [[ -z $fragment ]]; then
+    key="$repository $object"
+    already_seen "$key" "$key (file, already printed above)" && return
+    echo "$key (file)"
+    seen[$key]=1
+    return
+  fi
+  if [[ $fragment != L[0-9]* && $path == *.md ]]; then
+    key="$repository $object#$fragment"
+    already_seen "$key" "$key (file read; heading not verified, already printed above)" && return
+    echo "$key (file read; heading not verified)"
+    seen[$key]=1
+    return
+  fi
+  if [[ ! $fragment =~ $line_anchor ]]; then
+    echo "expected a source line or range in $label" >&2
+    return 1
+  fi
+  first=${BASH_REMATCH[1]}
+  last=${BASH_REMATCH[3]:-$first}
+  if [[ $first == "$last" ]]; then
+    fragment="L$first"
+  fi
+  key="$repository $object#$fragment"
+  already_seen "$key" "$key (already printed above)" && return
+  echo "$key"
+  if ! git -C "$checkout" cat-file blob "$object" |
+    awk -v first="$first" -v last="$last" -v every="$every_line" '
+      NR >= first && NR <= last && (every || NR == first || NR == last) {
+        printf "%d  %s\n", NR, ($0 ~ /^[[:space:]]*$/ ? "(blank)" : $0)
+      }
+      END { if (first > last || NR < last) exit 1 }
+    '; then
+    echo "cannot read the full range in $label" >&2
+    return 1
+  fi
+  seen[$key]=1
+}
+
+status=0
+multiple=$(( $# > 1 ))
+draft=0
+for file in "$@"; do
+  if (( multiple )); then
+    draft=$(( draft + 1 ))
+    echo "=== Draft $draft: $file ==="
+  fi
+  if [[ ! -r $file ]]; then
+    echo "cannot read $file" >&2
+    status=1
+    continue
+  fi
+  count=0
+  while IFS= read -r line || [[ -n $line ]]; do
+    while [[ $line == *"$owner"* ]]; do
+      line=${line#*"$owner"}
+      [[ $line =~ $url_end ]]
+      target=${BASH_REMATCH[0]}
+      line=${line#"$target"}
+      result=0
+      check_link "$target" || result=$?
+      (( result == 2 )) && continue
+      count=$(( count + 1 ))
+      (( result == 0 )) || status=1
+    done
+  done < "$file"
+  if (( count == 0 )); then
+    echo "no source link in $file" >&2
+    status=1
+  fi
+done
+exit "$status"
