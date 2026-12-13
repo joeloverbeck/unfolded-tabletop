@@ -72,9 +72,11 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/agents/domain.md`.
 
-### Antigravity standing choices
+### Standing choices for subagents
 
 Jon's standing choice for `/code-review` in Antigravity (2026-12-03): both the Standards reviewer and the Spec reviewer run on `inherit`.
+
+Jon's standing choice for `/code-review` in Claude Code (2026-12-13): both reviewers run on Opus 5.5 at their usual effort.
 
 ## Constitution rules
 

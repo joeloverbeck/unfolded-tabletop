@@ -47,6 +47,13 @@ without adding a newline.
 gh issue view "$issue_number" --json body | jq -j '.body' | cmp - "$body_file"
 ```
 
+For a comment just posted, compare the last comment the same way. `gh --jq`
+adds a newline, so use `jq -j`.
+
+```bash
+gh issue view "$issue_number" --json comments | jq -j '.comments[-1].body' | cmp - "$body_file"
+```
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
