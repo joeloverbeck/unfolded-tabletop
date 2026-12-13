@@ -52,7 +52,7 @@
 //! `AGENTS.override.md`, until the file is removed. The MCP servers of a user's own settings
 //! stay with the tool in any folder.
 //!
-//! Tell your player's human what of this they meet. What games found of each client
+//! Tell your player's human what of this they meet. What games found of each tool
 //! outside these settings, such as a launch profile's tools and homes, is in
 //! `docs/agents/clients.md`.
 

@@ -1,16 +1,19 @@
 # Agent clients
 
-What the games that use this repository have found about Claude Code and Codex as
-agent players' clients, by client and version. Read it before you build or change a
-client's launch profile, its folder or its instructions, so you start from what is
-already known instead of measuring it again. Record a new finding here, with its
-source, in the pull request that relies on it.
+What the games that use this repository have found about Claude Code and Codex, by
+client and version. Here a client is the program an agent player's session runs in;
+`unfolded_agent_players::folder` calls it a tool. In Campaign Unfolded's words, a seat
+is one role at its table, the GM or a PC, played by one session. A home is the folder of
+a client's own configuration and sign-in: `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Read it
+before you build or change a client's launch profile, its folder or its instructions, so
+you start from what is already known instead of measuring it again. Record a new finding
+here, with its source, in the pull request that relies on it.
 
 Each fact holds for the version it names, on the machine it was found on. After a client
 update, check again before relying on it. Each fact says how it was found:
 
 - **Stand-in:** the real client was run against a stand-in model server on
-  127.0.0.1. The named check runs it again.
+  127.0.0.1, by the named check or a variant of it that the check's notes describe.
 - **Live:** the real client was run against its provider.
 - **Source:** the client's source was read at the tag of the version the fact is
   listed under, or its documentation was read. Nothing was run.
@@ -53,16 +56,15 @@ names the files it read in each client.
   With that, `pinned_claude.rs` finds nothing of a stand-in owner's home read, on a
   stand-in. The
   [live boundary check](https://github.com/joeloverbeck/campaign-unfolded/issues/14#issuecomment-7655121193)
-  saw no open of the owner's settings or sign-ins.
-- **The subscription route adds more.** It adds an `EndConversation` tool that nothing
-  removes, and the API adds the `advisor` tool. Each session is told the account's
-  email address. Two homes cannot share one sign-in, by a copy or by a link: the first
-  refresh in one makes the other's refused. Prompt history cannot be turned off alone:
-  `CLAUDE_CODE_SKIP_PROMPT_HISTORY` also turns off transcripts. These facts, and the
-  client's own messages at a usage limit and at a refused sign-in, are recorded with
-  their stand-in and live evidence in the
+  saw no open of the owner's settings or sign-ins. A `HOME` above the session's working
+  folder also lets the client look into it: Claude Code looks for project settings,
+  skills and ignore files in each folder above its working folder up to `HOME`. Source,
+  as `session_env` in Campaign's `admission.rs` records it.
+- **The subscription route adds more than an MCP server's tools.** What it adds, why
+  Campaign's Claude Code seats share one home, and the client's own messages at a usage
+  limit and at a refused sign-in are in the
   [section on playing a seat with a client](https://github.com/joeloverbeck/campaign-unfolded/blob/f4adad7c4817146b1863b89b39f0da222ac80f26/README.md#play-a-seat-with-claude-code-or-codex)
-  of Campaign's README.
+  of Campaign's README, with their evidence.
 
 ### Earlier versions: Cuba Libre Unfolded
 
@@ -71,7 +73,8 @@ names the files it read in each client.
   module's rustdoc, from Cuba Libre #198 and #202. Run
   `cargo doc --open -p unfolded-agent-players`.
 - **The background wait:** how a Claude Code session waits in the background and is
-  woken when its command ends is in `docs/adr/0001-agent-sessions-are-woken.md`.
+  woken when its command ends is in `docs/adr/0001-agent-sessions-are-woken.md`, from
+  Cuba Libre #197. The version is not recorded there.
 
 ## Codex
 
@@ -144,15 +147,15 @@ names the files it read in each client.
   stored sign-in did not change meanwhile. This holds only for credentials kept in a
   file: a keyring entry is keyed by the home's path, hence
   `cli_auth_credentials_store = "file"`. Source: `login/src/auth/storage.rs`,
-  `storage_file.rs` and `storage_commit.rs`. Campaign's records show no refresh through
-  a link.
+  `storage_file.rs` and `storage_commit.rs`, first read at `rust-v0.177.3` on 2026-12-12
+  and again at `rust-v0.177.4`. Campaign's records show no refresh through a link.
 
 ### Earlier versions: Cuba Libre Unfolded
 
 - **0.172.0:** what its sandbox and the approval policy `never` do in a folder that
   `unfolded_agent_players::folder` writes is in that module's rustdoc, from Cuba Libre
   #198 and #202.
-- **The long poll:** how a Codex session waits 15 minutes in one shell command without
-  a model call is in the rustdoc of `folder::CODEX_WAIT` and
+- **The long poll, 0.172.0, 2026-11-25:** how a Codex session waits 15 minutes in one
+  shell command without a model call is in the rustdoc of `folder::CODEX_WAIT` and
   `docs/adr/0001-agent-sessions-are-woken.md`, from Cuba Libre #198. That wait is a
   shell command's. For a held MCP tool call, see the 0.177.3 entries above.
