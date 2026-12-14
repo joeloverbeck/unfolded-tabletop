@@ -283,9 +283,7 @@ mod test_module {
 }
 mod sibling {
     fn helper() {}
-    pub fn pub_alias_unused() {}
     fn deleted() {}
-    pub fn deleted_pub() {}
 }
 mod other_sibling {
     pub fn helper() {}
@@ -315,8 +313,6 @@ mod test_module {
 }
 mod sibling {
     fn helper() { let _ = 2; }
-    pub fn pub_alias_unused() {}
-    pub fn deleted_pub() {}
 }
 mod other_sibling {
     pub fn helper() { let _ = 3; }
@@ -332,7 +328,7 @@ mod other_sibling {
         .unwrap();
 
     // Three changed helpers exist: private `test_module::helper`, private `sibling::helper`,
-    // and public `sibling::inner::helper`.
+    // and public `other_sibling::helper`.
     assert_eq!(analysis.changed_helpers.len(), 3);
     assert!(analysis.changed_helpers.iter().all(|h| {
         h.item == ItemName::Module("helper".into())
@@ -342,7 +338,7 @@ mod other_sibling {
     }));
 
     // Three removed items exist: `test_module::deleted` (private), `sibling::deleted` (private),
-    // and `sibling::inner::deleted` (public).
+    // and `other_sibling::deleted` (public).
     assert_eq!(analysis.removed_items.len(), 3);
 
     let test = analysis
@@ -351,10 +347,10 @@ mod other_sibling {
         .find(|t| t.qualified_name() == "test_module::nested::test")
         .unwrap();
     assert_eq!(test.change, None);
-    // Reaches `test_module::helper` (index 0, ancestor private) and `sibling::inner::helper`
+    // Reaches `test_module::helper` (index 0, ancestor private) and `other_sibling::helper`
     // (index 2, public), NOT `sibling::helper` (index 1, private in sibling).
     assert_eq!(test.reached_helpers, vec![0, 2]);
-    // Reaches `test_module::deleted` (index 0, ancestor private) and `sibling::inner::deleted`
+    // Reaches `test_module::deleted` (index 0, ancestor private) and `other_sibling::deleted`
     // (index 2, public), NOT `sibling::deleted` (index 1, private in sibling).
     assert_eq!(test.reached_removed, vec![0, 2]);
 
@@ -396,6 +392,9 @@ fn uses_impl() { let b = Boxed; b.work(); }
 
 #[test]
 fn unchanged_body() { plain(); }
+
+#[test]
+fn edited_body() { let _ = 1; }
 "#;
     let current_root = r#"
 mod helpers;
@@ -426,6 +425,9 @@ fn uses_impl() { let b = Boxed; b.work(); }
 
 #[test]
 fn unchanged_body() { plain(); }
+
+#[test]
+fn edited_body() { let _ = 2; }
 
 #[test]
 fn added_test() {}
@@ -540,6 +542,8 @@ fn added_test() {}
     );
     assert_eq!(test_by_name["uses_impl"].reached_helpers, vec![4]);
     assert!(test_by_name["unchanged_body"].reached_helpers.is_empty());
+    assert_eq!(test_by_name["unchanged_body"].change, None);
+    assert_eq!(test_by_name["edited_body"].change, Some(TestChange::Body));
     assert_eq!(test_by_name["added_test"].change, Some(TestChange::New));
     assert_eq!(
         test_by_name["helpers::helper_test"].change,

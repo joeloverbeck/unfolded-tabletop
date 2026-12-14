@@ -22,8 +22,10 @@
 //!   from [`Sources::current`].
 //! - [`GitSources`] checks base presence with `git ls-tree`, so an unresolvable base
 //!   revision fails rather than treating paths as newly added.
-//! - A base file that does not parse as Rust counts as absent (every current item is
-//!   reported as new).
+//! - In [`ModuleTree::analyse_target`] and [`ModuleTree::diff_non_test`], a base file
+//!   that does not parse as Rust counts as absent (every current item is reported as new).
+//!   [`ModuleTree::outside_changed`] parses both versions of the mixed file and returns
+//!   an error if either fails to parse.
 //! - Reachability matches unqualified identifier tokens without type or trait resolution:
 //!   public items are visible throughout the target, and private items in their own module
 //!   and descendants.
@@ -488,10 +490,7 @@ impl<'a> ModuleTree<'a> {
         })
     }
 
-    /// Resolves every `mod` declaration inside `module`, returning `module: None` for
-    /// out-of-line declarations whose file (including `#[path = "..."]`) does not exist.
-    pub fn children(&mut self, module: &Module) -> Result<Vec<ChildModule>> {
-        self.ensure_current(&module.file)?;
+    fn strict_items(&self, module: &Module) -> Result<&[syn::Item]> {
         let file = match &self.parsed[&module.file] {
             CachedCurrent::Missing => {
                 bail!("{} is declared as a module but does not exist", module.file);
@@ -501,13 +500,20 @@ impl<'a> ModuleTree<'a> {
             }
             CachedCurrent::Parsed(file) => file,
         };
-        let items = ast::inline_items(&file.items, &module.inline).with_context(|| {
+        ast::inline_items(&file.items, &module.inline).with_context(|| {
             format!(
                 "{} has no inline module {}",
                 module.file,
                 module.inline.join("::")
             )
-        })?;
+        })
+    }
+
+    /// Resolves every `mod` declaration inside `module`, returning `module: None` for
+    /// out-of-line declarations whose file (including `#[path = "..."]`) does not exist.
+    pub fn children(&mut self, module: &Module) -> Result<Vec<ChildModule>> {
+        self.ensure_current(&module.file)?;
+        let items = self.strict_items(module)?;
         let mut children = Vec::new();
         for item in items {
             let syn::Item::Mod(declared) = item else {
@@ -525,9 +531,20 @@ impl<'a> ModuleTree<'a> {
 
     /// Reports whether `file` changed outside the given inline `mod` paths between
     /// current and base sources.
+    ///
+    /// Reuses already-parsed files cached in this tree when available, and returns an
+    /// error if either version of `file` fails to parse as Rust.
     pub fn outside_changed(&self, file: &str, inline_mods: &[Vec<String>]) -> Result<bool> {
-        let now = ast::outside_text(self.sources.current(file)?, inline_mods)?;
-        let was = ast::outside_text(self.sources.base(file)?, inline_mods)?;
+        let now = match self.parsed.get(file) {
+            Some(CachedCurrent::Parsed(parsed)) => ast::outside_file_text(parsed, inline_mods),
+            Some(CachedCurrent::Missing) => String::new(),
+            _ => ast::outside_text(self.sources.current(file)?, inline_mods)?,
+        };
+        let was = match self.base_parsed.get(file) {
+            Some(CachedBase::Parsed(parsed)) => ast::outside_file_text(parsed, inline_mods),
+            Some(CachedBase::Absent) => String::new(),
+            _ => ast::outside_text(self.sources.base(file)?, inline_mods)?,
+        };
         Ok(now != was)
     }
 
@@ -739,18 +756,7 @@ impl<'a> ModuleTree<'a> {
     fn collect_unit(&mut self, at: &Module, root: bool, units: &mut Vec<Unit>) -> Result<()> {
         self.ensure_current(&at.file)?;
         let (collected, children) = {
-            let file = match &self.parsed[&at.file] {
-                CachedCurrent::Missing => {
-                    bail!("{} is declared as a module but does not exist", at.file);
-                }
-                CachedCurrent::Unparsed(err) => {
-                    bail!("parsing {}: {err}", at.file);
-                }
-                CachedCurrent::Parsed(file) => file,
-            };
-            let items = ast::inline_items(&file.items, &at.inline).with_context(|| {
-                format!("{} has no inline module {}", at.file, at.inline.join("::"))
-            })?;
+            let items = self.strict_items(at)?;
             let collected = ast::collect(items);
             let mut children = Vec::new();
             for item in items {

@@ -282,16 +282,22 @@ fn identifiers(tokens: TokenStream, names: &mut HashSet<String>) {
     }
 }
 
+/// A parsed file's token text without the given inline modules.
+pub(super) fn outside_file_text(file: &syn::File, mods: &[Vec<String>]) -> String {
+    let mut stripped = file.clone();
+    for path in mods {
+        remove_inline(&mut stripped.items, path);
+    }
+    stripped.to_token_stream().to_string()
+}
+
 /// A file's token text without the given inline modules.
 pub(super) fn outside_text(text: Option<String>, mods: &[Vec<String>]) -> Result<String> {
     let Some(text) = text else {
         return Ok(String::new());
     };
-    let mut file = syn::parse_file(&text)?;
-    for path in mods {
-        remove_inline(&mut file.items, path);
-    }
-    Ok(file.to_token_stream().to_string())
+    let file = syn::parse_file(&text)?;
+    Ok(outside_file_text(&file, mods))
 }
 
 fn remove_inline(items: &mut Vec<syn::Item>, path: &[String]) {
