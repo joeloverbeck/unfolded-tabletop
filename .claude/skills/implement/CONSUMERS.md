@@ -12,11 +12,12 @@ required owner decisions together. Read a game's limit issue tail with
 just before recording a ruling there and again afterward to catch concurrent changes.
 
 Open the game's issue before its first commit and format commit references per
-`docs/agents/consumers.md`. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
-with `CARGO_TARGET_DIR` set to that worktree's own `target` (or outside the
-worktree where a game also sets `CARGO_BUILD_BUILD_DIR`, as noted in its row of
-`docs/agents/consumers.md`). This keeps the owner's checkout and other tasks'
-test executables separate.
+`docs/agents/consumers.md`. Work in a worktree of its `origin/main` at the path
+its row in `docs/agents/consumers.md` names (or under `~/.cache/agent-tmp/` when
+it names none), with a private `CARGO_TARGET_DIR` (outside the worktree when a
+consumer's runner checks for a clean tree or sets `CARGO_BUILD_BUILD_DIR`, as
+noted in `docs/agents/consumers.md`). This keeps the owner's checkout and other
+tasks' test executables separate.
 
 For cold builds, memory scopes, `scripts/build-slot`, and detached checks in that worktree, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
 
@@ -38,7 +39,7 @@ When a producer change affects consumers, commit and check the producer, then pu
 
 ## Review
 
-When the work spans repositories, review each repository's pull request before it merges and check its Evidence section against the logs it cites.
+When the work spans repositories, review each repository's pull request before it merges and check its Evidence section against the logs it cites. When launching workspace-scoped read-only review subagents from this checkout for a public consumer PR, export that consumer's diff and repo-specific standards and spec files into your client's own session scratch directory outside this checkout (such as Antigravity's `<appDataDir>/brain/<conversation-id>/scratch/`; keep private consumers' content inside their own repositories) so reviewers can read them directly.
 
 ## Closeout
 
