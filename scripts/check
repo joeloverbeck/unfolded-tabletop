@@ -66,15 +66,23 @@ if [[ -n "$example_drift" ]]; then
   printf '%s\n' "$example_drift" >&2
   exit 1
 fi
-# Every test directly calling UnixListener::bind, a literal host Command::new("..."),
-# ptrace, or "/proc must name that test target in the matching bullet of docs/testing.md.
+# Every integration test under tests/ directly calling UnixListener::bind, a literal host
+# Command::new("..."), ptrace, or "/proc must name that test target in backticks under the
+# matching bullet of docs/testing.md ("What the host needs").
 host_req_drift=$(perl -e '
   use strict;
   use warnings;
   open my $tfh, "<", "docs/testing.md" or die "cannot open docs/testing.md: $!\n";
   my @bullets;
+  my $in_section = 0;
   my $cur = "";
   while (my $line = <$tfh>) {
+    if ($line =~ /^##\s+What the host needs\b/) {
+      $in_section = 1;
+      next;
+    }
+    last if $in_section && $line =~ /^##\s+/;
+    next unless $in_section;
     if ($line =~ /^- /) {
       push @bullets, $cur if length $cur;
       $cur = $line;
@@ -86,12 +94,19 @@ host_req_drift=$(perl -e '
     }
   }
   push @bullets, $cur if length $cur;
-  close $tfh;
+  close $tfh or die "cannot close docs/testing.md: $!\n";
+
+  my @entries;
+  for my $b (@bullets) {
+    my ($heading) = $b =~ /^- \*\*(.+?)\*\*/;
+    push @entries, [$heading // "", $b];
+  }
 
   sub disclosed {
     my ($needle, $target) = @_;
-    for my $b (@bullets) {
-      return 1 if index($b, $needle) >= 0 && index($b, $target) >= 0;
+    my $quoted = "`$target`";
+    for my $e (@entries) {
+      return 1 if index($e->[0], $needle) >= 0 && index($e->[1], $quoted) >= 0;
     }
     return 0;
   }
@@ -101,17 +116,18 @@ host_req_drift=$(perl -e '
     or die "git ls-files failed: $!\n";
   local $/ = "\0";
   my @files = <$gfh>;
-  close $gfh;
+  close $gfh or die "git ls-files exited with status $?\n";
 
   my %seen;
   for my $file (@files) {
     chomp $file;
     next unless -f $file;
-    open my $fh, "<", $file or next;
+    open my $fh, "<", $file or die "cannot open $file: $!\n";
     local $/;
     my $code = <$fh>;
-    close $fh;
-    $code =~ s{^\s*//.*$}{}mg;
+    close $fh or die "cannot close $file: $!\n";
+    # Strip line and block comments while preserving string literals.
+    $code =~ s{"(?:\\.|[^"\\])*"|/\*.*?\*/|//[^\n]*}{$& =~ /^"/ ? $& : ""}gse;
 
     my $target = $file;
     if ($target =~ m{^((?:[^/]+/)?tests/[^/]+)/}) {
@@ -122,7 +138,7 @@ host_req_drift=$(perl -e '
     push @reqs, ["Unix-domain sockets", "UnixListener::bind"] if $code =~ /\bUnixListener::bind\b/;
     push @reqs, ["ptrace", "ptrace"] if $code =~ /\bptrace\s*\(/;
     push @reqs, ["`/proc`", "/proc"] if $code =~ m{"/proc\b};
-    while ($code =~ /\bCommand::new\s*\(\s*"([^"]+)"\s*\)/g) {
+    while ($code =~ /\bCommand::new\s*\(\s*"([^"]+)"\s*,?\s*\)/g) {
       push @reqs, ["`$1`", "Command::new(\"$1\")"];
     }
     for my $r (@reqs) {

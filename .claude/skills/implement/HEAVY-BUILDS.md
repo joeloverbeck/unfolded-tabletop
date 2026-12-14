@@ -6,10 +6,9 @@ unless a consumer game's entry point creates its own scope. From a consumer
 worktree (or when sessions share a machine), run each heavy command through this
 checkout's `scripts/build-slot -- <command>`. Start long or queued checks with
 the [detached check recipe](../../../docs/testing.md#checks-that-can-outlast-the-shell).
-Wrap non-detached heavy checks in `timeout`. When a one-shot long-run notification
-fires, check both the top of `check.log` (scope allowance and competing builds)
-and its tail; if continuing to wait, arm a follow-up timer so a stalled scope
-never goes silent.
+Wrap non-detached heavy checks in `timeout`. When checking on a long-running
+build or test, read both the top of its log (lock wait, competing builds, or
+memory-scope allowance) and its tail before continuing to wait.
 Keep queue and execution durations with the check record. During a wait, run
 `scripts/build-slot --status` in the same execution context so it can see
 the same processes and scopes. If the cold `unfolded-lettering` test from #137

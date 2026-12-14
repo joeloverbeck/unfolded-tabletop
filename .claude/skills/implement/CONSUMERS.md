@@ -10,8 +10,8 @@ owner rulings. Record the allocations in the work record and ask for any
 required owner decisions together. Read a game's limit issue just before
 recording a ruling there and again afterward to catch concurrent changes.
 
-Open the game's issue before its first commit and put `For #N.` on its own line in each
-commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
+Open the game's issue before its first commit and format commit references per
+`docs/agents/consumers.md`. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
 with `CARGO_TARGET_DIR` set to that worktree's own `target` (or outside the
 worktree where a game also sets `CARGO_BUILD_BUILD_DIR`, as noted in its row of
 `docs/agents/consumers.md`). This keeps the owner's checkout and other tasks'

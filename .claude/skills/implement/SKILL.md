@@ -13,7 +13,7 @@ Before activating the work, read the activation rules (`PURP-3`, `WORK-1`,
 `rule` in batches of 3–4 IDs (3 when a batch includes long rules such as
 `EVID-*` or `AGENT-*`). Before the first merge, read the merge rules
 (`AUTH-1`, `AUTH-2`, `AUTH-3`, `OPS-6`, `OPS-7`, `PUB-1`) the same way.
-If `rule` is unavailable, follow [Constitution rules](../../../CLAUDE.md#constitution-rules).
+If `rule` is unavailable, follow [the constitution reader setup](../../../docs/testing.md#constitution-reader).
 A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
 
 Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
