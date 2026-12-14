@@ -6,7 +6,7 @@
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
-use unfolded_tabletop::camera::{CameraStep, Capture, FrameInput, Orbit, Pose, wheel_steps};
+use unfolded_tabletop::camera::{CameraStep, Input, Orbit, Pose, TableFacts, wheel_steps};
 
 /// A home like Arkham's overview, so the recorded numbers apply unchanged.
 const HOME: (Vec3, f32) = (Vec3::new(0.0, 0.0, 7.0), 72.0);
@@ -19,8 +19,9 @@ struct Inputs {
     keys: ButtonInput<KeyCode>,
     buttons: ButtonInput<MouseButton>,
     window: Window,
-    capture: Capture,
-    scroll_y: f32,
+    table: TableFacts,
+    pointer_over_ui: bool,
+    wheel_lines: f32,
     dt: f32,
 }
 
@@ -35,8 +36,9 @@ impl Default for Inputs {
             keys: default(),
             buttons: default(),
             window,
-            capture: default(),
-            scroll_y: 0.0,
+            table: default(),
+            pointer_over_ui: false,
+            wheel_lines: 0.0,
             dt: 0.1,
         }
     }
@@ -44,17 +46,21 @@ impl Default for Inputs {
 
 impl Inputs {
     fn step(&mut self, orbit: &mut Orbit) -> CameraStep {
-        let step = orbit.step(FrameInput {
-            keys: &self.keys,
-            buttons: &self.buttons,
-            window: &self.window,
-            scroll_y: self.scroll_y,
-            dt: self.dt,
-            capture: self.capture,
-        });
+        let step = orbit.drive(
+            Input {
+                keys: &self.keys,
+                buttons: &self.buttons,
+                window: &self.window,
+                wheel_lines: self.wheel_lines,
+                dt: self.dt,
+                pointer_over_ui: self.pointer_over_ui,
+                focus_on_button: false,
+            },
+            &self.table,
+        );
         self.buttons.clear();
         self.keys.clear();
-        self.scroll_y = 0.0;
+        self.wheel_lines = 0.0;
         step
     }
 
@@ -86,42 +92,51 @@ fn scene_drag_crosses_ui_and_home_returns_to_the_consumers_framing() {
     };
     window.set_cursor_position(Some(Vec2::new(300.0, 200.0)));
     buttons.press(MouseButton::Right);
-    let step = orbit.step(FrameInput {
-        keys: &keys,
-        buttons: &buttons,
-        window: &window,
-        scroll_y: 0.0,
-        dt: 0.1,
-        capture: Capture::default(),
-    });
+    let step = orbit.drive(
+        Input {
+            keys: &keys,
+            buttons: &buttons,
+            window: &window,
+            wheel_lines: 0.0,
+            dt: 0.1,
+            pointer_over_ui: false,
+            focus_on_button: false,
+        },
+        &TableFacts::default(),
+    );
     assert!(!step.manual_navigation);
     buttons.clear();
     window.set_cursor_position(Some(Vec2::new(340.0, 210.0)));
-    let step = orbit.step(FrameInput {
-        keys: &keys,
-        buttons: &buttons,
-        window: &window,
-        scroll_y: 0.0,
-        dt: 0.1,
-        capture: Capture {
-            over_ui: true,
-            ..default()
+    let step = orbit.drive(
+        Input {
+            keys: &keys,
+            buttons: &buttons,
+            window: &window,
+            wheel_lines: 0.0,
+            dt: 0.1,
+            pointer_over_ui: true,
+            focus_on_button: false,
         },
-    });
+        &TableFacts::default(),
+    );
     assert!(step.manual_navigation);
     assert!((orbit.pose().yaw + 0.24).abs() < 0.00001);
     assert!((orbit.pose().pitch - 1.04).abs() < 0.00001);
 
     buttons.release(MouseButton::Right);
     keys.press(KeyCode::Home);
-    let step = orbit.step(FrameInput {
-        keys: &keys,
-        buttons: &buttons,
-        window: &window,
-        scroll_y: 0.0,
-        dt: 0.1,
-        capture: Capture::default(),
-    });
+    let step = orbit.drive(
+        Input {
+            keys: &keys,
+            buttons: &buttons,
+            window: &window,
+            wheel_lines: 0.0,
+            dt: 0.1,
+            pointer_over_ui: false,
+            focus_on_button: false,
+        },
+        &TableFacts::default(),
+    );
     assert_eq!(orbit.pose().target, home.0);
     assert_eq!(orbit.pose().distance, home.1);
     assert_eq!(orbit.pose().yaw, 0.0);
@@ -208,12 +223,12 @@ fn wheel_zoom_scales_with_view_distance_and_reverses_without_drift() {
         let mut orbit = Orbit::new(HOME);
         orbit.focus((Vec3::ZERO, distance));
         let mut input = Inputs {
-            scroll_y: 1.0,
+            wheel_lines: 1.0,
             ..default()
         };
         input.step(&mut orbit);
         assert!((orbit.pose().distance - expected).abs() < 0.0001);
-        input.scroll_y = -1.0;
+        input.wheel_lines = -1.0;
         input.step(&mut orbit);
         assert!((orbit.pose().distance - distance).abs() < 0.0001);
     }
@@ -224,7 +239,7 @@ fn pixel_scroll_keeps_fractional_motion_and_matches_line_scroll() {
     let mut line_orbit = Orbit::new(HOME);
     let mut pixel_orbit = Orbit::new(HOME);
     let mut input = Inputs {
-        scroll_y: wheel_steps(&AccumulatedMouseScroll {
+        wheel_lines: wheel_steps(&AccumulatedMouseScroll {
             unit: MouseScrollUnit::Line,
             delta: Vec2::new(0.0, 1.0),
         }),
@@ -232,7 +247,7 @@ fn pixel_scroll_keeps_fractional_motion_and_matches_line_scroll() {
     };
     input.step(&mut line_orbit);
     for _ in 0..10 {
-        input.scroll_y = wheel_steps(&AccumulatedMouseScroll {
+        input.wheel_lines = wheel_steps(&AccumulatedMouseScroll {
             unit: MouseScrollUnit::Pixel,
             delta: Vec2::new(0.0, 10.0),
         });
@@ -249,7 +264,7 @@ fn scene_drag_uses_logical_cursor_displacement_and_crosses_ui_until_release() {
     input.buttons.press(MouseButton::Right);
     assert!(!input.step(&mut orbit).manual_navigation);
     assert_eq!(orbit.pose().yaw, 0.0, "the press only captures the cursor");
-    input.capture.over_ui = true;
+    input.pointer_over_ui = true;
     input.move_cursor(Vec2::new(40.0, 10.0));
     assert!(input.step(&mut orbit).manual_navigation);
     assert!((orbit.pose().yaw + 0.24).abs() < 0.00001);
@@ -266,10 +281,10 @@ fn drag_begun_on_ui_requires_a_fresh_scene_press() {
     let mut orbit = Orbit::new(HOME);
     let mut input = Inputs::default();
     let initial = orbit.pose();
-    input.capture.over_ui = true;
+    input.pointer_over_ui = true;
     input.buttons.press(MouseButton::Right);
     input.step(&mut orbit);
-    input.capture.over_ui = false;
+    input.pointer_over_ui = false;
     input.move_cursor(Vec2::splat(40.0));
     input.step(&mut orbit);
     assert_eq!(orbit.pose(), initial);
@@ -293,12 +308,12 @@ fn interruptions_cancel_capture_without_a_resume_jump() {
         let before = orbit.pose();
         match interruption {
             0 => input.window.focused = false,
-            1 => input.capture.pointer_blocked = true,
+            1 => input.table.blocks_camera = true,
             _ => input.window.set_cursor_position(None),
         }
         input.step(&mut orbit);
         input.window.focused = true;
-        input.capture.pointer_blocked = false;
+        input.table.blocks_camera = false;
         input
             .window
             .set_cursor_position(Some(Vec2::new(1000.0, 500.0)));
@@ -357,10 +372,10 @@ fn keyboard_capture_focus_loss_and_modified_wasd_preserve_the_pose() {
     ] {
         input.keys.press(key);
     }
-    input.capture.keyboard = true;
+    input.table.blocks_camera = true;
     input.step(&mut orbit);
     assert_eq!(orbit.pose(), before);
-    input.capture.keyboard = false;
+    input.table.blocks_camera = false;
     input.window.focused = false;
     input.step(&mut orbit);
     assert_eq!(orbit.pose(), before);
@@ -396,7 +411,7 @@ fn manual_navigation_overrides_following_and_freezes_pending_framing() {
                 input.step(&mut orbit);
                 input.move_cursor(Vec2::splat(10.0));
             }
-            1 => input.scroll_y = 1.0,
+            1 => input.wheel_lines = 1.0,
             2 => input.keys.press(KeyCode::ArrowLeft),
             3 => input.keys.press(KeyCode::KeyW),
             _ => input.keys.press(KeyCode::Home),
@@ -440,30 +455,35 @@ fn wheel_capture_and_distance_limits_are_preserved() {
     let mut orbit = Orbit::new(HOME);
     let mut input = Inputs::default();
     let initial = orbit.pose();
-    for capture in [
-        Capture {
-            wheel: true,
-            ..default()
-        },
-        Capture {
-            over_ui: true,
-            ..default()
-        },
-        Capture {
-            pointer_blocked: true,
-            ..default()
-        },
+    for (table, pointer_over_ui) in [
+        (
+            TableFacts {
+                takes_wheel: true,
+                ..default()
+            },
+            false,
+        ),
+        (TableFacts::default(), true),
+        (
+            TableFacts {
+                blocks_camera: true,
+                ..default()
+            },
+            false,
+        ),
     ] {
-        input.capture = capture;
-        input.scroll_y = 100.0;
+        input.table = table;
+        input.pointer_over_ui = pointer_over_ui;
+        input.wheel_lines = 100.0;
         assert!(!input.step(&mut orbit).manual_navigation);
         assert_eq!(orbit.pose(), initial);
     }
-    input.capture = default();
-    input.scroll_y = -200.0;
+    input.table = default();
+    input.pointer_over_ui = false;
+    input.wheel_lines = -200.0;
     input.step(&mut orbit);
     assert_eq!(orbit.pose().distance, 90.0);
-    input.scroll_y = 300.0;
+    input.wheel_lines = 300.0;
     input.step(&mut orbit);
     assert_eq!(orbit.pose().distance, 6.0);
     input.keys.press(KeyCode::ArrowUp);
@@ -550,13 +570,13 @@ fn a_configured_distance_range_limits_wheel_and_keyboard_zoom() {
         .with_navigation(0.2, 0.1..=0.8, 18.0..=22.0)
         .unwrap();
     let mut input = Inputs {
-        scroll_y: -100.0,
+        wheel_lines: -100.0,
         ..default()
     };
     input.step(&mut orbit);
     assert_eq!(orbit.pose().distance, 22.0);
 
-    input.scroll_y = 100.0;
+    input.wheel_lines = 100.0;
     input.step(&mut orbit);
     assert_eq!(orbit.pose().distance, 18.0);
 

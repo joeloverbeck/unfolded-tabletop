@@ -557,3 +557,90 @@ fn a_game_orders_its_facts_before_the_camera_and_can_stop_it() {
     app.update();
     assert_eq!(app.world().resource::<Orbit>().pose().yaw, 0.0);
 }
+
+#[test]
+fn without_pan_stops_wasd_while_keeping_view_keys_drag_and_wheel() {
+    let table = TableFacts::default();
+    for key in PAN_KEYS {
+        let mut orbit = orbit().without_pan();
+        let before = orbit.pose();
+        assert!(!pressed(key).drive(&mut orbit, &table).manual_navigation);
+        assert_eq!(orbit.pose(), before, "{key:?}");
+    }
+    for key in VIEW_KEYS {
+        let mut orbit = orbit().without_pan();
+        let before = orbit.pose();
+        assert!(
+            pressed(key).drive(&mut orbit, &table).manual_navigation,
+            "{key:?}"
+        );
+        assert_ne!(orbit.pose(), before, "{key:?}");
+    }
+    // Recorded: a 40 by 10 pixel drag turns yaw by -0.24 and pitch to 1.04.
+    let mut orbit = Orbit::new(HOME).without_pan();
+    let mut frame = Frame::default();
+    assert!(
+        frame
+            .drag(&mut orbit, &table, Vec2::new(40.0, 10.0))
+            .manual_navigation
+    );
+    assert!((orbit.pose().yaw + 0.24).abs() < 0.00001);
+    assert!((orbit.pose().pitch - 1.04).abs() < 0.00001);
+
+    // Recorded: one wheel line from 72.0 scales distance to 68.4.
+    let mut orbit = Orbit::new(HOME).without_pan();
+    let mut frame = Frame {
+        wheel_lines: 1.0,
+        ..default()
+    };
+    assert!(frame.drive(&mut orbit, &table).manual_navigation);
+    assert!((orbit.pose().distance - 68.4).abs() < 0.0001);
+}
+
+#[test]
+fn the_plugin_moves_the_orbit_and_reports_navigation_without_a_table_camera() {
+    let mut app = table_app();
+    let unmarked = app
+        .world_mut()
+        .spawn((Camera3d::default(), Transform::default()))
+        .id();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ArrowLeft);
+    app.update();
+    let pose = app.world().resource::<Orbit>().pose();
+    assert!((pose.yaw - 0.1).abs() < 0.00001, "yaw {}", pose.yaw);
+    assert_eq!(
+        *app.world().resource::<Navigation>(),
+        Navigation {
+            manual: true,
+            stopped_following: false,
+        }
+    );
+    assert_eq!(
+        app.world().get::<Transform>(unmarked),
+        Some(&Transform::default())
+    );
+
+    app.world_mut().resource_mut::<Orbit>().set_following(true);
+    app.update();
+    let pose = app.world().resource::<Orbit>().pose();
+    assert!((pose.yaw - 0.2).abs() < 0.00001, "yaw {}", pose.yaw);
+    assert_eq!(
+        *app.world().resource::<Navigation>(),
+        Navigation {
+            manual: true,
+            stopped_following: true,
+        }
+    );
+    assert_eq!(
+        app.world().get::<Transform>(unmarked),
+        Some(&Transform::default())
+    );
+
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::ArrowLeft);
+    app.update();
+    assert_eq!(*app.world().resource::<Navigation>(), Navigation::default());
+}
