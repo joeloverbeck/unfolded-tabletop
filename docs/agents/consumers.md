@@ -81,6 +81,10 @@ native probes must run again at the merged pin. For probes that claim
 results for a specific executable, record its SHA-256 and repeat them if the
 final build produces different bytes.
 
+To read what a pin move brings a consumer, run
+`git diff -U0 <its pin>..<the new revision> -- CHANGELOG.md` in this checkout: its
+`+` lines are the entries added between the two revisions.
+
 Move each adopting consumer's pins to the producer's merge commit with `move-pin`.
 Exact-head consumer CI suffices for rechecking the pin when all three conditions
 hold. The consumer's delivery gates still apply, including [Cuba Libre's full

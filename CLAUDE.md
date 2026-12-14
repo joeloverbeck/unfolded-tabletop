@@ -80,5 +80,6 @@ Jon's standing choice for `/code-review` in Claude Code (2026-12-13): both revie
 
 Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
 It prints this checkout's constitution revision and the exact text of each named
-rule. If `rule` is unavailable or needs revision verification, follow
-[the constitution reader setup](docs/testing.md#constitution-reader).
+rule. Print its whole output, three or four IDs a call: a read is complete when
+its last line is `End of rules`. If `rule` is unavailable or needs revision
+verification, follow [the constitution reader setup](docs/testing.md#constitution-reader).

@@ -49,3 +49,8 @@ from its worktree. Follow [verification worktree and target
 retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
 Once adopting consumers merge, update the mechanism's row in `docs/governance.md`
 and `docs/provenance.md` in the retro (`CODING_STANDARDS.md`, "Accurate claims").
+
+Before the shared issue closes, open an issue in the tracker of each consumer whose
+adoption is deferred, saying what it owes and what it waits for, and link it from the
+closing comment. Label it `needs-triage`: its `WORK-3` allocation is resolved when
+the owner selects it.
