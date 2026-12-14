@@ -106,8 +106,8 @@ scope_workload() {
   process_workload "$pid"
 }
 
-# Non-cache memory bytes (`memory.current - (file - shmem)`), plus anon and file MiB,
-# for a cgroup v2 scope. In cgroup v2, `file` includes `shmem`, so subtracting only
+# Non-cache memory bytes (`memory.current - (file - shmem)`), plus anon and page-cache
+# MiB, for a cgroup v2 scope. In cgroup v2, `file` includes `shmem`, so subtracting only
 # `file - shmem` excludes reclaimable disk page cache (such as idle `sccache` buffers)
 # while keeping `anon`, `kernel`, `slab`, and `shmem` counted. Falls back to raw
 # `memory.current` when `memory.stat` is unreadable or lacks a `file` entry.
@@ -124,7 +124,7 @@ scope_memory() {
         shmem) shmem=$val ;;
         anon) anon=$val ;;
       esac
-    done < "$scope/memory.stat" 2>/dev/null || true
+    done 2>/dev/null < "$scope/memory.stat" || true
     if ((seen_file)); then
       page_cache=$((file > shmem ? file - shmem : 0))
       non_cache=$((current > page_cache ? current - page_cache : 0))
@@ -136,7 +136,7 @@ scope_memory() {
 }
 
 busy() {
-  local pid kib child scope bytes anon_mib file_mib checkout
+  local pid kib child scope bytes anon_mib page_cache_mib checkout
   holder_scope=
   holder_child=
   # By name: `pgrep -f` would match this script's own command line.
@@ -151,12 +151,12 @@ busy() {
   done
   for scope in "$scopes"/run-*.scope; do
     [[ -r $scope/memory.current ]] || continue
-    read -r bytes anon_mib file_mib < <(scope_memory "$scope") || continue
+    read -r bytes anon_mib page_cache_mib < <(scope_memory "$scope") || continue
     if ((bytes >= scope_threshold_bytes)); then
       if [[ $anon_mib == "?" ]]; then
         holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB scope memory, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
       else
-        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB non-cache scope memory, anon ${anon_mib} MiB, page cache ${file_mib} MiB, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
+        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB non-cache scope memory, anon ${anon_mib} MiB, page cache ${page_cache_mib} MiB, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
       fi
       holder_scope=$scope
       return 0
