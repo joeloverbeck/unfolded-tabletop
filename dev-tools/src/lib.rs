@@ -4,7 +4,7 @@
 //! and the runtime crate does not depend on it.
 //!
 //! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`],
-//! [`window_capture`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
+//! [`source_analysis`], [`window_capture`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
 //! recording commands in a
 //! process of their own, which installs its interrupt handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
@@ -23,10 +23,10 @@ use std::{
 };
 
 pub mod check;
-pub mod helper_reachability;
 pub mod process;
 pub mod reader;
 pub mod shared_pins;
+pub mod source_analysis;
 pub mod window_capture;
 
 #[derive(Parser)]
