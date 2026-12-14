@@ -7,8 +7,7 @@ GitHub Issues and pull requests are this repository's single work-control plane 
 ## Conventions
 
 If sandboxed `gh` cannot connect to GitHub, use an approved network-enabled route
-and reuse it for subsequent authorized GitHub calls in the session; in
-Antigravity's no-network sandbox, run `gh` directly with `BypassSandbox: true`.
+and reuse it for subsequent authorized GitHub calls in the session.
 If a write's outcome is uncertain, read back the affected tracker state before
 retrying.
 

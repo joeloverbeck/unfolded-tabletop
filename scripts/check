@@ -66,6 +66,95 @@ if [[ -n "$example_drift" ]]; then
   printf '%s\n' "$example_drift" >&2
   exit 1
 fi
+# Every integration test under tests/ directly calling UnixListener::bind, a literal host
+# Command::new("..."), ptrace, or "/proc must name that test target in backticks under the
+# matching bullet of docs/testing.md ("What the host needs").
+host_req_drift=$(perl -e '
+  use strict;
+  use warnings;
+  open my $tfh, "<", "docs/testing.md" or die "cannot open docs/testing.md: $!\n";
+  my @bullets;
+  my $in_section = 0;
+  my $cur = "";
+  while (my $line = <$tfh>) {
+    if ($line =~ /^##\s+What the host needs\b/) {
+      $in_section = 1;
+      next;
+    }
+    last if $in_section && $line =~ /^##\s+/;
+    next unless $in_section;
+    if ($line =~ /^- /) {
+      push @bullets, $cur if length $cur;
+      $cur = $line;
+    } elsif (length $cur && $line =~ /^\s+\S/) {
+      $cur .= $line;
+    } elsif (length $cur) {
+      push @bullets, $cur;
+      $cur = "";
+    }
+  }
+  push @bullets, $cur if length $cur;
+  close $tfh or die "cannot close docs/testing.md: $!\n";
+
+  my @entries;
+  for my $b (@bullets) {
+    my ($heading) = $b =~ /^- \*\*(.+?)\*\*/;
+    push @entries, [$heading // "", $b];
+  }
+
+  sub disclosed {
+    my ($needle, $target) = @_;
+    my $quoted = "`$target`";
+    for my $e (@entries) {
+      return 1 if index($e->[0], $needle) >= 0 && index($e->[1], $quoted) >= 0;
+    }
+    return 0;
+  }
+
+  open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+    "--", "tests/*.rs", "tests/**/*.rs", "*/tests/*.rs", "*/tests/**/*.rs", ":!:vendor"
+    or die "git ls-files failed: $!\n";
+  local $/ = "\0";
+  my @files = <$gfh>;
+  close $gfh or die "git ls-files exited with status $?\n";
+
+  my %seen;
+  for my $file (@files) {
+    chomp $file;
+    next unless -f $file;
+    open my $fh, "<", $file or die "cannot open $file: $!\n";
+    local $/;
+    my $code = <$fh>;
+    close $fh or die "cannot close $file: $!\n";
+    # Strip line and block comments while preserving string and char literals.
+    $code =~ s{(b?r(#*)"(?:.*?)"\2|"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])\x27)|/\*.*?\*/|//[^\n]*}{defined $1 ? $1 : " "}gse;
+
+    my $target = $file;
+    if ($target =~ m{^((?:[^/]+/)?tests/[^/]+)/}) {
+      $target = $1;
+    }
+
+    my @reqs;
+    push @reqs, ["Unix-domain sockets", "UnixListener::bind"] if $code =~ /\bUnixListener::bind\b/;
+    push @reqs, ["ptrace", "ptrace"] if $code =~ /\bptrace\s*\(/;
+    push @reqs, ["`/proc`", "/proc"] if $code =~ m{"/proc\b};
+    while ($code =~ /\bCommand::new\s*\(\s*"([^"]+)"\s*,?\s*\)/g) {
+      push @reqs, ["`$1`", "Command::new(\"$1\")"];
+    }
+    for my $r (@reqs) {
+      my ($needle, $label) = @$r;
+      my $key = "$target\t$label";
+      next if $seen{$key}++;
+      if (!disclosed($needle, $target)) {
+        print "$target: uses $label but is not listed under $needle in docs/testing.md\n";
+      }
+    }
+  }
+')
+if [[ -n "$host_req_drift" ]]; then
+  printf '%s\n' "$host_req_drift" >&2
+  exit 1
+fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings

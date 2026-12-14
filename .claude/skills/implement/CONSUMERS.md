@@ -10,15 +10,12 @@ owner rulings. Record the allocations in the work record and ask for any
 required owner decisions together. Read a game's limit issue just before
 recording a ruling there and again afterward to catch concurrent changes.
 
-Open the game's issue before its first commit and cite `For #N` in each
-commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
+Open the game's issue before its first commit and format commit references per
+`docs/agents/consumers.md`. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
 with `CARGO_TARGET_DIR` set to that worktree's own `target` (or outside the
 worktree where a game also sets `CARGO_BUILD_BUILD_DIR`, as noted in its row of
 `docs/agents/consumers.md`). This keeps the owner's checkout and other tasks'
-test executables separate. In Antigravity's no-network, workspace-scoped
-sandbox, run `move-pin` and Git ref or index writes in sibling worktrees
-directly with `BypassSandbox: true`, while keeping local Cargo checks and Git
-reads sandboxed first.
+test executables separate.
 
 For cold builds, memory scopes, `scripts/build-slot`, and detached checks in that worktree, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
 
@@ -48,3 +45,5 @@ After verification and retries finish, report the absolute path and current
 size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
 from its worktree. Follow [verification worktree and target
 retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
+Once adopting consumers merge, update the mechanism's row in `docs/governance.md`
+and `docs/provenance.md` in the retro (`CODING_STANDARDS.md`, "Accurate claims").
