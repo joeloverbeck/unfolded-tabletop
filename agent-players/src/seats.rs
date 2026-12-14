@@ -618,6 +618,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
     /// wait for an accepted submission and the session does not already have an unheld
     /// `decision` of its own to make now, holds the wait; otherwise records `decision` as
     /// told in the immediate answer (when `Some`) and returns `reply` to be answered.
+    #[must_use = "An immediate answer or replaced wait is to be sent"]
     pub fn after_submit(
         &mut self,
         id: &str,
@@ -730,6 +731,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
     /// Hold a plain wait of the session `id`, unless it is [refused](Waiting::Refused).
     /// `pending` is what the game has for the session now. `period` is the one the
     /// session asked for; one beyond what the clock can count is none.
+    #[must_use = "A refused wait or replaced older wait is to be sent"]
     pub fn wait(
         &mut self,
         id: &str,
@@ -757,6 +759,7 @@ impl<S: Clone + PartialEq, C: Clone, R, F> Seats<S, C, R, F> {
 
     /// End the held wait of the session `id`, which is to be answered so. What it would
     /// have told stays to be told.
+    #[must_use = "The ended wait is to be answered"]
     pub fn end_wait(&mut self, id: &str) -> Option<R> {
         Some(self.session_mut(id)?.wait.take()?.reply)
     }

@@ -134,6 +134,7 @@ before running affected checks.
 
 - **Seat host:** pipelined rendering disabled at the seat. Its own admission waits on its render-world pipeline flag.
 - **Verify:** Run `scripts/heavy scripts/check` and retain the log and exit status. CI runs `scripts/check` on every pull request, and `main` requires it.
+- **Delivery native suite:** For a standalone native-changing PR to `main`, run `CUBA_TEST_CARDS="${XDG_DATA_HOME:-$HOME/.local/share}/cuba-libre-unfolded/cards" scripts/native-shards --test-threads=2 --check-live-base` from the worktree (confirm `check live base: true` in its `run.log`) and follow it with `scripts/detached --wait <evidence-dir>`.
 - **Held capture:** run from its checkout, since its art resolves against the working directory: requests `--request '{"op":"settle"}' --request '{"op":"capture","path":"table.png"}'`, game command `target/debug/cuba-libre --cards <cards> --save <fresh path> --agent-seat`. Two starts of the unchanged table were identical.
 - **Hover dwell:** resting on a map space starts its status dwell, and the seat refuses input as busy until it settles. `point` and `settle` before a `drag`, `scroll` or `activate` there.
 - **Kidnap die skip:** the die holds the table unsettled until it lands. While it is in the air, its adapter's `Game::interrupts` lets through an activation of the tray, `kidnap-die`, and Enter or Space naming `kidnap-die` in `"focused"`. All other input is refused as busy. `native_seat_skips_the_die_by_enter_space_or_a_click_on_the_tray` sends each of the three (#77).
@@ -158,7 +159,11 @@ before running affected checks.
   native smoke harness's tests. Move the pins in the root manifest and
   `tools/Cargo.toml` together. For final manifest or pin changes, run
   `scripts/check --delivery --base REV --list` to identify equipped-machine
-  checks. Run those checks and retain their evidence as described in
+  checks, or run the full detached delivery check with
+  `scripts/delivery-detached <fresh-record-dir> --base REV --assets <main-checkout>/local/issue-43/assets`.
+  In a worktree, set both `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` outside
+  the worktree (`docs/agents/scratch-cargo.md`) so `delivery-detached` sees a
+  clean tree. Retain the evidence as described in
   [Baseball's delivery verification guide](https://github.com/joeloverbeck/baseball-highlights-unfolded/blob/main/README.md#repository-checks).
 - **Merge:** with a merge commit after CI passes on the reviewed head; activating its issue authorizes pushing the branch and opening the pull request (its `CLAUDE.md`).
 - **Playback:** its draw and recycle beats and its Press Box transfers play through `card_queue`; the seat reports a transfer in flight as unsettled.

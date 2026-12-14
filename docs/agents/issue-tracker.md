@@ -7,11 +7,15 @@ GitHub Issues and pull requests are this repository's single work-control plane 
 ## Conventions
 
 If sandboxed `gh` cannot connect to GitHub, use an approved network-enabled route
-and reuse it for subsequent authorized GitHub calls in the session. If a write's
-outcome is uncertain, read back the affected tracker state before retrying.
+and reuse it for subsequent authorized GitHub calls in the session. In
+Antigravity's no-network, workspace-scoped sandbox, run `gh`, `move-pin`,
+`systemd-run --user` / `systemctl --user`, and Git ref or index writes in
+sibling worktrees directly with `BypassSandbox: true`; keep local Cargo
+builds/tests and Git reads sandboxed first. If a write's outcome is uncertain,
+read back the affected tracker state before retrying.
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. For multiline Markdown, use the body-file recipe below.
-- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
+- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`. Off a TTY (including redirected output), `gh issue view <number> --comments` prints only comments and outputs 0 bytes when an issue has none; use `--json` for redirected reads.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
