@@ -126,8 +126,8 @@ host_req_drift=$(perl -e '
     local $/;
     my $code = <$fh>;
     close $fh or die "cannot close $file: $!\n";
-    # Strip line and block comments while preserving string literals.
-    $code =~ s{"(?:\\.|[^"\\])*"|/\*.*?\*/|//[^\n]*}{$& =~ /^"/ ? $& : ""}gse;
+    # Strip line and block comments while preserving string and char literals.
+    $code =~ s{(b?r(#*)"(?:.*?)"\2|"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])\x27)|/\*.*?\*/|//[^\n]*}{defined $1 ? $1 : " "}gse;
 
     my $target = $file;
     if ($target =~ m{^((?:[^/]+/)?tests/[^/]+)/}) {
