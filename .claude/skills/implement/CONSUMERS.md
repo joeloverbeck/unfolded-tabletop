@@ -12,8 +12,13 @@ recording a ruling there and again afterward to catch concurrent changes.
 
 Open the game's issue before its first commit and cite `For #N` in each
 commit. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
-with `CARGO_TARGET_DIR` set to that worktree's own `target`. This keeps the
-owner's checkout and other tasks' test executables separate.
+with `CARGO_TARGET_DIR` set to that worktree's own `target` (or outside the
+worktree where a game also sets `CARGO_BUILD_BUILD_DIR`, as noted in its row of
+`docs/agents/consumers.md`). This keeps the owner's checkout and other tasks'
+test executables separate. In Antigravity's no-network, workspace-scoped
+sandbox, run `move-pin` and Git ref or index writes in sibling worktrees
+directly with `BypassSandbox: true`, while keeping local Cargo checks and Git
+reads sandboxed first.
 
 For cold builds, memory scopes, `scripts/build-slot`, and detached checks in that worktree, read [`HEAVY-BUILDS.md`](HEAVY-BUILDS.md).
 
