@@ -1,13 +1,14 @@
 //! The table camera: its motion, and the input it gathers for itself each frame.
 //!
 //! A game adds [`TableCameraPlugin`], inserts an [`Orbit`] at its home [`Framing`],
-//! marks its camera with [`TableCamera`], and writes [`TableFacts`] each frame before
+//! marks its camera with [`TableCamera`] (or leaves it unmarked to map [`Orbit::pose`]
+//! itself after [`TableCameraSystems`]), and writes [`TableFacts`] each frame before
 //! [`TableCameraSystems`]: whether its table blocks the camera, takes the
 //! [`VIEW_KEYS`] or the wheel, and which part of the window shows the scene. The
 //! camera reads the keys, mouse buttons, wheel, primary window and frame time itself,
 //! works out whether the pointer is over a UI node and whether keyboard focus is on a
-//! button, moves, and writes the camera's transform. A UI node marked [`InScene`]
-//! counts as part of the scene. After [`TableCameraSystems`],
+//! button, moves, and writes the transform of each [`TableCamera`]. A UI node marked
+//! [`InScene`] counts as part of the scene. After [`TableCameraSystems`],
 //! [`Navigation`] says whether this frame's input moved it.
 //!
 //! [`Orbit`] owns the orbit, camera-relative WASD pan, wheel normalization, scene-drag
@@ -20,12 +21,10 @@
 //! distance clamp uses [`DISTANCE`] (6 to 90 world units). A game can choose its Home
 //! pitch and manual limits with [`Orbit::with_navigation`]. Yaw is unrestricted by
 //! default. Use [`Orbit::with_yaw_limits`] to confine it to a sector that contains
-//! Home. Wheel distance scales by
+//! Home, and [`Orbit::without_pan`] to hold WASD pan off while keeping view keys,
+//! scene drags and the wheel active. Wheel distance scales by
 //! 0.95 per line. Follow interpolation runs after the distance clamp, and a framing
 //! or a follow target may be outside the manual distance range.
-//!
-//! [`Orbit::step`] with [`FrameInput`] and [`Capture`] is the motion alone, without
-//! gathering. It is kept while games move to [`TableCameraPlugin`].
 //!
 //! `tests/seat.rs` drives a seated table's camera through Bevy's own input messages: a
 //! right `drag` from the scene orbits it, and a `scroll` on the scene zooms it, while
@@ -240,8 +239,9 @@ pub struct TableCameraSystems;
 /// Bevy's `Time` unless the game keeps a clock of its own.
 ///
 /// It initializes [`TableFacts`] and [`Navigation`]. The game inserts the [`Orbit`]
-/// and marks its camera with [`TableCamera`]. Without a single primary window the
-/// systems do nothing.
+/// and marks each camera the plugin should position with [`TableCamera`]; without one,
+/// the plugin still moves [`Orbit`] and writes [`Navigation`]. Without a single
+/// primary window the systems do nothing.
 pub struct TableCameraPlugin<Clock = ()>(PhantomData<fn() -> Clock>);
 
 impl<Clock> Default for TableCameraPlugin<Clock> {
@@ -334,26 +334,6 @@ fn drive<Clock: Default + Send + Sync + 'static>(
     };
 }
 
-/// Facts supplied by the adapter's existing UI/picking systems.
-#[derive(Clone, Copy, Default)]
-pub struct Capture {
-    pub pointer_blocked: bool,
-    pub over_ui: bool,
-    pub keyboard: bool,
-    /// WASD capture when it differs from other camera keys; otherwise inherit keyboard capture.
-    pub pan: Option<bool>,
-    pub wheel: bool,
-}
-
-pub struct FrameInput<'a> {
-    pub keys: &'a ButtonInput<KeyCode>,
-    pub buttons: &'a ButtonInput<MouseButton>,
-    pub window: &'a Window,
-    pub scroll_y: f32,
-    pub dt: f32,
-    pub capture: Capture,
-}
-
 pub struct CameraStep {
     pub transform: Transform,
     pub manual_navigation: bool,
@@ -400,6 +380,7 @@ pub struct Orbit {
     pitch_limits: RangeInclusive<f32>,
     distance_limits: Option<RangeInclusive<f32>>,
     yaw_limits: Option<RangeInclusive<f32>>,
+    pan_enabled: bool,
     pose: Pose,
     desired_target: Vec3,
     desired_distance: f32,
@@ -418,6 +399,7 @@ impl Orbit {
             pitch_limits: PITCH,
             distance_limits: None,
             yaw_limits: None,
+            pan_enabled: true,
             pose,
             desired_target: pose.target,
             desired_distance: pose.distance,
@@ -469,6 +451,13 @@ impl Orbit {
         self.pose.yaw = self.pose.yaw.clamp(*yaw.start(), *yaw.end());
         self.yaw_limits = Some(yaw);
         Ok(self)
+    }
+
+    /// Hold WASD pan off, keeping the camera's target on the game's framings while
+    /// view keys, scene drags and the wheel still move it.
+    pub fn without_pan(mut self) -> Self {
+        self.pan_enabled = false;
+        self
     }
 
     pub fn with_home(mut self, framing: impl Into<Framing>) -> Self {
@@ -534,35 +523,15 @@ impl Orbit {
 
     /// One frame of the table camera: what [`TableCameraPlugin`] does with the input
     /// it gathers. A pointer outside the scene counts as over UI, and WASD pan stops
-    /// only when the table blocks the camera.
+    /// when the table blocks the camera or [`Orbit::without_pan`] holds it off.
     pub fn drive(&mut self, input: Input<'_>, table: &TableFacts) -> CameraStep {
-        let outside_scene = input
-            .window
-            .cursor_position()
-            .is_some_and(|position| !table.scene.holds(position));
-        let over_ui = input.pointer_over_ui || outside_scene;
-        self.step(FrameInput {
-            keys: input.keys,
-            buttons: input.buttons,
-            window: input.window,
-            scroll_y: input.wheel_lines,
-            dt: input.dt,
-            capture: Capture {
-                pointer_blocked: table.blocks_camera,
-                over_ui,
-                keyboard: table.blocks_camera || table.takes_view_keys || input.focus_on_button,
-                pan: Some(table.blocks_camera),
-                wheel: table.blocks_camera || table.takes_wheel || over_ui,
-            },
-        })
-    }
-
-    pub fn step(&mut self, input: FrameInput<'_>) -> CameraStep {
         let distance_limits = self.distance_limits.as_ref().unwrap_or(&DISTANCE);
         let (nearest, farthest) = (*distance_limits.start(), *distance_limits.end());
-        let pointer_enabled = input.window.focused && !input.capture.pointer_blocked;
+        let pointer_enabled = input.window.focused && !table.blocks_camera;
         let cursor = input.window.cursor_position();
-        let scene_pointer = pointer_enabled && cursor.is_some() && !input.capture.over_ui;
+        let outside_scene = cursor.is_some_and(|position| !table.scene.holds(position));
+        let over_ui = input.pointer_over_ui || outside_scene;
+        let scene_pointer = pointer_enabled && cursor.is_some() && !over_ui;
         // Logical window positions are the only motion source: raw device motion
         // must never be added to this displacement, including on high-DPI displays.
         let motion = match cursor {
@@ -589,14 +558,16 @@ impl Orbit {
             self.pose.yaw -= motion.x * 0.006;
             self.pose.pitch += motion.y * 0.004;
         }
-        if scene_pointer && !input.capture.wheel && input.scroll_y != 0.0 {
+        if scene_pointer && !table.takes_wheel && input.wheel_lines != 0.0 {
             // Equal opposite scrolls undo each other away from the limits. A fixed
             // proportion traverses the overview quickly while preserving close control.
             self.pose.distance =
-                (self.pose.distance * 0.95_f32.powf(input.scroll_y)).clamp(nearest, farthest);
+                (self.pose.distance * 0.95_f32.powf(input.wheel_lines)).clamp(nearest, farthest);
             changed = true;
         }
-        if input.window.focused && !input.capture.keyboard {
+        let view_keys_blocked =
+            table.blocks_camera || table.takes_view_keys || input.focus_on_button;
+        if input.window.focused && !view_keys_blocked {
             for (key, yaw, pitch, zoom) in [
                 (KeyCode::ArrowLeft, 1.0, 0.0, 0.0),
                 (KeyCode::ArrowRight, -1.0, 0.0, 0.0),
@@ -627,7 +598,7 @@ impl Orbit {
         if let Some(yaw) = &self.yaw_limits {
             self.pose.yaw = self.pose.yaw.clamp(*yaw.start(), *yaw.end());
         }
-        if input.window.focused && !input.capture.pan.unwrap_or(input.capture.keyboard) {
+        if self.pan_enabled && input.window.focused && !table.blocks_camera {
             let delta = pan_delta(input.keys, self.pose.yaw, input.dt, self.pose.distance);
             if delta != Vec3::ZERO {
                 self.pose.target += delta;
