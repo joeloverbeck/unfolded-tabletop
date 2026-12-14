@@ -9,10 +9,8 @@ current work. Preserve consumer rules, layout, asset policy and native-operation
 policy in their repositories.
 
 This repository adopts `docs/principles/principles-for-repos.md`, revision
-2026-11-15.1, with the modules named in its agent bootstrap below. The accepted
-two-consumer EVID-6 specialization, the 2026-11-11 waiver that admits `mudsong` as
-a third consumer, and the 2026-11-14 Cuba Libre extension are recorded in
-`docs/governance.md`.
+2026-11-15.1, with the modules named in its agent bootstrap below. Active
+`EVID-6` specializations and waivers are recorded in `docs/governance.md`.
 <!-- BEGIN PRINCIPLES-FOR-REPOS BOOTSTRAP 2026-11-15.1 -->
 ## Repository constitution
 
@@ -62,7 +60,7 @@ If required text cannot be located or read, substantive work is unauthorized. Pr
 
 ### Issue tracker
 
-Issues live in this repo's GitHub Issues, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before any `gh` read, multiline body, source-link citation, or issue close.
 
 ### Triage labels
 
@@ -82,21 +80,5 @@ Jon's standing choice for `/code-review` in Claude Code (2026-12-13): both revie
 
 Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
 It prints this checkout's constitution revision and the exact text of each named
-rule.
-
-Install the reader if needed and ensure Cargo's bin directory is on `PATH`.
-
-```sh
-cargo install --locked --git https://github.com/joeloverbeck/principles-for-repos --rev e4cef7189772c23875839ed5a0b5e436a73e7f80 --bin rule
-```
-
-For an existing installation, `command -v rule` shows the executable selected by
-the shell. For a Cargo install, find the source revision under `reading-checker`
-in `cargo install --list`, adding `--root <install-root>` for a custom root.
-For byte-for-byte evidence, install the pin above with
-`--root <temporary-directory>` and invoke that directory's `bin/rule` directly.
-
-If `rule` is unavailable, read the constitution revision line in
-`docs/principles/principles-for-repos.md`. Find each `### ID — Title` heading in
-that file or an adopted module in `docs/principles/` and read through the line
-before the next Markdown heading.
+rule. If `rule` is unavailable or needs revision verification, follow
+[the constitution reader setup](docs/testing.md#constitution-reader).

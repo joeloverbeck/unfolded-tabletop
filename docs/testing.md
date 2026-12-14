@@ -2,7 +2,7 @@
 
 Run `scripts/check` from a clean clone before publication. CI runs the same entry point on Ubuntu, without game assets or a desktop. A focused command is only partial evidence. Cargo applies a positional test-name filter to every named target and exits `0` when all tests are filtered out, so run `--lib <mod>::` and `--test <bin>` as separate commands rather than combining them.
 
-`scripts/check` runs, in order: formatting; `scripts/check-docs`, which fails if a relative link or heading anchor in the repository's own Markdown, tracked or untracked but not ignored, does not resolve (it fetches no remote link, and skips `vendor/`, the verbatim constitution under `docs/principles/` and the `AGENTS.md` symlink); a search that fails if code in `src` or `seat-client/src` spells a seat status as a string literal (tests keep the spelling as the wire's oracle); a search that fails if a `#[deprecated]` outside `vendor/` has no note saying `removed in #N`; strict Clippy on the workspace and on `unfolded-tabletop` with `render` and with `seat`; a check that no workspace member other than `unfolded-tabletop` reaches Bevy and that `unfolded-random` has no dependency, with each Bevy-free package linted alone, since a workspace build can supply a dependency feature that a consumer depending on that package alone would lack; rustdoc for the workspace and for `unfolded-tabletop` with `seat`, with warnings denied, so every doc link resolves; the workspace's tests and `unfolded-tabletop`'s with `render` and with `seat`; and the `vulkan::upload_memory` regression tests of `vendor/wgpu-hal`, from its own manifest and tracked lockfile.
+`scripts/check` runs, in order: formatting; `scripts/check-docs`, which fails if a relative link or heading anchor in the repository's own Markdown, tracked or untracked but not ignored, does not resolve (it fetches no remote link, and skips `vendor/`, the verbatim constitution under `docs/principles/` and the `AGENTS.md` symlink); a search that fails if code in `src` or `seat-client/src` spells a seat status as a string literal (tests keep the spelling as the wire's oracle); a search that fails if a `#[deprecated]` outside `vendor/` has no note saying `removed in #N`; a check that any example with a `[dependencies]` TOML snippet declares every crate it imports; a check that every test directly calling `UnixListener::bind`, a literal `Command::new("...")`, `ptrace`, or `"/proc` is named under the matching requirement bullet in this file; strict Clippy on the workspace and on `unfolded-tabletop` with `render` and with `seat`; a check that no workspace member other than `unfolded-tabletop` reaches Bevy and that `unfolded-random` has no dependency, with each Bevy-free package linted alone, since a workspace build can supply a dependency feature that a consumer depending on that package alone would lack; rustdoc for the workspace and for `unfolded-tabletop` with `seat`, with warnings denied, so every doc link resolves; the workspace's tests and `unfolded-tabletop`'s with `render` and with `seat`; and the `vulkan::upload_memory` regression tests of `vendor/wgpu-hal`, from its own manifest and tracked lockfile.
 
 These checks do not replace any consumer's own: assets, GPU, native acceptance, a real render through the seat, and saved-game continuity stay with each consumer (`docs/agents/consumers.md`).
 
@@ -135,7 +135,7 @@ Rustup selects the compiler and components in `rust-toolchain.toml`, and the com
 - **Directory permissions that hold.** `agent-transport/tests/socket.rs` claims a socket in a directory its owner may write and search but not read, and expects opening that directory to be refused. Run the tests as an ordinary user: root, or a process with `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`, as some containers grant, fails that case. GitHub's Ubuntu runners run as an ordinary user.
 - **Unix-domain sockets** under the system's temporary directory, whose path must leave each socket within 107 bytes: `tests/seat.rs`, `tests/seat_start.rs`, `tests/agent_transport.rs`, `agent-transport/tests/transport.rs`, `agent-transport/tests/socket.rs`, `agent-players/tests/client.rs`, `agent-players/tests/transport.rs`, `agent-players/tests/waking.rs`, `seat-client/tests/seat_client.rs`, `seat-client/tests/hosting.rs` and `seat-client/tests/held_start.rs` listen on them. `waking.rs` and `held_start.rs` also start child processes, and `waking.rs` runs its own from a copy in that directory, which must let it run programs. `agent-players/tests/folder.rs` and `waking.rs` also need that directory's path to hold only ASCII letters, digits, `/`, `.`, `_` and `-`.
 - **`git`**: `dev-tools/tests/cli` needs it to build a repository for the recorder's source fingerprints, `dev-tools/tests/source_analysis.rs` to test `GitSources` against a real repository, `seat-client/tests/held_start.rs` to build a repository for `--clean`, and `dev-tools/tests/move_pin.rs` to build the checkouts whose pins it moves.
-- **Linux's `/proc`, `sh` and `sleep`**: `dev-tools/tests/process.rs` starts its children with `sh` and `sleep`, and the process support it tests reads `/proc`. `seat-client/tests/stdio.rs` spawns stand-in child processes from its own test executable and reads `/proc` to distinguish a reparented zombie grandchild after process-group cleanup.
+- **Linux's `/proc`, `sh` and `sleep`**: `dev-tools/tests/process.rs` starts its children with `sh` and `sleep`, and the process support it tests reads `/proc`. `dev-tools/tests/cli` checks `/proc/meminfo` and `/proc/stat` in recorded resource samples and reads `/proc/<pid>/stat` to check spawned children. `seat-client/tests/stdio.rs` spawns stand-in child processes from its own test executable and reads `/proc` to distinguish a reparented zombie grandchild after process-group cleanup.
 - **`sha256sum`**: `seat-client/tests/held_start.rs` checks the executable's digest in a record against coreutils' own.
 - **Linux file leases** on the temporary filesystem: `seat-client/tests/held_start.rs` exercises the recorder's wait for the detached seat to close its stderr log.
 - **Linux staging fixtures**: `dev-tools/tests/copy_verified.rs` needs FIFO creation in the temporary directory. `dev-tools/tests/copy_verified_limit.rs` needs to execute its own test binary as a child and set that child's `RLIMIT_FSIZE`.
@@ -143,3 +143,22 @@ Rustup selects the compiler and components in `rust-toolchain.toml`, and the com
 `tests/seat.rs` takes about 30 seconds: one case waits out the capture limit for pipelines that are never ready.
 
 A test that forks, traces or waits on a child has a test executable of its own (`CODING_STANDARDS.md`, "Isolated process tests"); several are their own harness, so they print their own `ok` lines.
+
+## Constitution reader
+
+Install `rule` if needed and ensure Cargo's bin directory is on `PATH`.
+
+```sh
+cargo install --locked --git https://github.com/joeloverbeck/principles-for-repos --rev e4cef7189772c23875839ed5a0b5e436a73e7f80 --bin rule
+```
+
+For an existing installation, `command -v rule` shows the executable selected by
+the shell. For a Cargo install, find the source revision under `reading-checker`
+in `cargo install --list`, adding `--root <install-root>` for a custom root.
+For byte-for-byte evidence, install the pin above with
+`--root <temporary-directory>` and invoke that directory's `bin/rule` directly.
+
+If `rule` is unavailable, read the constitution revision line in
+`docs/principles/principles-for-repos.md`. Find each `### ID — Title` heading in
+that file or an adopted module in `docs/principles/` and read through the line
+before the next Markdown heading.

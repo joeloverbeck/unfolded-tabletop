@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Implement the work described by the user in the spec or tickets.
 
-If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
+If the user passes a ticket reference, read [`docs/agents/issue-tracker.md`](../../../docs/agents/issue-tracker.md), fetch the issue, and state its title before starting. If the reference is ambiguous, ask.
 
 Before activating the work, read the activation rules (`PURP-3`, `WORK-1`,
 `WORK-2`, `WORK-3`, `WORK-5`, `EVID-5`, `OPS-1`, `OPS-4`, `AGENT-5`) with

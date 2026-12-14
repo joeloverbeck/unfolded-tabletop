@@ -6,7 +6,7 @@ What each game needs from work that changes it: how it renders at the seat, how 
 
 To find the consumers' use of an item here, run `scripts/consumers-grep '<regex>'` (`--help`). It reads each consumer's checkout beside this one at its `origin/main` and prints a count for each, the matching lines with `--lines`, or the files with `--files`. A search of a working tree instead reads whatever branch is checked out, and the build output, evidence snapshots and stale worktrees under `target`, `local` and `.claude`.
 
-Commit messages and pull requests in a game say `For #N`. Closing an issue is the owner's acceptance, so leave closing keywords out. Each game deletes a branch on GitHub when its pull request merges.
+Put `For #N.` on its own line in commit messages and pull requests in a game (Cuba Libre's commit hook requires `For #N` or `Part of #N` at the start of a line). Closing an issue is the owner's acceptance, so leave closing keywords out. Each game deletes a branch on GitHub when its pull request merges.
 
 **Changing shared text.** For each sentence a change rewords, search every game's main for its first three words and its last three words (`scripts/consumers-grep --fixed --lines '<words>'`), since a test may read either end. A changed error type changes text too where a game prints its `Debug`: search for `fn main() -> ` returning a `Result`, whose error Rust prints as `Debug`. Name each match in the pull request.
 
@@ -133,7 +133,7 @@ before running affected checks.
 ## Cuba Libre Unfolded
 
 - **Seat host:** pipelined rendering disabled at the seat. Its own admission waits on its render-world pipeline flag.
-- **Verify:** Run `scripts/heavy scripts/check` and retain the log and exit status. CI runs `scripts/check` on every pull request, and `main` requires it.
+- **Verify:** From a clean candidate checkout, prefer `scripts/detached --setenv="CARGO_TARGET_DIR=$CARGO_TARGET_DIR" scripts/check` followed by `scripts/detached --wait <run-dir>`, which reports the granted memory allowance and any competing build at admission (`docs/agents/parallel-work.md`). When running `scripts/heavy scripts/check` in the foreground, wrap it in `timeout 900` and inspect the scope-allowance line at the top of its log (Cuba Libre's `integration` binary stalls in the `6G/7G` scope). CI runs `scripts/check` on every pull request, and `main` requires it.
 - **Delivery native suite:** For a standalone native-changing PR to `main`, run `CUBA_TEST_CARDS="${XDG_DATA_HOME:-$HOME/.local/share}/cuba-libre-unfolded/cards" scripts/native-shards --test-threads=2 --check-live-base` from the worktree (confirm `check live base: true` in its `run.log`) and follow it with `scripts/detached --wait <evidence-dir>`.
 - **Held capture:** run from its checkout, since its art resolves against the working directory: requests `--request '{"op":"settle"}' --request '{"op":"capture","path":"table.png"}'`, game command `target/debug/cuba-libre --cards <cards> --save <fresh path> --agent-seat`. Two starts of the unchanged table were identical.
 - **Hover dwell:** resting on a map space starts its status dwell, and the seat refuses input as busy until it settles. `point` and `settle` before a `drag`, `scroll` or `activate` there.

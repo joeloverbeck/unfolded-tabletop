@@ -66,6 +66,79 @@ if [[ -n "$example_drift" ]]; then
   printf '%s\n' "$example_drift" >&2
   exit 1
 fi
+# Every test directly calling UnixListener::bind, a literal host Command::new("..."),
+# ptrace, or "/proc must name that test target in the matching bullet of docs/testing.md.
+host_req_drift=$(perl -e '
+  use strict;
+  use warnings;
+  open my $tfh, "<", "docs/testing.md" or die "cannot open docs/testing.md: $!\n";
+  my @bullets;
+  my $cur = "";
+  while (my $line = <$tfh>) {
+    if ($line =~ /^- /) {
+      push @bullets, $cur if length $cur;
+      $cur = $line;
+    } elsif (length $cur && $line =~ /^\s+\S/) {
+      $cur .= $line;
+    } elsif (length $cur) {
+      push @bullets, $cur;
+      $cur = "";
+    }
+  }
+  push @bullets, $cur if length $cur;
+  close $tfh;
+
+  sub disclosed {
+    my ($needle, $target) = @_;
+    for my $b (@bullets) {
+      return 1 if index($b, $needle) >= 0 && index($b, $target) >= 0;
+    }
+    return 0;
+  }
+
+  open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+    "--", "tests/*.rs", "tests/**/*.rs", "*/tests/*.rs", "*/tests/**/*.rs", ":!:vendor"
+    or die "git ls-files failed: $!\n";
+  local $/ = "\0";
+  my @files = <$gfh>;
+  close $gfh;
+
+  my %seen;
+  for my $file (@files) {
+    chomp $file;
+    next unless -f $file;
+    open my $fh, "<", $file or next;
+    local $/;
+    my $code = <$fh>;
+    close $fh;
+    $code =~ s{^\s*//.*$}{}mg;
+
+    my $target = $file;
+    if ($target =~ m{^((?:[^/]+/)?tests/[^/]+)/}) {
+      $target = $1;
+    }
+
+    my @reqs;
+    push @reqs, ["Unix-domain sockets", "UnixListener::bind"] if $code =~ /\bUnixListener::bind\b/;
+    push @reqs, ["ptrace", "ptrace"] if $code =~ /\bptrace\s*\(/;
+    push @reqs, ["`/proc`", "/proc"] if $code =~ m{"/proc\b};
+    while ($code =~ /\bCommand::new\s*\(\s*"([^"]+)"\s*\)/g) {
+      push @reqs, ["`$1`", "Command::new(\"$1\")"];
+    }
+    for my $r (@reqs) {
+      my ($needle, $label) = @$r;
+      my $key = "$target\t$label";
+      next if $seen{$key}++;
+      if (!disclosed($needle, $target)) {
+        print "$target: uses $label but is not listed under $needle in docs/testing.md\n";
+      }
+    }
+  }
+')
+if [[ -n "$host_req_drift" ]]; then
+  printf '%s\n' "$host_req_drift" >&2
+  exit 1
+fi
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings
