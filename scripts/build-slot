@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Wait for this machine's build slot: for 30 seconds, no `cargo` process whose tree
 # (cargo, rustc, linkers, test executables) holds 512 MB or more, and no check's scope
-# (`run-*.scope`) holding 2 GB or more. A build, its linkers and its GPU tests can
+# (`run-*.scope`) holding 2 GB or more of non-cache memory (`memory.current` minus
+# reclaimable filesystem page cache `file - shmem`, falling back to `memory.current`
+# when `memory.stat` is unreadable). A build, its linkers and its GPU tests can
 # exhaust a session's memory scope. A run of small builds, such as one short non-Bevy test
 # after another, holds less and does not hold the slot (#83 retro). Run it before
 # each heavy command: `scripts/build-slot -- <command>`. It reports queue and command
@@ -104,8 +106,37 @@ scope_workload() {
   process_workload "$pid"
 }
 
+# Non-cache memory bytes (`memory.current - (file - shmem)`), plus anon and page-cache
+# MiB, for a cgroup v2 scope. In cgroup v2, `file` includes `shmem`, so subtracting only
+# `file - shmem` excludes reclaimable disk page cache (such as idle `sccache` buffers)
+# while keeping `anon`, `kernel`, `slab`, and `shmem` counted. Falls back to raw
+# `memory.current` when `memory.stat` is unreadable or lacks a `file` entry.
+scope_memory() {
+  local scope=$1 current file=0 shmem=0 anon=0 seen_file=0 page_cache non_cache key val
+  read -r current 2>/dev/null < "$scope/memory.current" || return 1
+  if [[ -r $scope/memory.stat ]]; then
+    while read -r key val _; do
+      case $key in
+        file)
+          file=$val
+          seen_file=1
+          ;;
+        shmem) shmem=$val ;;
+        anon) anon=$val ;;
+      esac
+    done 2>/dev/null < "$scope/memory.stat" || true
+    if ((seen_file)); then
+      page_cache=$((file > shmem ? file - shmem : 0))
+      non_cache=$((current > page_cache ? current - page_cache : 0))
+      printf '%s %s %s\n' "$non_cache" "$((anon / 1024 ** 2))" "$((page_cache / 1024 ** 2))"
+      return 0
+    fi
+  fi
+  printf '%s ? ?\n' "$current"
+}
+
 busy() {
-  local pid kib child scope bytes checkout
+  local pid kib child scope bytes anon_mib page_cache_mib checkout
   holder_scope=
   holder_child=
   # By name: `pgrep -f` would match this script's own command line.
@@ -120,9 +151,13 @@ busy() {
   done
   for scope in "$scopes"/run-*.scope; do
     [[ -r $scope/memory.current ]] || continue
-    read -r bytes 2>/dev/null < "$scope/memory.current" || continue
+    read -r bytes anon_mib page_cache_mib < <(scope_memory "$scope") || continue
     if ((bytes >= scope_threshold_bytes)); then
-      holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB scope memory, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
+      if [[ $anon_mib == "?" ]]; then
+        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB scope memory, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
+      else
+        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB non-cache scope memory, anon ${anon_mib} MiB, page cache ${page_cache_mib} MiB, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
+      fi
       holder_scope=$scope
       return 0
     fi

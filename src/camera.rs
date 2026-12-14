@@ -195,8 +195,9 @@ impl Scene {
     }
 }
 
-/// What the game says of its table this frame. Write it before [`TableCameraSystems`];
-/// the camera reads whatever was last written.
+/// What the game says of its table this frame. Write it before [`TableCameraSystems`]
+/// and after every `Update` system that mutates the state those facts read; the
+/// camera reads whatever was last written.
 ///
 /// The camera adds what it finds itself: the pointer over a UI node counts as outside
 /// the scene unless the node is [`InScene`], and keyboard focus on a button takes the

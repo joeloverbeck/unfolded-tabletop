@@ -33,7 +33,9 @@ From the tested checkout, set `recorder` to the absolute path of the built
 `unfolded-dev-tools` executable and `shared_checkout` to the absolute path of
 the producer checkout. Set `CARGO_TARGET_DIR` to the absolute private target
 path and choose a fresh service name `unit` and absolute record path
-`record_dir`.
+`record_dir`. When expanding `--setenv="PATH=..."` literally instead of passing
+`$PATH`, preserve the caller's full `PATH` (including `~/.local/bin` alongside
+`~/.cargo/bin` where `Xvfb` or `xvfb-run` are user-installed).
 
 ```bash
 systemd-run --user --collect --property=Type=exec --expand-environment=no \
