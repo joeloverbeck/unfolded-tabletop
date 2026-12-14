@@ -7,8 +7,9 @@ When work spans repositories, read every affected game's row in
 Before opening a consumer issue, creating a worktree or queuing a build,
 resolve `WORK-3` for every affected game from its constitution and current
 owner rulings. Record the allocations in the work record and ask for any
-required owner decisions together. Read a game's limit issue just before
-recording a ruling there and again afterward to catch concurrent changes.
+required owner decisions together. Read a game's limit issue tail with
+`gh issue view <n> --repo <owner>/<repo> --json comments --jq '.comments[-3:] | .[] | {url, createdAt, body}'`
+just before recording a ruling there and again afterward to catch concurrent changes.
 
 Open the game's issue before its first commit and format commit references per
 `docs/agents/consumers.md`. Work in a worktree of its `origin/main` under `~/.cache/agent-tmp/`
