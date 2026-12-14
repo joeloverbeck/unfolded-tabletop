@@ -91,7 +91,7 @@ Each row records its reading at the date it gives. For which consumers call a me
 | `random::fresh_seed` | Two-consumer specialization | #21 |
 | `seat::ui_target` | Two-consumer specialization | #15 |
 | `unfolded-dev-tools` | Two-consumer specialization; `compare-captures` does not widen it, since Cuba Libre and mudsong run it from a checkout of this repository and neither pins nor depends on it | #27, #52 |
-| `helper_reachability` | Baseball Highlights extension for changed-test selection in Cuba Libre and Baseball Highlights | #151 |
+| `unfolded_dev_tools::source_analysis` | Baseball Highlights extension for changed-test selection in Cuba Libre and Baseball Highlights; replaced `helper_reachability` by absorbing the shared Rust module-tree walking, base diffing, `Sources`/`GitSources`, and non-`#[cfg(test)]` module diffing while keeping each game's target discovery, selection order, wording, accounting, and delivery verdict local | #151, #180 |
 | `unfolded_dev_tools::copy_verified` | Baseball Highlights extension for native executable retention in Arkham and Baseball Highlights | #152 |
 | `unfolded_dev_tools::window_capture::geometry` | Baseball Highlights extension for the real X11 client bounds read by Arkham's native capture and session and by Baseball Highlights' native harness and Start Game report | #153 |
 | `drawable_text` | Baseball Highlights extension for normalizing externally authored UTF-8 talk text to printable ASCII for Bevy's built-in default typeface in Arkham Unfolded's table talk and Baseball Highlights' Combined Press Box | [Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264) |
