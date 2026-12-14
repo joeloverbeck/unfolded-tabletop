@@ -7,12 +7,10 @@ GitHub Issues and pull requests are this repository's single work-control plane 
 ## Conventions
 
 If sandboxed `gh` cannot connect to GitHub, use an approved network-enabled route
-and reuse it for subsequent authorized GitHub calls in the session. In
-Antigravity's no-network, workspace-scoped sandbox, run `gh`, `move-pin`,
-`systemd-run --user` / `systemctl --user`, and Git ref or index writes in
-sibling worktrees directly with `BypassSandbox: true`; keep local Cargo
-builds/tests and Git reads sandboxed first. If a write's outcome is uncertain,
-read back the affected tracker state before retrying.
+and reuse it for subsequent authorized GitHub calls in the session; in
+Antigravity's no-network sandbox, run `gh` directly with `BypassSandbox: true`.
+If a write's outcome is uncertain, read back the affected tracker state before
+retrying.
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. For multiline Markdown, use the body-file recipe below.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`. Off a TTY (including redirected output), `gh issue view <number> --comments` prints only comments and outputs 0 bytes when an issue has none; use `--json` for redirected reads.

@@ -162,8 +162,10 @@ before running affected checks.
   checks, or run the full detached delivery check with
   `scripts/delivery-detached <fresh-record-dir> --base REV --assets <main-checkout>/local/issue-43/assets`.
   In a worktree, set both `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` outside
-  the worktree (`docs/agents/scratch-cargo.md`) so `delivery-detached` sees a
-  clean tree. Retain the evidence as described in
+  the worktree (its `docs/agents/scratch-cargo.md` isolates scratch builds from
+  the owning checkout, and an unignored build directory inside the worktree
+  fails `delivery-detached`'s clean-tree check). Retain the evidence as
+  described in
   [Baseball's delivery verification guide](https://github.com/joeloverbeck/baseball-highlights-unfolded/blob/main/README.md#repository-checks).
 - **Merge:** with a merge commit after CI passes on the reviewed head; activating its issue authorizes pushing the branch and opening the pull request (its `CLAUDE.md`).
 - **Playback:** its draw and recycle beats and its Press Box transfers play through `card_queue`; the seat reports a transfer in flight as unsettled.
