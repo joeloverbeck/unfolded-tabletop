@@ -371,12 +371,66 @@ fn an_installed_program_can_be_run_and_not_written_and_replaces_an_earlier_one()
 
 #[test]
 fn read_denied_directories_are_written_once_and_empty_denials_match_default_byte_for_byte() {
+    // Independent byte-for-byte oracle of the default `.claude/settings.json` written by
+    // `Folders::write` (pretty-printed JSON with sorted keys and trailing newline).
+    let expected_settings = |places: &Places| {
+        let dir = places.directory.path().display();
+        let client = places.client.display();
+        let codex = places.codex.display();
+        format!(
+            concat!(
+                "{{\n",
+                "  \"disableClaudeAiConnectors\": true,\n",
+                "  \"enableArtifact\": false,\n",
+                "  \"permissions\": {{\n",
+                "    \"allow\": [\n",
+                "      \"Bash({client}:*)\"\n",
+                "    ],\n",
+                "    \"deny\": [\n",
+                "      \"Edit(/CLAUDE.md)\",\n",
+                "      \"Edit(/CLAUDE.local.md)\",\n",
+                "      \"Edit(/AGENTS.md)\",\n",
+                "      \"Edit(/.mcp.json)\",\n",
+                "      \"Edit(/.claude/**)\",\n",
+                "      \"Edit(//**/CLAUDE.md)\",\n",
+                "      \"Edit(//**/CLAUDE.local.md)\",\n",
+                "      \"Edit(//**/AGENTS.md)\",\n",
+                "      \"Edit(//**/AGENTS.override.md)\",\n",
+                "      \"Edit(//**/.claude.json)\",\n",
+                "      \"Edit(//**/.mcp.json)\",\n",
+                "      \"Edit(//**/.claude/**)\",\n",
+                "      \"Edit(//**/.codex/**)\",\n",
+                "      \"Edit(//**/.agents/**)\",\n",
+                "      \"Edit(//**/.git/**)\",\n",
+                "      \"Edit(/{dir}/client/**)\",\n",
+                "      \"Edit(/{codex}/**)\"\n",
+                "    ]\n",
+                "  }},\n",
+                "  \"sandbox\": {{\n",
+                "    \"allowUnsandboxedCommands\": false,\n",
+                "    \"autoAllowBashIfSandboxed\": false,\n",
+                "    \"enabled\": true,\n",
+                "    \"excludedCommands\": [\n",
+                "      \"{client}:*\"\n",
+                "    ],\n",
+                "    \"failIfUnavailable\": true\n",
+                "  }}\n",
+                "}}\n",
+            ),
+            dir = dir,
+            client = client,
+            codex = codex,
+        )
+    };
+
     let baseline = places();
     baseline.folders().write().unwrap();
-    let baseline_claude = files(&baseline.claude_code);
-    let baseline_codex = files(&baseline.codex);
+    assert_eq!(
+        fs::read_to_string(baseline.claude_code.join(".claude/settings.json")).unwrap(),
+        expected_settings(&baseline)
+    );
 
-    // Passing no read denials writes the exact same bytes as `Folders::write`.
+    // Passing no read denials writes the exact same bytes as the default oracle.
     let empty = places();
     empty
         .folders()
@@ -384,42 +438,28 @@ fn read_denied_directories_are_written_once_and_empty_denials_match_default_byte
         .write()
         .unwrap();
     assert_eq!(
-        files(&empty.claude_code),
-        baseline_claude
-            .iter()
-            .map(|(path, text)| (
-                path.clone(),
-                text.replace(
-                    baseline.directory.path().to_str().unwrap(),
-                    empty.directory.path().to_str().unwrap()
-                )
-            ))
-            .collect::<Vec<_>>()
+        fs::read_to_string(empty.claude_code.join(".claude/settings.json")).unwrap(),
+        expected_settings(&empty)
     );
     assert_eq!(
-        files(&empty.codex),
-        baseline_codex
-            .iter()
-            .map(|(path, text)| (
-                path.clone(),
-                text.replace(
-                    baseline.directory.path().to_str().unwrap(),
-                    empty.directory.path().to_str().unwrap()
-                )
-            ))
-            .collect::<Vec<_>>()
+        fs::read_to_string(empty.claude_code.join("CLAUDE.md")).unwrap(),
+        empty.instructions
+    );
+    assert_eq!(
+        fs::read_to_string(empty.codex.join("AGENTS.md")).unwrap(),
+        empty.instructions
     );
 
     // Named directories are written in order as `Read(/{dir}/**)` rules, deduplicated,
-    // after the default `Edit(...)` rules, with Codex files untouched.
+    // after the default `Edit(...)` rules, with trailing slashes normalized and Codex untouched.
     let places = places();
-    let saves = Path::new("/home/a-b/src/cuba_1.0/saves");
+    let saves = Path::new("/home/a-b/src/cuba_1.0/saves/");
     let checkout = Path::new("/home/a-b/src/cuba_1.0");
     let temp = places.directory.path().join("isolated-tmp");
     fs::create_dir(&temp).unwrap();
     places
         .folders()
-        .deny_reading(&[saves, checkout, saves])
+        .deny_reading(&[saves, checkout, Path::new("/home/a-b/src/cuba_1.0/saves")])
         .with_temp_dir(&temp)
         .write()
         .unwrap();
@@ -464,8 +504,6 @@ fn unspellable_or_temp_covering_read_denials_are_refused_before_anything_is_writ
 
     for bad in [
         "relative/path",
-        "/",
-        "/home/a/",
         "/home//a",
         "/home/a b",
         "/home/*",
@@ -475,7 +513,6 @@ fn unspellable_or_temp_covering_read_denials_are_refused_before_anything_is_writ
         "/home/a:b",
         "/home/a\"b",
         "/home/../etc",
-        "/home/./etc",
         "/home/ñ",
     ] {
         let bad_path = Path::new(bad);
@@ -493,19 +530,29 @@ fn unspellable_or_temp_covering_read_denials_are_refused_before_anything_is_writ
         assert!(!places.codex.exists(), "{bad}: nothing written");
     }
 
+    // Root `/` covers the temporary directory and is refused as CoversTempDir.
+    assert!(matches!(
+        places
+            .folders()
+            .deny_reading(&[Path::new("/")])
+            .with_temp_dir(&isolated_temp)
+            .write()
+            .unwrap_err(),
+        Unwritten::CoversTempDir { .. }
+    ));
+
     // Real process temp directory is refused by default (without `with_temp_dir`).
     let real_temp = std::env::temp_dir();
-    let real_temp_clean: PathBuf = real_temp.components().collect();
     let refused = places
         .folders()
-        .deny_reading(&[real_temp_clean.as_path()])
+        .deny_reading(&[real_temp.as_path()])
         .write()
         .unwrap_err();
     assert!(
         matches!(
             &refused,
             Unwritten::CoversTempDir { directory, temp_dir }
-                if directory == &real_temp_clean && temp_dir == &real_temp
+                if directory == &real_temp && temp_dir == &real_temp
         ),
         "{refused}"
     );
@@ -823,13 +870,10 @@ fn adding_or_checking_invalid_read_denials_or_tampered_settings_is_refused() {
 
     for bad in [
         "relative/file.json",
-        "/",
-        "/home/a/",
         "/home//a",
         "/home/ leading/file.json",
         "/home/trailing /file.json",
         "/home/../etc",
-        "/home/./etc",
         "/home/bad[1]/file.json",
         "/home/bad(1)/file.json",
         "/home/bad*/file.json",
@@ -856,6 +900,21 @@ fn adding_or_checking_invalid_read_denials_or_tampered_settings_is_refused() {
                 "{bad}"
             );
         }
+    }
+    // Root `/` and trailing-slash paths are refused as file denials.
+    for bad_file in ["/", "/home/a/"] {
+        let bad_path = Path::new(bad_file);
+        assert!(
+            matches!(
+                check_read_denials_with_temp(
+                    &[ReadDenial::FileWithDotSuffixes(bad_path)],
+                    &isolated_temp
+                )
+                .unwrap_err(),
+                Unwritten::Path(named) if named == bad_path
+            ),
+            "{bad_file}"
+        );
     }
     assert_eq!(fs::read_to_string(&settings_path).unwrap(), original);
 

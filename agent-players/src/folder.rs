@@ -13,9 +13,9 @@
 //! puts a built client program in its place. Which program it is, what the instructions
 //! say besides [`CODEX_WAIT`], which places are denied, where everything lies and when it
 //! is written stay yours. Give all three fixed places: each tool asks whether it may trust
-//! a folder the first time, and the permission names the program by its path. A folder,
-//! client or install-time read-denied path is absolute and holds ASCII letters, digits,
-//! `/`, `.`, `_` and `-` only, without `..`, `.`, `//` or a trailing `/`; a denial added
+//! a folder the first time, and the permission names the program by its path. A folder or
+//! client path is absolute and holds ASCII letters, digits, `/`, `.`, `_` and `-` only,
+//! without `..`; an install-time read-denied directory also rejects `//`; a denial added
 //! through [`ReadDenial`] also allows spaces inside path names (neither leading nor
 //! trailing a name). Any read-denied directory that holds the temporary directory is
 //! refused ([`Unwritten::CoversTempDir`]).
@@ -139,29 +139,147 @@ impl<'a> Folders<'a> {
     /// Use [`Self::deny_reading`] to add Claude Code read denials to the same settings
     /// file, and [`Self::check`] to ask for every refusal without writing.
     pub fn write(&self) -> Result<(), Unwritten> {
-        self.deny_reading(&[] as &[&Path]).write()
+        self.write_prepared(&[] as &[&Path], None)
     }
 
     /// Check everything [`Self::write`] checks without creating or modifying any file.
     pub fn check(&self) -> Result<(), Unwritten> {
-        self.deny_reading(&[] as &[&Path]).check()
+        self.prepare(&[] as &[&Path], None).map(|_| ())
     }
 
     /// Prepare to write or check both folders while also denying Claude Code's file tools
     /// reading every directory in `directories`.
     ///
     /// Each directory must satisfy the same path rule as the folder paths (absolute, no
-    /// `..`, `.`, `//`, or trailing `/`, and ASCII letters, digits, `/`, `.`, `_` and `-`
-    /// only) and must not hold the temporary directory ([`Unwritten::CoversTempDir`]),
-    /// which would keep Claude Code from reading the output of its own background commands
-    /// (Baseball Highlights #312). With `directories` empty, the written files match
-    /// [`Self::write`] byte for byte.
+    /// `..`, no `//`, and ASCII letters, digits, `/`, `.`, `_` and `-` only) and must not
+    /// hold the temporary directory ([`Unwritten::CoversTempDir`]), which would keep Claude
+    /// Code from reading the output of its own background commands (Baseball Highlights
+    /// #312). With `directories` empty, the written files match [`Self::write`] byte for
+    /// byte.
     pub fn deny_reading<P: AsRef<Path>>(self, directories: &'a [P]) -> Plan<'a, P> {
         Plan {
             folders: self,
             deny_reading: directories,
             temp_dir: None,
         }
+    }
+
+    fn write_prepared<P: AsRef<Path>>(
+        &self,
+        deny_reading: &[P],
+        temp_dir: Option<&Path>,
+    ) -> Result<(), Unwritten> {
+        let prepared = self.prepare(deny_reading, temp_dir)?;
+        put(self.claude_code, &prepared.claude_code)?;
+        put(self.codex, &prepared.codex)
+    }
+
+    fn prepare<P: AsRef<Path>>(
+        &self,
+        deny_reading: &[P],
+        temp_dir: Option<&Path>,
+    ) -> Result<Prepared, Unwritten> {
+        let client = plain(self.client)?;
+        let codex = plain(self.codex)?;
+        plain(self.claude_code)?;
+        let Some(beside) = self.client.parent() else {
+            return Err(Unwritten::Path(self.client.to_owned()));
+        };
+        let places = [beside, self.claude_code, self.codex];
+        for (index, inner) in places.into_iter().enumerate() {
+            for outer in places[..index].iter().chain(&places[index + 1..]) {
+                if inner.starts_with(outer) {
+                    return Err(Unwritten::Nested(inner.to_owned(), (*outer).to_owned()));
+                }
+            }
+        }
+        if !self.instructions.contains(CODEX_WAIT) {
+            return Err(Unwritten::NoWait);
+        }
+        if !self.instructions.contains(client) {
+            return Err(Unwritten::NoClient);
+        }
+        if self.instructions.len() > LONGEST {
+            return Err(Unwritten::TooLong(self.instructions.len()));
+        }
+
+        let mut deny: Vec<String> = vec![
+            // In the folder, spelled out: the sandbox reads no pattern.
+            "Edit(/CLAUDE.md)".to_owned(),
+            "Edit(/CLAUDE.local.md)".to_owned(),
+            "Edit(/AGENTS.md)".to_owned(),
+            "Edit(/.mcp.json)".to_owned(),
+            "Edit(/.claude/**)".to_owned(),
+            // Two slashes begin a path that is not the folder's own: what
+            // instructs or configures a session of either tool, anywhere.
+            "Edit(//**/CLAUDE.md)".to_owned(),
+            "Edit(//**/CLAUDE.local.md)".to_owned(),
+            "Edit(//**/AGENTS.md)".to_owned(),
+            "Edit(//**/AGENTS.override.md)".to_owned(),
+            "Edit(//**/.claude.json)".to_owned(),
+            "Edit(//**/.mcp.json)".to_owned(),
+            "Edit(//**/.claude/**)".to_owned(),
+            "Edit(//**/.codex/**)".to_owned(),
+            "Edit(//**/.agents/**)".to_owned(),
+            "Edit(//**/.git/**)".to_owned(),
+            format!("Edit(/{}/**)", beside.display()),
+            format!("Edit(/{codex}/**)"),
+        ];
+
+        if !deny_reading.is_empty() {
+            let owned_temp;
+            let temp_dir = match temp_dir {
+                Some(path) => path,
+                None => {
+                    owned_temp = std::env::temp_dir();
+                    &owned_temp
+                }
+            };
+            for directory in deny_reading {
+                let rule = directory_read_rule(directory.as_ref(), false, temp_dir)?;
+                if !deny.contains(&rule) {
+                    deny.push(rule);
+                }
+            }
+        }
+
+        let settings = json!({
+            "disableClaudeAiConnectors": true,
+            "enableArtifact": false,
+            "permissions": {
+                "allow": [format!("Bash({client}:*)")],
+                "deny": deny,
+            },
+            "sandbox": {
+                "enabled": true,
+                "failIfUnavailable": true,
+                "autoAllowBashIfSandboxed": false,
+                "allowUnsandboxedCommands": false,
+                "excludedCommands": [format!("{client}:*")],
+            },
+        });
+        let claude_code = [
+            ("CLAUDE.md", self.instructions.to_owned()),
+            (".claude/settings.json", format!("{settings:#}\n")),
+        ];
+        let codex = [
+            ("AGENTS.md", self.instructions.to_owned()),
+            (
+                ".codex/config.toml",
+                format!(
+                    "approval_policy = \"never\"\napprovals_reviewer = \"user\"\nbackground_terminal_max_timeout = {CODEX_LIMIT}\nsandbox_mode = \"workspace-write\"\n\n[sandbox_workspace_write]\nwritable_roots = []\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
+                ),
+            ),
+            (
+                ".codex/rules/player.rules",
+                format!(
+                    "prefix_rule(\n    pattern = [\"{client}\"],\n    decision = \"allow\",\n    justification = \"The player's one client program.\",\n)\n"
+                ),
+            ),
+        ];
+        own(self.claude_code, &claude_code)?;
+        own(self.codex, &codex)?;
+        Ok(Prepared { claude_code, codex })
     }
 }
 
@@ -188,128 +306,17 @@ impl<'a, P: AsRef<Path>> Plan<'a, P> {
 
     /// Check everything [`Self::write`] checks without creating or modifying any file.
     pub fn check(&self) -> Result<(), Unwritten> {
-        self.prepare().map(|_| ())
+        self.folders
+            .prepare(self.deny_reading, self.temp_dir)
+            .map(|_| ())
     }
 
     /// Write both folders as [`Folders::write`] does, including a Claude Code `Read` deny
     /// rule for each directory in order (each written once) in `.claude/settings.json`.
     /// Every refusal comes before anything is written.
     pub fn write(&self) -> Result<(), Unwritten> {
-        let prepared = self.prepare()?;
-        put(self.folders.claude_code, &prepared.claude_code)?;
-        put(self.folders.codex, &prepared.codex)
-    }
-
-    fn prepare(&self) -> Result<Prepared, Unwritten> {
-        let client = plain(self.folders.client)?;
-        let codex = plain(self.folders.codex)?;
-        plain(self.folders.claude_code)?;
-        let Some(beside) = self.folders.client.parent() else {
-            return Err(Unwritten::Path(self.folders.client.to_owned()));
-        };
-        let places = [beside, self.folders.claude_code, self.folders.codex];
-        for (index, inner) in places.into_iter().enumerate() {
-            for outer in places[..index].iter().chain(&places[index + 1..]) {
-                if inner.starts_with(outer) {
-                    return Err(Unwritten::Nested(inner.to_owned(), (*outer).to_owned()));
-                }
-            }
-        }
-        if !self.folders.instructions.contains(CODEX_WAIT) {
-            return Err(Unwritten::NoWait);
-        }
-        if !self.folders.instructions.contains(client) {
-            return Err(Unwritten::NoClient);
-        }
-        if self.folders.instructions.len() > LONGEST {
-            return Err(Unwritten::TooLong(self.folders.instructions.len()));
-        }
-
-        let mut deny: Vec<String> = vec![
-            // In the folder, spelled out: the sandbox reads no pattern.
-            "Edit(/CLAUDE.md)".to_owned(),
-            "Edit(/CLAUDE.local.md)".to_owned(),
-            "Edit(/AGENTS.md)".to_owned(),
-            "Edit(/.mcp.json)".to_owned(),
-            "Edit(/.claude/**)".to_owned(),
-            // Two slashes begin a path that is not the folder's own: what
-            // instructs or configures a session of either tool, anywhere.
-            "Edit(//**/CLAUDE.md)".to_owned(),
-            "Edit(//**/CLAUDE.local.md)".to_owned(),
-            "Edit(//**/AGENTS.md)".to_owned(),
-            "Edit(//**/AGENTS.override.md)".to_owned(),
-            "Edit(//**/.claude.json)".to_owned(),
-            "Edit(//**/.mcp.json)".to_owned(),
-            "Edit(//**/.claude/**)".to_owned(),
-            "Edit(//**/.codex/**)".to_owned(),
-            "Edit(//**/.agents/**)".to_owned(),
-            "Edit(//**/.git/**)".to_owned(),
-            format!("Edit(/{}/**)", beside.display()),
-            format!("Edit(/{codex}/**)"),
-        ];
-
-        if !self.deny_reading.is_empty() {
-            let owned_temp;
-            let temp_dir = match self.temp_dir {
-                Some(path) => path,
-                None => {
-                    owned_temp = std::env::temp_dir();
-                    &owned_temp
-                }
-            };
-            for directory in self.deny_reading {
-                let directory = directory.as_ref();
-                let text = plain(directory)?;
-                if covers_temp_dir(directory, temp_dir) {
-                    return Err(Unwritten::CoversTempDir {
-                        directory: directory.to_owned(),
-                        temp_dir: temp_dir.to_owned(),
-                    });
-                }
-                let rule = format!("Read(/{text}/**)");
-                if !deny.contains(&rule) {
-                    deny.push(rule);
-                }
-            }
-        }
-
-        let settings = json!({
-            "disableClaudeAiConnectors": true,
-            "enableArtifact": false,
-            "permissions": {
-                "allow": [format!("Bash({client}:*)")],
-                "deny": deny,
-            },
-            "sandbox": {
-                "enabled": true,
-                "failIfUnavailable": true,
-                "autoAllowBashIfSandboxed": false,
-                "allowUnsandboxedCommands": false,
-                "excludedCommands": [format!("{client}:*")],
-            },
-        });
-        let claude_code = [
-            ("CLAUDE.md", self.folders.instructions.to_owned()),
-            (".claude/settings.json", format!("{settings:#}\n")),
-        ];
-        let codex = [
-            ("AGENTS.md", self.folders.instructions.to_owned()),
-            (
-                ".codex/config.toml",
-                format!(
-                    "approval_policy = \"never\"\napprovals_reviewer = \"user\"\nbackground_terminal_max_timeout = {CODEX_LIMIT}\nsandbox_mode = \"workspace-write\"\n\n[sandbox_workspace_write]\nwritable_roots = []\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
-                ),
-            ),
-            (
-                ".codex/rules/player.rules",
-                format!(
-                    "prefix_rule(\n    pattern = [\"{client}\"],\n    decision = \"allow\",\n    justification = \"The player's one client program.\",\n)\n"
-                ),
-            ),
-        ];
-        own(self.folders.claude_code, &claude_code)?;
-        own(self.folders.codex, &codex)?;
-        Ok(Prepared { claude_code, codex })
+        self.folders
+            .write_prepared(self.deny_reading, self.temp_dir)
     }
 }
 
@@ -404,23 +411,11 @@ pub fn add_read_denials_with_temp(
     temp_dir: &Path,
 ) -> Result<(), Unwritten> {
     let rules = read_denial_rules(denials, temp_dir)?;
-    match fs::symlink_metadata(claude_code) {
-        Ok(found) if found.is_dir() => {}
-        Ok(_) => return Err(Unwritten::Foreign(claude_code.to_owned())),
-        Err(error) => return Err(failed(claude_code, error)),
-    }
+    require_kind(claude_code, fs::Metadata::is_dir)?;
     let dot_claude = claude_code.join(".claude");
-    match fs::symlink_metadata(&dot_claude) {
-        Ok(found) if found.is_dir() => {}
-        Ok(_) => return Err(Unwritten::Foreign(dot_claude)),
-        Err(error) => return Err(failed(&dot_claude, error)),
-    }
+    require_kind(&dot_claude, fs::Metadata::is_dir)?;
     let settings_path = dot_claude.join("settings.json");
-    match fs::symlink_metadata(&settings_path) {
-        Ok(found) if found.is_file() => {}
-        Ok(_) => return Err(Unwritten::Foreign(settings_path)),
-        Err(error) => return Err(failed(&settings_path, error)),
-    }
+    require_kind(&settings_path, fs::Metadata::is_file)?;
     let bytes = fs::read(&settings_path).map_err(|error| failed(&settings_path, error))?;
     let mut settings: Value = serde_json::from_slice(&bytes)
         .map_err(|_| Unwritten::InvalidSettings(settings_path.clone()))?;
@@ -442,6 +437,33 @@ pub fn add_read_denials_with_temp(
     Ok(())
 }
 
+fn require_kind(path: &Path, expected: fn(&fs::Metadata) -> bool) -> Result<(), Unwritten> {
+    match fs::symlink_metadata(path) {
+        Ok(found) if expected(&found) => Ok(()),
+        Ok(_) => Err(Unwritten::Foreign(path.to_owned())),
+        Err(error) => Err(failed(path, error)),
+    }
+}
+
+fn directory_read_rule(
+    directory: &Path,
+    allow_inner_spaces: bool,
+    temp_dir: &Path,
+) -> Result<String, Unwritten> {
+    let text = check_denied_path(directory, allow_inner_spaces)?;
+    if covers_temp_dir(directory, temp_dir) {
+        return Err(Unwritten::CoversTempDir {
+            directory: directory.to_owned(),
+            temp_dir: temp_dir.to_owned(),
+        });
+    }
+    let trimmed = text.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(Unwritten::Path(directory.to_owned()));
+    }
+    Ok(format!("Read(/{trimmed}/**)"))
+}
+
 fn read_denial_rules(
     denials: &[ReadDenial<'_>],
     temp_dir: &Path,
@@ -455,17 +477,13 @@ fn read_denial_rules(
     for denial in denials {
         match *denial {
             ReadDenial::Directory(directory) => {
-                let text = check_path(directory, true)?;
-                if covers_temp_dir(directory, temp_dir) {
-                    return Err(Unwritten::CoversTempDir {
-                        directory: directory.to_owned(),
-                        temp_dir: temp_dir.to_owned(),
-                    });
-                }
-                push_unique(format!("Read(/{text}/**)"));
+                push_unique(directory_read_rule(directory, true, temp_dir)?);
             }
             ReadDenial::FileWithDotSuffixes(file) => {
-                let text = check_path(file, true)?;
+                let text = check_denied_path(file, true)?;
+                if file.file_name().is_none() || text.ends_with('/') {
+                    return Err(Unwritten::Path(file.to_owned()));
+                }
                 push_unique(format!("Read(/{text})"));
                 push_unique(format!("Read(/{text}.*)"));
             }
@@ -526,31 +544,35 @@ pub fn install(built: &Path, client: &Path) -> Result<(), Unwritten> {
 /// `path` as text, when it is absolute and a permission or a setting reads all of it as a
 /// path.
 fn plain(path: &Path) -> Result<&str, Unwritten> {
-    check_path(path, false)
+    path.to_str()
+        .filter(|text| {
+            path.is_absolute()
+                && !path.components().any(|part| part == Component::ParentDir)
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+        })
+        .ok_or_else(|| Unwritten::Path(path.to_owned()))
 }
 
-/// `path` as text, when it is an absolute path without `..`, `.`, `//`, or a trailing `/`,
+/// `path` as text for a Claude Code `Read(...)` rule: absolute, without `..` or `//`,
 /// using ASCII letters, digits, `/`, `.`, `_` and `-` (plus interior spaces inside path
 /// names when `allow_inner_spaces` is `true`).
-fn check_path(path: &Path, allow_inner_spaces: bool) -> Result<&str, Unwritten> {
+fn check_denied_path(path: &Path, allow_inner_spaces: bool) -> Result<&str, Unwritten> {
     let Some(text) = path.to_str() else {
         return Err(Unwritten::Path(path.to_owned()));
     };
-    let Some(rest) = text.strip_prefix('/') else {
-        return Err(Unwritten::Path(path.to_owned()));
-    };
     let allowed = |c: char| {
-        c.is_ascii_alphanumeric() || "._-".contains(c) || (allow_inner_spaces && c == ' ')
+        c.is_ascii_alphanumeric() || "/._-".contains(c) || (allow_inner_spaces && c == ' ')
     };
-    let valid = !rest.is_empty()
-        && rest.split('/').all(|segment| {
-            !segment.is_empty()
-                && segment != "."
-                && segment != ".."
-                && segment.chars().all(allowed)
-                && (!allow_inner_spaces || (!segment.starts_with(' ') && !segment.ends_with(' ')))
-        });
-    if valid {
+    let clean_components = path.components().all(|component| match component {
+        Component::RootDir => true,
+        Component::Normal(seg) => seg.to_str().is_some_and(|s| {
+            !s.is_empty() && (!allow_inner_spaces || (!s.starts_with(' ') && !s.ends_with(' ')))
+        }),
+        _ => false,
+    });
+    if path.is_absolute() && !text.contains("//") && clean_components && text.chars().all(allowed) {
         Ok(text)
     } else {
         Err(Unwritten::Path(path.to_owned()))
@@ -613,8 +635,9 @@ fn failed(path: &Path, error: io::Error) -> Unwritten {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Unwritten {
-    /// A path is not absolute, contains `..`, `.`, `//`, or a trailing `/`, or holds
-    /// characters outside the allowed set.
+    /// A path is not absolute, contains `..` (or `//` for read denials), or holds
+    /// characters outside the allowed set (ASCII letters, digits, `/`, `.`, `_` and `-`,
+    /// plus interior spaces inside path names for [`ReadDenial`]).
     Path(PathBuf),
     /// A read-denied directory holds the temporary directory, which would keep Claude Code
     /// from reading the output of its own background commands (Baseball Highlights #312).
