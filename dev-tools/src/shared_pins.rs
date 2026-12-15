@@ -241,7 +241,7 @@ fn header_names_repository(line: &str) -> bool {
 }
 
 /// Whether a `git` source is the repository.
-fn is_repository(git: &str) -> bool {
+pub(crate) fn is_repository(git: &str) -> bool {
     let git = git.to_ascii_lowercase();
     let git = git.trim_end_matches('/');
     git.strip_suffix(".git")
