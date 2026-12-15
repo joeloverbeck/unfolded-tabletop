@@ -17,7 +17,7 @@ The code in a consumer that connects a mechanism to that consumer's own policy: 
 _Avoid_: integration, wrapper, glue
 
 **Pin**:
-The one immutable Git `rev` at which a consumer depends on every package it takes from here. It is not the Bevy version, the one Bevy release that this repository and every consumer that draws with Bevy build on.
+The one immutable Git `rev` at which a consumer depends on every package it takes from here. It is not the Bevy version, the Bevy release this repository builds on.
 _Avoid_: version, release
 
 **Agent seat**:

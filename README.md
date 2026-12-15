@@ -74,10 +74,9 @@ wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "<
 
 - **Bevy 0.20.1 and wgpu 30.0.2, exactly.** A package marked "yes" above builds
   on them. Require `bevy = "=0.20.1"` wherever you name Bevy, and run
-  `unfolded_dev_tools::bevy_version` on your `Cargo.lock` in your checks: the `=`
-  holds only the `bevy` crate, and Bevy's other crates and wgpu's follow your
-  lockfile. Each new Bevy release moves this repository and every game that draws
-  with Bevy together (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`).
+  `unfolded_dev_tools::bevy_version` on your `Cargo.lock` in your checks. Each new
+  Bevy release moves this repository and every game that draws with Bevy together
+  (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`).
 - **The patch goes in your workspace's root manifest.** A Git dependency's patch
   does not propagate. `vendor/wgpu-hal` keeps Arkham's narrowly scoped NVIDIA
   Vulkan staging workaround; `vendor/wgpu-hal/ARKHAM_PATCH.md` records it.

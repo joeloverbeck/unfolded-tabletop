@@ -8,12 +8,12 @@ The owner wants to keep up with Bevy rather than fall behind and migrate across 
 
 ## Considered options
 
-- **Stay pinned and move only for a needed fix.** This was Arkham's rule until now. Bevy 0.20.1 had been out for seven weeks without anyone noticing, and the drift below went unseen.
+- **Hold Bevy where it is, and move only for a needed fix.** This was Arkham's rule until now. Bevy 0.20.1 had been out for seven weeks without anyone noticing, and the drift below went unseen.
 - **Loosen this repository's requirement to `bevy = "0.20"`**, so that each game takes patch releases on its own. Rejected: this repository's tests would then run on a Bevy that some games do not run, and the owner wants every game on the version tested here.
 
 ## Consequences
 
-- An exact `bevy = "=…"` requirement holds only the `bevy` crate. Bevy's other crates, and wgpu's, follow each lockfile. On 2026-12-15 one game's lockfile already held Bevy's other crates at 0.20.1 under a `bevy` at 0.20.0. `unfolded_dev_tools::bevy_version` checks a lockfile for one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch. This repository runs it on its own lockfile, and each game runs it in its own verification.
+- An exact `bevy = "=…"` requirement holds only the `bevy` crate. Bevy's other crates, and wgpu's, follow each lockfile. On 2026-12-15 one game's lockfile already held Bevy's other crates at 0.20.1 under a `bevy` at 0.20.0. `unfolded_dev_tools::bevy_version` checks a lockfile for one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch. This repository runs it on its own lockfile, and each game is to run it in its own verification.
 - Each game's move needs its own checks, plus a held capture from its main and one from the branch, compared with `compare-captures`. A difference is explained in the pull request, and a visible one goes to the owner.
 - A game that cannot follow within a bounded effort keeps its current pin, with an issue in that game. This repository does not roll back. Until that game catches up, it takes no new mechanism from here.
 - Of the owner's attention, a pass may take only:

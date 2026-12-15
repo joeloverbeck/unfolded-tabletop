@@ -1,4 +1,3 @@
-use std::path::Path;
 use unfolded_dev_tools::bevy_version::{Args, Failure, check, check_file, run};
 
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -25,8 +24,10 @@ fn lockfile(packages: &[(&str, &str, Option<&str>)]) -> String {
     text
 }
 
+type Packages = Vec<(&'static str, &'static str, Option<&'static str>)>;
+
 /// A consumer's packages: Bevy 0.20.1 and wgpu 30.0.2, with the patch's `wgpu-hal`.
-fn consumer() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
+fn consumer() -> Packages {
     vec![
         ("bevy", "0.20.1", Some(REGISTRY)),
         ("bevy_app", "0.20.1", Some(REGISTRY)),
@@ -40,12 +41,13 @@ fn consumer() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     ]
 }
 
-fn with(
-    mut packages: Vec<(&'static str, &'static str, Option<&'static str>)>,
+/// `packages` with the one package named `name` given this version and source.
+fn replacing(
+    mut packages: Packages,
     name: &str,
     version: &'static str,
     source: Option<&'static str>,
-) -> Vec<(&'static str, &'static str, Option<&'static str>)> {
+) -> Packages {
     let entry = packages
         .iter_mut()
         .find(|(n, _, _)| *n == name)
@@ -53,6 +55,14 @@ fn with(
     entry.1 = version;
     entry.2 = source;
     packages
+}
+
+/// `packages` without the packages whose names start with `prefix`.
+fn without(packages: Packages, prefix: &str) -> Packages {
+    packages
+        .into_iter()
+        .filter(|(name, _, _)| !name.starts_with(prefix))
+        .collect()
 }
 
 #[test]
@@ -67,7 +77,7 @@ fn a_consumers_lockfile_on_one_bevy_and_one_wgpu_passes() {
 #[test]
 fn bevy_packages_at_another_patch_release_of_the_same_bevy_are_refused() {
     // As a lockfile made after 0.20.1's release resolves a `bevy = "=0.20.0"` requirement.
-    let packages = with(consumer(), "bevy", "0.20.0", Some(REGISTRY));
+    let packages = replacing(consumer(), "bevy", "0.20.0", Some(REGISTRY));
     let report = check("Cargo.lock", &lockfile(&packages)).unwrap_err();
     assert_eq!(
         report,
@@ -78,8 +88,20 @@ fn bevy_packages_at_another_patch_release_of_the_same_bevy_are_refused() {
 }
 
 #[test]
-fn a_bevy_package_released_apart_from_bevy_is_not_compared() {
-    let packages = with(consumer(), "bevy_mikktspace", "2.3.0", Some(REGISTRY));
+fn a_bevy_package_at_two_versions_is_refused() {
+    // As an outdated plugin brings an older Bevy's package beside the current one.
+    let mut packages = consumer();
+    packages.insert(3, ("bevy_ecs", "0.19.0", Some(REGISTRY)));
+    let report = check("Cargo.lock", &lockfile(&packages)).unwrap_err();
+    assert_eq!(
+        report,
+        format!("{REFUSAL}  bevy_ecs is at 2 versions: 0.20.1, 0.19.0\n")
+    );
+}
+
+#[test]
+fn a_bevy_package_released_apart_from_bevy_is_not_compared_with_it() {
+    let packages = replacing(consumer(), "bevy_mikktspace", "2.3.0", Some(REGISTRY));
     let summary = check("Cargo.lock", &lockfile(&packages)).unwrap();
     assert!(
         summary.starts_with("Cargo.lock: Bevy 0.20.1 in 3 packages;"),
@@ -100,7 +122,7 @@ fn two_bevy_versions_are_refused() {
 
 #[test]
 fn wgpu_and_naga_packages_at_two_versions_are_refused() {
-    let packages = with(consumer(), "wgpu-hal", "30.0.1", Some(PATCH));
+    let packages = replacing(consumer(), "wgpu-hal", "30.0.1", Some(PATCH));
     let report = check("Cargo.lock", &lockfile(&packages)).unwrap_err();
     assert_eq!(
         report,
@@ -112,7 +134,7 @@ fn wgpu_and_naga_packages_at_two_versions_are_refused() {
 
 #[test]
 fn a_wgpu_hal_from_the_registry_means_the_patch_was_not_used() {
-    let packages = with(consumer(), "wgpu-hal", "30.0.2", Some(REGISTRY));
+    let packages = replacing(consumer(), "wgpu-hal", "30.0.2", Some(REGISTRY));
     // Cargo lists a patch it did not use after the packages; it is not a package.
     let text = format!(
         "{}\n[[patch.unused]]\nname = \"wgpu-hal\"\nversion = \"30.0.9\"\nsource = \"{PATCH}\"\n",
@@ -122,15 +144,15 @@ fn a_wgpu_hal_from_the_registry_means_the_patch_was_not_used() {
     assert_eq!(
         report,
         format!(
-            "{REFUSAL}  wgpu-hal 30.0.2 comes from {REGISTRY}, not from github.com/joeloverbeck/unfolded-tabletop: the [patch.crates-io] wgpu-hal was not used\n"
+            "{REFUSAL}  wgpu-hal 30.0.2 comes from {REGISTRY}, not from github.com/joeloverbeck/unfolded-tabletop: this repository's patch is not the one in use\n"
         )
     );
 }
 
 #[test]
-fn a_wgpu_hal_from_another_repository_is_refused() {
+fn a_wgpu_hal_from_another_repository_or_a_path_is_refused() {
     const ELSEWHERE: &str = "git+https://github.com/gfx-rs/wgpu?rev=2b38d994b38dd001157d31fd3321111103a8dd80#2b38d994b38dd001157d31fd3321111103a8dd80";
-    let packages = with(consumer(), "wgpu-hal", "30.0.2", Some(ELSEWHERE));
+    let packages = replacing(consumer(), "wgpu-hal", "30.0.2", Some(ELSEWHERE));
     let report = check("Cargo.lock", &lockfile(&packages)).unwrap_err();
     assert!(
         report.contains(&format!(
@@ -138,23 +160,38 @@ fn a_wgpu_hal_from_another_repository_is_refused() {
         )),
         "{report}"
     );
-}
-
-#[test]
-fn the_patch_named_in_another_case_or_from_a_path_passes() {
-    const UPPER: &str = "git+https://GitHub.com/JoelOverbeck/unfolded-tabletop.git?rev=50a9b065cf73c7e368091c296db0465bf7f93a4a#50a9b065cf73c7e368091c296db0465bf7f93a4a";
-    let packages = with(consumer(), "wgpu-hal", "30.0.2", Some(UPPER));
-    assert!(check("Cargo.lock", &lockfile(&packages)).is_ok());
-    let packages = with(consumer(), "wgpu-hal", "30.0.2", None);
-    let summary = check("Cargo.lock", &lockfile(&packages)).unwrap();
+    // A game's own copy, patched by path, is locked with no source.
+    let packages = replacing(consumer(), "wgpu-hal", "30.0.2", None);
+    let report = check("Cargo.lock", &lockfile(&packages)).unwrap_err();
     assert!(
-        summary.ends_with(", with wgpu-hal from a path"),
-        "{summary}"
+        report.contains("  wgpu-hal 30.0.2 comes from a path, not from"),
+        "{report}"
     );
 }
 
 #[test]
-fn a_lockfile_without_bevy_passes_with_nothing_to_compare() {
+fn the_patch_spelled_as_shared_pins_accepts_it_passes() {
+    const SPELLED: &str = "git+https://GitHub.com/JoelOverbeck/unfolded-tabletop.git?rev=50a9b065cf73c7e368091c296db0465bf7f93a4a#50a9b065cf73c7e368091c296db0465bf7f93a4a";
+    let packages = replacing(consumer(), "wgpu-hal", "30.0.2", Some(SPELLED));
+    assert!(check("Cargo.lock", &lockfile(&packages)).is_ok());
+}
+
+#[test]
+fn bevy_without_wgpu_or_without_wgpu_hal_compares_what_there_is() {
+    let packages = without(without(consumer(), "wgpu"), "naga");
+    assert_eq!(
+        check("Cargo.lock", &lockfile(&packages)).unwrap(),
+        "Cargo.lock: Bevy 0.20.1 in 3 packages; no wgpu"
+    );
+    let packages = without(consumer(), "wgpu-hal");
+    assert_eq!(
+        check("Cargo.lock", &lockfile(&packages)).unwrap(),
+        "Cargo.lock: Bevy 0.20.1 in 3 packages; wgpu 30.0.2 in 3 packages, without wgpu-hal"
+    );
+}
+
+#[test]
+fn a_lockfile_without_bevy_passes_with_nothing_compared() {
     // Campaign Unfolded's kind of lockfile: no Bevy, so wgpu is not compared either.
     let packages = vec![
         ("serde", "1.0.228", Some(REGISTRY)),
@@ -184,7 +221,7 @@ fn run_reports_each_outcome_by_its_exit_code() {
     let failing = dir.path().join("failing.lock");
     std::fs::write(
         &failing,
-        lockfile(&with(consumer(), "bevy", "0.20.0", Some(REGISTRY))),
+        lockfile(&replacing(consumer(), "bevy", "0.20.0", Some(REGISTRY))),
     )
     .unwrap();
     let missing = dir.path().join("missing.lock");
@@ -204,34 +241,4 @@ fn run_reports_each_outcome_by_its_exit_code() {
     );
     assert!(matches!(check_file(&missing), Err(Failure::Read { path, .. }) if path == missing));
     assert!(matches!(check_file(&failing), Err(Failure::Check(_))));
-}
-
-/// The first value of `key = "…"` in `text`.
-fn first_value<'a>(text: &'a str, prefix: &str) -> &'a str {
-    let line = text
-        .lines()
-        .find(|line| line.starts_with(prefix))
-        .unwrap_or_else(|| panic!("no line starting {prefix}"));
-    let rest = &line[prefix.len()..];
-    &rest[..rest.find('"').unwrap()]
-}
-
-#[test]
-fn this_repositorys_lockfile_holds_the_bevy_it_requires_and_the_patchs_wgpu() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    let bevy = first_value(&manifest, "bevy = { version = \"=");
-    let patch = std::fs::read_to_string(root.join("vendor/wgpu-hal/Cargo.toml")).unwrap();
-    let wgpu = first_value(&patch, "version = \"");
-
-    let summary = check_file(root.join("Cargo.lock")).unwrap();
-    let lockfile = root.join("Cargo.lock").display().to_string();
-    assert!(
-        summary.starts_with(&format!("{lockfile}: Bevy {bevy} in ")),
-        "{summary}"
-    );
-    assert!(
-        summary.contains(&format!("; wgpu {wgpu} in ")) && summary.ends_with(" from a path"),
-        "{summary}"
-    );
 }
