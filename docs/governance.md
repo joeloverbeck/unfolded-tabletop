@@ -73,6 +73,23 @@ On 2026-12-11 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2` for Ca
 
 On the same decision the owner chose the focused trial of `docs/agents/consumers.md` to verify the transport's move in the games. Campaign uses all four of these mechanisms since [Campaign #19](https://github.com/joeloverbeck/campaign-unfolded/pull/19), which delivered ticket [#12](https://github.com/joeloverbeck/campaign-unfolded/issues/12) of spec #11 and pins `unfolded-agent-players` and `unfolded-agent-transport` at #170's merge commit: its headless text table holds its seats in `seats` and serves them on the transport, and its seat's MCP server reaches the table through `client::request`, which asks with `Connection::ask`.
 
+On 2026-12-15 the owner widened this waiver under `ADOPT-2` for Campaign spec [#40](https://github.com/joeloverbeck/campaign-unfolded/issues/40), free play at a table with a first desktop window. The waiver of 2026-12-11 stays as it is, and the widening does not edit the constitution either. The authoritative text of the widening is the [owner's decision](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7729934988) on that spec; this is its record here. It was recorded before any adoption under it, so that Campaign's tickets read it here. On 2026-12-15 the lockfile of Campaign's main, at `80453b8`, held four packages from this repository: `unfolded-agent-players` and `unfolded-agent-transport`, which it pinned, and `unfolded-seat-client` and `unfolded-seat-protocol`, which those two brought. It held nothing else that this scope names.
+
+| Field | Accepted boundary |
+| --- | --- |
+| Exact rule | `EVID-6`: three materially different real cases and an independent holdout before cross-product adoption |
+| Scope | These mechanisms, as Campaign Unfolded uses them with at least one existing Unfolded game: `unfolded-random`'s fresh seed, generator and index; the agent seat as one mechanism, with `unfolded-seat-protocol` and the rest of `unfolded-seat-client`; `capture`; `agent_transport::window_waker`; `unfolded-dev-tools`' `window_capture`, `compare-captures` and `shared_pins`; the `wgpu-hal` patch; and the change that gives typed text to the agent seat's keys, whose other consumer is Cuba Libre. It does not cover `unfolded-lettering`, `drawable_text`, or any extraction of Campaign's conversation panel, pacing rule or themes |
+| Reason | Campaign spec #40 needs dice for its stand-in check and a window that tests can drive, observe and picture. This repository holds each of these, and on 2026-12-15 the owner ruled that Campaign duplicates no behavior it holds |
+| Accepted risk | Campaign is the first game whose window is a client of a separate headless table, and the first to type whole paragraphs and scroll a conversation through the agent seat. That may expose assumptions the existing games share, so a later case may force an interface change or a reversal. The typing change may also reach a game whose own text field reads typed text, so its pull request checks every consumer |
+| Appetite | Two active hours per extraction attempt, then reassess. One extraction is planned: the typing change |
+| Ends | For a given mechanism: an eighth game, publication to crates.io or a promise of general reuse, or loss of its second real consumer. Also, when Campaign spec #40 closes, for any mechanism Campaign does not consume by then |
+
+The owner added the last end because the window's mechanisms are decided before the first step of that spec is accepted. If its pacing proof changes the plan, nothing stays waived unused.
+
+The typing change did not exist at this record. On 2026-12-15 Cuba Libre's main, at `9472f90`, completed typed text for itself in its proclamation composer, which is the consumer the scope names. The scope lists `compare-captures` because Campaign's spec names it for comparing two pictures; the `unfolded-dev-tools` row says how the existing games ran it.
+
+On the same day the owner [read](https://github.com/joeloverbeck/campaign-unfolded/issues/40#issuecomment-7730130156) the widened waiver as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for `unfolded_dev_tools::window_capture` and `shared_pins`: it names both in its scope and accepts the risk of Campaign adopting them. The Between Tides record above answered the same call in the same way.
+
 ## Which boundary covers each mechanism
 
 Each row records its reading at the date it gives. For which consumers call a mechanism today, run `scripts/consumers-grep` ([consumers.md](agents/consumers.md)).
