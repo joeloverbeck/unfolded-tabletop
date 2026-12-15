@@ -29,25 +29,26 @@ repositories, `mudsong` and Between Tides.
 | `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, X11 client geometry and pixels, and the `compare-captures` tool | never |
 | `unfolded-dev-tools::source_analysis` | Rust module-tree walking, item diffing against a base revision, and changed helpers and removed items reached by visible name in one test target | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
-| `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | Bevy 0.20.0 |
-| `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | Bevy 0.20.0 |
-| `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | Bevy 0.20.0 |
-| `unfolded-tabletop::card_marks`, feature `render` | Marks on a card for the pointer on it and for legal to choose: when each shows and how opaque, from picking's hover and the game's flag | Bevy 0.20.0 |
-| `unfolded-tabletop::card_motion`, feature `render` | A card's movement to a resting pose, with lift and turn, at a time the game supplies | Bevy 0.20.0 |
-| `unfolded-tabletop::card_pile`, feature `render` | A pile of cards with its top card's face lying on it: both meshes and where each lies | Bevy 0.20.0 |
-| `unfolded-tabletop::card_queue`, feature `render` | Card moves queued to play one after another, skipped to the end at once, and a report of when the table has settled | Bevy 0.20.0 |
-| `unfolded-tabletop::card_shuffle`, feature `render` | Face-down packets that split, interleave, square and settle at the game's presentation time | Bevy 0.20.0 |
-| `unfolded-tabletop::token`, feature `render` | Solid token bodies with a textured face | Bevy 0.20.0 |
-| `unfolded-tabletop::slab`, feature `render` | Solid slabs with an outward picture face on each side | Bevy 0.20.0 |
-| `unfolded-tabletop::loading`, feature `render` | Whether every required asset and its dependencies loaded | Bevy 0.20.0 |
-| `unfolded-tabletop::pipeline`, feature `render` | Whether the render pipeline cache is ready when sampled | Bevy 0.20.0 |
-| `unfolded-tabletop::image_set`, feature `render` | Render queue acknowledgements for a fixed set of GPU images | Bevy 0.20.0 |
-| `unfolded-tabletop::printed`, feature `render` | Text rows printed as ink on flat planes in the world | Bevy 0.20.0 |
-| `unfolded-tabletop::drawable_text`, feature `render` | Normalizing externally authored text to printable ASCII for Bevy's built-in default typeface | Bevy 0.20.0 |
-| `unfolded-tabletop::label_anchor`, feature `render` | Keeping a UI node of your own over a world point or entity | Bevy 0.20.0 |
-| `unfolded-tabletop::window_size`, feature `render` | A log line for each size the primary window settles at | Bevy 0.20.0 |
-| `unfolded-tabletop::seat`, feature `seat` | The agent seat, in batch form or held on a local socket; enables `render` | Bevy 0.20.0 |
-| `unfolded-tabletop::agent_transport`, feature `seat` | `unfolded-agent-transport`'s items under this path, and a waker for a table in a winit window | Bevy 0.20.0 |
+| `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
+| `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | yes |
+| `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | yes |
+| `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | yes |
+| `unfolded-tabletop::card_marks`, feature `render` | Marks on a card for the pointer on it and for legal to choose: when each shows and how opaque, from picking's hover and the game's flag | yes |
+| `unfolded-tabletop::card_motion`, feature `render` | A card's movement to a resting pose, with lift and turn, at a time the game supplies | yes |
+| `unfolded-tabletop::card_pile`, feature `render` | A pile of cards with its top card's face lying on it: both meshes and where each lies | yes |
+| `unfolded-tabletop::card_queue`, feature `render` | Card moves queued to play one after another, skipped to the end at once, and a report of when the table has settled | yes |
+| `unfolded-tabletop::card_shuffle`, feature `render` | Face-down packets that split, interleave, square and settle at the game's presentation time | yes |
+| `unfolded-tabletop::token`, feature `render` | Solid token bodies with a textured face | yes |
+| `unfolded-tabletop::slab`, feature `render` | Solid slabs with an outward picture face on each side | yes |
+| `unfolded-tabletop::loading`, feature `render` | Whether every required asset and its dependencies loaded | yes |
+| `unfolded-tabletop::pipeline`, feature `render` | Whether the render pipeline cache is ready when sampled | yes |
+| `unfolded-tabletop::image_set`, feature `render` | Render queue acknowledgements for a fixed set of GPU images | yes |
+| `unfolded-tabletop::printed`, feature `render` | Text rows printed as ink on flat planes in the world | yes |
+| `unfolded-tabletop::drawable_text`, feature `render` | Normalizing externally authored text to printable ASCII for Bevy's built-in default typeface | yes |
+| `unfolded-tabletop::label_anchor`, feature `render` | Keeping a UI node of your own over a world point or entity | yes |
+| `unfolded-tabletop::window_size`, feature `render` | A log line for each size the primary window settles at | yes |
+| `unfolded-tabletop::seat`, feature `seat` | The agent seat, in batch form or held on a local socket; enables `render` | yes |
+| `unfolded-tabletop::agent_transport`, feature `seat` | `unfolded-agent-transport`'s items under this path, and a waker for a table in a winit window | yes |
 
 "Never" holds under every feature set, and `scripts/check` fails if Bevy appears
 below any of those packages. `unfolded-random` has no dependencies at all.
@@ -71,6 +72,12 @@ unfolded-tabletop = { git = "https://github.com/joeloverbeck/unfolded-tabletop",
 wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "<sha>" }
 ```
 
+- **Bevy 0.20.1 and wgpu 30.0.2, exactly.** A package marked "yes" above builds
+  on them. Require `bevy = "=0.20.1"` wherever you name Bevy, and run
+  `unfolded_dev_tools::bevy_version` on your `Cargo.lock` in your checks: the `=`
+  holds only the `bevy` crate, and Bevy's other crates and wgpu's follow your
+  lockfile. Each new Bevy release moves this repository and every game that draws
+  with Bevy together (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`).
 - **The patch goes in your workspace's root manifest.** A Git dependency's patch
   does not propagate. `vendor/wgpu-hal` keeps Arkham's narrowly scoped NVIDIA
   Vulkan staging workaround; `vendor/wgpu-hal/ARKHAM_PATCH.md` records it.

@@ -5,6 +5,21 @@ What a consumer needs to know when it moves its pin. Each entry names the issue 
 **Breaking** marks a change that can stop a consumer building or change what its game does. Everything else is additive.
 
 ## Unreleased
+- **Breaking:** Bevy 0.20.1 and wgpu 30.0.2. `unfolded-tabletop` requires `bevy = "=0.20.1"`, and the `wgpu-hal` patch is upstream's 30.0.2 carrying the same Linux Vulkan change. Upstream changed only Metal code in `wgpu-hal` between 30.0.1 and 30.0.2 (`vendor/wgpu-hal/ARKHAM_PATCH.md`). Each new Bevy release now moves this repository and every game that draws with Bevy together (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`) (#197):
+  - **Moving your pin:**
+    1. Change your own `bevy = "=0.20.0"` to `"=0.20.1"` before you run `move-pin`. Cargo cannot hold two versions of `bevy`, so with the old line `move-pin` refuses and puts everything back.
+    2. Run `move-pin`. Its refresh moves Bevy's other crates to 0.20.1.
+    3. In each lockfile that holds Bevy, move the wgpu and naga packages to the patch's 30.0.2: `cargo update -p wgpu -p wgpu-core -p wgpu-types -p naga -p naga-types -p wgpu-naga-bridge -p wgpu-core-deps-apple -p wgpu-core-deps-windows-linux-android`.
+    4. Run `bevy_version` (below) on each lockfile. It names any package left behind.
+  - **What reaches a game:**
+    - Bevy's [ten changes from 0.20.0](https://github.com/bevyengine/bevy/compare/v0.20.0...v0.20.1) include [bevyengine/bevy#25419](https://github.com/bevyengine/bevy/pull/25419). Under Bevy's `multi_threaded` feature, an entity despawned and another spawned in the same frame that reuses its index could stop a live entity's transform from propagating. On 2026-12-15 Arkham, Netrunner and Cuba Libre enabled that feature.
+    - wgpu 30.0.2 fixes a texture leak when acquiring a surface texture returns none, and a use after free of a mapped buffer whose device is lost or destroyed.
+  - **New:** `unfolded_dev_tools::bevy_version` (`check`, `check_file`, `Args`, `run` and `Failure`, embedded as `shared_pins` is). It reads a `Cargo.lock` and refuses:
+    - Bevy crates at a version other than `bevy`'s;
+    - wgpu's and naga's crates at more than one version;
+    - Bevy with a `wgpu-hal` that does not come from this repository, which means the patch went unused.
+    Add it to your checks: `bevy = "=…"` holds only the `bevy` crate, and on 2026-12-15 one game's lockfile already held Bevy's other crates at 0.20.1 under `bevy` 0.20.0.
+  - **Manifests searched** across every consumer checkout's `origin/main` on 2026-12-15 with `scripts/consumers-grep --fixed --files --in '*.toml' 'bevy = { version = "=0.20.0"'`. Arkham Unfolded, Baseball Highlights Unfolded, Cuba Libre Unfolded, Netrunner Unfolded, Between Tides and mudsong require it, each in one manifest. Campaign Unfolded uses no Bevy. Two other private repositories, one of them archived, take only the `wgpu-hal` patch, at older revisions, and require Bevy `=0.20.0` themselves. Neither depends on `unfolded-tabletop`, so neither is affected until it moves that patch.
 - `unfolded_agent_players::folder` now writes game-supplied Claude Code read denials in one settings write, checks every refusal of `Folders::write` without touching disk, and adds read denials to an already-written Claude Code folder (#182):
   - **Install-time read denials:** `Folders::deny_reading(&directories) -> Plan` writes each named directory once in order as a `Read(/{dir}/**)` rule in `.claude/settings.json` alongside the default `Edit(...)` rules, refusing unspellable paths (`Unwritten::Path`: relative, `..`, `//`, or characters outside ASCII letters, digits, `/`, `.`, `_` and `-`) and directories holding the temporary directory (`Unwritten::CoversTempDir`, Baseball Highlights #312) before anything is written. `Plan::with_temp_dir` supplies the temporary directory to check against instead of `std::env::temp_dir()`. `Folders::write()` and `install()` keep their exact signatures, path checks, and byte-for-byte output when nothing is denied.
   - **Preflight checks:** `Folders::check()` and `Plan::check()` run every refusal check of `write` (paths, nesting, instructions, read-denied directories, temporary-directory coverage, and foreign files or links in both folders) without creating or modifying any file.
