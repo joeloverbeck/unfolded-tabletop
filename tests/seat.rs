@@ -10,8 +10,8 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::RenderTarget,
     input::{
-        InputPlugin,
-        keyboard::Key,
+        ButtonState, InputPlugin,
+        keyboard::{Key, KeyboardInput},
         mouse::{MouseScrollUnit, MouseWheel},
     },
     picking::{
@@ -35,6 +35,7 @@ use std::{
         net::UnixStream,
     },
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 use unfolded_tabletop::{
@@ -44,7 +45,7 @@ use unfolded_tabletop::{
     capture::Pipelines,
     seat::{
         Admission, Exited, Focus, Game, Hit, Interrupt, Logical, Name, Observed, STEP, Seat,
-        SeatKey, SeatedAgent, Unadmitted, Unshown, socket::Listener,
+        SeatKey, SeatedAgent, TYPED_KEYS, Unadmitted, Unshown, socket::Listener,
     },
 };
 
@@ -68,6 +69,9 @@ struct Table {
     interrupts: Vec<&'static str>,
     /// The keys the table read through Bevy's keyboard input, in order.
     keys: Vec<String>,
+    /// Each keyboard message the table read, in order: whether its key went down or
+    /// up, and the text it carried.
+    typed: Vec<(ButtonState, Option<String>)>,
     /// The pieces clicked: pressed and released while under the pointer.
     clicked: Vec<String>,
     wheels: Vec<(f32, f32)>,
@@ -97,6 +101,7 @@ impl Default for Table {
             focus: None,
             interrupts: Vec::new(),
             keys: Vec::new(),
+            typed: Vec::new(),
             clicked: Vec::new(),
             wheels: Vec::new(),
             scrolls: Vec::new(),
@@ -261,6 +266,57 @@ impl Game for Uninterrupted {
     }
 }
 
+/// [`Plain`] with a text field to type into: the seat may press the shared printable
+/// keys, and Space, which commits nothing here.
+struct Typist;
+
+impl Game for Typist {
+    fn observe(&self, world: &mut World) -> Observed {
+        Plain.observe(world)
+    }
+
+    fn revision(&self, world: &mut World) -> u64 {
+        Plain.revision(world)
+    }
+
+    fn resolve(&self, world: &mut World, name: &Name) -> Result<Vec<Vec2>, String> {
+        Plain.resolve(world, name)
+    }
+
+    fn identify(&self, world: &mut World, entity: Entity) -> Hit {
+        Plain.identify(world, entity)
+    }
+
+    fn unsettled(&self, world: &mut World) -> Vec<String> {
+        Plain.unsettled(world)
+    }
+
+    fn advance(&self, world: &mut World, by: Duration) {
+        Plain.advance(world, by);
+    }
+
+    fn admission(&self, world: &World) -> Admission {
+        Plain.admission(world)
+    }
+
+    fn keys(&self) -> &[SeatKey] {
+        &TYPIST_KEYS
+    }
+}
+
+static TYPIST_KEYS: LazyLock<Vec<SeatKey>> = LazyLock::new(|| {
+    TYPED_KEYS
+        .iter()
+        .cloned()
+        .chain([key(
+            "Space",
+            KeyCode::Space,
+            Logical::Named(Key::Space),
+            false,
+        )])
+        .collect()
+});
+
 /// The keys this table reads, which are the keys the seat may press at it. Enter,
 /// Space and Y commit here: which keys do is each table's own.
 static KEYS: [SeatKey; 6] = [
@@ -305,6 +361,14 @@ fn read_keys(
             }
             _ => {}
         }
+    }
+}
+
+/// Where a text field reads a key: each keyboard message, with the text it carries.
+fn read_text(mut events: MessageReader<KeyboardInput>, mut table: ResMut<Table>) {
+    for event in events.read() {
+        let text = event.text.as_deref().map(str::to_owned);
+        table.typed.push((event.state, text));
     }
 }
 
@@ -478,7 +542,10 @@ fn sit_at<G: Game>(game: G, image: Option<Handle<Image>>) -> Sitting<G> {
         .add_message::<PointerInput>()
         .init_resource::<HoverMap>()
         .init_resource::<Table>()
-        .add_systems(Update, (read_keys, pick, read_wheel, read_buttons));
+        .add_systems(
+            Update,
+            (read_keys, read_text, pick, read_wheel, read_buttons),
+        );
     if image.is_some() {
         app.add_systems(Update, (render_world_reports, renderer_hands_back).chain());
     }
@@ -653,6 +720,107 @@ fn which_keys_can_commit_is_the_tables_own() {
     assert_eq!(named["status"], "pressed", "{named}");
     assert_eq!(named["observation"]["keys"], json!(["KeyY"]));
     assert_eq!(named["observation"]["revision"], 1);
+}
+
+#[test]
+fn a_printable_key_carries_its_text_going_down_and_up_and_another_key_none() {
+    let mut seat = sit();
+    seat.table().focus = Some((None, "Field".into()));
+
+    // Y types its letter and Space a space. Tab is not printable, so it carries no
+    // text, though a keyboard sends a tab character with it.
+    let letter = seat.ask(json!({"op": "key", "revision": 0, "key": "KeyY", "focused": "Field"}));
+    let space = seat.ask(json!({"op": "key", "revision": 1, "key": "Space", "focused": "Field"}));
+    let tab = seat.ask(json!({"op": "key", "revision": 2, "key": "Tab"}));
+
+    for response in [&letter, &space, &tab] {
+        assert_eq!(response["status"], "pressed", "{response}");
+    }
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        seat.table().typed,
+        [
+            (ButtonState::Pressed, text("y")),
+            (ButtonState::Released, text("y")),
+            (ButtonState::Pressed, text(" ")),
+            (ButtonState::Released, text(" ")),
+            (ButtonState::Pressed, None),
+            (ButtonState::Released, None),
+        ]
+    );
+}
+
+/// Press each of `characters` through the seat by its name, Space for a space, and
+/// return the text that went down with the keys.
+fn type_through(seat: &mut Sitting<Typist>, characters: &str) -> String {
+    let mut revision = 0;
+    for character in characters.chars() {
+        let name = match character {
+            ' ' => "Space".to_owned(),
+            printable => printable.to_string(),
+        };
+        let response = seat.ask(json!({"op": "key", "revision": revision, "key": name}));
+        assert_eq!(response["status"], "pressed", "{character:?}: {response}");
+        // Y and Space move this table's revision on.
+        revision = response["observation"]["revision"].as_u64().unwrap();
+    }
+    seat.table()
+        .typed
+        .iter()
+        .filter(|(state, _)| *state == ButtonState::Pressed)
+        .filter_map(|(_, text)| text.clone())
+        .collect()
+}
+
+#[test]
+fn the_shared_printable_keys_type_a_paragraph() {
+    let mut seat = sit_at(Typist, None);
+    let paragraph = "Ana's 2 (or 3?) knives: \"Yes!\" - hide them @once/now; go.";
+
+    assert_eq!(type_through(&mut seat, paragraph), paragraph);
+}
+
+#[test]
+fn each_shared_printable_key_is_named_by_its_text_and_pressed_on_its_us_layout_key() {
+    let mut seat = sit_at(Typist, None);
+    // The digits, each letter in lower then upper case, then the punctuation, as
+    // Cuba Libre's proclamation field named them on 2026-12-15.
+    let names = "0123456789aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ!@(),.'\";:/?-";
+
+    assert_eq!(type_through(&mut seat, names), names);
+    // A US keyboard's keys for them: the digit row, the letters, and each mark's key,
+    // shifted or not.
+    let marks = [
+        "Digit1",
+        "Digit2",
+        "Digit9",
+        "Digit0",
+        "Comma",
+        "Period",
+        "Quote",
+        "Quote",
+        "Semicolon",
+        "Semicolon",
+        "Slash",
+        "Slash",
+        "Minus",
+    ];
+    let physical: Vec<String> = (0..10)
+        .map(|digit| format!("Digit{digit}"))
+        .chain(('A'..='Z').flat_map(|letter| [format!("Key{letter}"), format!("Key{letter}")]))
+        .chain(marks.map(String::from))
+        .collect();
+    assert_eq!(seat.table().keys, physical);
+    // In that order, then the table's own Space.
+    let refused = seat.ask(json!({"op": "key", "revision": 2, "key": "Enter"}));
+    let known: Vec<String> = names.chars().map(String::from).collect();
+    assert_eq!(
+        refused["error"],
+        format!(
+            "Unknown key \"Enter\". Known keys: {}, Space.",
+            known.join(", ")
+        )
+    );
 }
 
 #[test]
