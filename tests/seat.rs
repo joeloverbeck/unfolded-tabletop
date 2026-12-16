@@ -71,7 +71,7 @@ struct Table {
     keys: Vec<String>,
     /// Each keyboard message the table read, in order: whether its key went down or
     /// up, and the text it carried.
-    typed: Vec<(ButtonState, Option<String>)>,
+    keyboard: Vec<(ButtonState, Option<String>)>,
     /// The pieces clicked: pressed and released while under the pointer.
     clicked: Vec<String>,
     wheels: Vec<(f32, f32)>,
@@ -101,7 +101,7 @@ impl Default for Table {
             focus: None,
             interrupts: Vec::new(),
             keys: Vec::new(),
-            typed: Vec::new(),
+            keyboard: Vec::new(),
             clicked: Vec::new(),
             wheels: Vec::new(),
             scrolls: Vec::new(),
@@ -266,8 +266,9 @@ impl Game for Uninterrupted {
     }
 }
 
-/// [`Plain`] with a text field to type into: the seat may press the shared printable
-/// keys, and Space, which commits nothing here.
+/// [`Plain`] with a text field's keys: the shared printable keys and Space, none of
+/// which commits, so the seat presses each without asking what has focus. It leaves
+/// [`Game::focus`] and [`Game::interrupts`] to the seat's defaults.
 struct Typist;
 
 impl Game for Typist {
@@ -368,7 +369,7 @@ fn read_keys(
 fn read_text(mut events: MessageReader<KeyboardInput>, mut table: ResMut<Table>) {
     for event in events.read() {
         let text = event.text.as_deref().map(str::to_owned);
-        table.typed.push((event.state, text));
+        table.keyboard.push((event.state, text));
     }
 }
 
@@ -738,7 +739,7 @@ fn a_printable_key_carries_its_text_going_down_and_up_and_another_key_none() {
     }
     let text = |text: &str| Some(text.to_owned());
     assert_eq!(
-        seat.table().typed,
+        seat.table().keyboard,
         [
             (ButtonState::Pressed, text("y")),
             (ButtonState::Released, text("y")),
@@ -765,7 +766,7 @@ fn type_through(seat: &mut Sitting<Typist>, characters: &str) -> String {
         revision = response["observation"]["revision"].as_u64().unwrap();
     }
     seat.table()
-        .typed
+        .keyboard
         .iter()
         .filter(|(state, _)| *state == ButtonState::Pressed)
         .filter_map(|(_, text)| text.clone())

@@ -1306,8 +1306,8 @@ impl<G: Game> Seat<G> {
     }
 
     /// Press and release one key decided on `revision`. A key that can commit, or any
-    /// key given `focused`, presses only when the named control has focus. A printable
-    /// key carries its text going down and coming up, as the module says.
+    /// key given `focused`, presses only when the named control has focus. The module
+    /// says which text each key carries.
     fn key(&mut self, app: &mut App, name: &str, revision: u64, focused: Option<&str>) -> Response {
         let pressable = self.game.keys().iter().find(|key| key.name == name);
         let pressable = pressable.map(|key| {
@@ -1351,9 +1351,6 @@ impl<G: Game> Seat<G> {
         else {
             return self.refused(app, "The seat has no logical primary window.".into());
         };
-        // The text a keyboard sends with a printable key: its character, or a space.
-        // Other keys carry none here, though a keyboard sends a control character with
-        // some, such as a carriage return with Enter.
         let text = match &logical {
             Key::Character(text) => Some(text.clone()),
             Key::Space => Some(" ".into()),
