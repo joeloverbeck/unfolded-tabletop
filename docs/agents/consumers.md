@@ -180,6 +180,7 @@ before running affected checks.
 ## Between Tides (private)
 
 - **Verify:** `cargo xtask verify`, its one check, which must pass on the new pin.
+- **Held capture:** `held-start` cannot drive its seat. Run each executable directly, by the capture route its own instructions give, and write a `<case>.record` beside each picture with the `executable:` line `held-start` writes, so that `compare-captures` can tell whether two captures came from one executable.
 - **Merge:** each piece of work reaches its main through its own pull request once its check passes on the exact head and the owner has chosen everything a player sees in it. An extraction's issue there links each pull request here and in the games it migrates, and records the new revision and the rollback, which is reverting the pins.
 - **Pins:** every package from this repository and the `wgpu-hal` patch come from one revision, moved together.
 - **Work-item limit:** set by the owner for each run of its work.
