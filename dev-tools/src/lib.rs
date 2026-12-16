@@ -3,7 +3,7 @@
 //! This crate is independent of the tabletop runtime and rendering dependencies,
 //! and the runtime crate does not depend on it.
 //!
-//! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`],
+//! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`], [`bevy_version`],
 //! [`source_analysis`], [`window_capture`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
 //! recording commands in a
 //! process of their own, which installs its interrupt handler there. Reader arguments keep their
@@ -22,6 +22,7 @@ use std::{
     path::Path,
 };
 
+pub mod bevy_version;
 pub mod check;
 pub mod process;
 pub mod reader;

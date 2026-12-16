@@ -1,10 +1,11 @@
 # Local Vulkan staging workaround
 
-This directory vendors the published `wgpu-hal` **30.0.1** crate. It retains the upstream MIT and Apache-2.0 licenses and source notices.
+This directory vendors the published `wgpu-hal` **30.0.2** crate. It retains the upstream MIT and Apache-2.0 licenses and source notices.
 
-- Crates.io package: <https://crates.io/crates/wgpu-hal/30.0.1>
-- Pristine `.crate` SHA256: `b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58`
-- Upstream repository revision from `.cargo_vcs_info.json`: `40f4a34ebaf56f9a046231f54125ad046239d3f3`, path `wgpu-hal`.
+- Crates.io package: <https://crates.io/crates/wgpu-hal/30.0.2>
+- Pristine `.crate` SHA256: `a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff`, the crates.io index checksum.
+- Upstream repository revision: the package carries no `.cargo_vcs_info.json`, and upstream's annotated tag `v30.0.2` points at commit `2b38d994b38dd001157d31fd3321111103a8dd80`, path `wgpu-hal`.
+- The patch was carried from 30.0.1 for #197. Between the two pristine packages, upstream changed only `Cargo.toml`, its `Cargo.lock` and `src/metal/surface.rs`, and dropped `.cargo_vcs_info.json`. None of the patched files changed, so the patch applies unchanged, and the Linux Vulkan path it changes is upstream's 30.0.1 path. The native comparison under "Verification and removal" was not repeated for this move: the owner chose on 2026-12-15 to repeat it at the first move to a new major version of wgpu (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`).
 - `Cargo.toml` is the published normalized manifest; `Cargo.toml.orig` and the upstream package metadata remain available. Upstream checksum metadata describes the pristine package, not the locally modified source.
 - Cargo's generated `.cargo-ok` unpack marker is omitted. Repository attributes preserve the upstream source's line endings.
 - Local Rust changes are confined to `src/vulkan/adapter.rs`, `device.rs`, `mod.rs`, and the new `upload_memory.rs`. No other upstream executable source is modified.
@@ -38,4 +39,4 @@ cargo test --locked --manifest-path vendor/wgpu-hal/Cargo.toml --lib --no-defaul
 
 This standalone upstream package test uses its included lockfile and may need registry access for test dependencies not used by the application.
 
-Keep this patch only while the observed issue requires it. On a dependency or driver update, rebase against pristine upstream source and repeat the default-versus-host-staging native comparison on the affected hardware. Remove the Cargo patch and vendored copy when an upstream solution, or repeated measurements of the original path, removes the need. Do not expand the adapter match without corresponding native evidence.
+Keep this patch only while the observed issue requires it. On a dependency update, rebase against pristine upstream source. Repeat the default-versus-host-staging native comparison on the affected hardware after a driver update, and at the first move to a new major version of wgpu before porting the patch to it (`docs/adr/0001-keep-every-game-on-the-newest-bevy.md`). Remove the Cargo patch and vendored copy when an upstream solution, or repeated measurements of the original path, removes the need. Do not expand the adapter match without corresponding native evidence.
