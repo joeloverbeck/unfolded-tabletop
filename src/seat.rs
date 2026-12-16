@@ -77,6 +77,13 @@
 //! so a press would arrive twice. Nor does it trigger observers, queue table actions or
 //! call handlers.
 //!
+//! A printable key's `KeyboardInput` carries the text a keyboard sends with it, so a
+//! text field such as Bevy's `TextInput` takes it: the logical key's character, or a
+//! space for Space. Its press and its release both carry it, as winit 0.30's X11
+//! keyboard sends them. Other keys carry no text, though a keyboard sends a control
+//! character with some, such as a carriage return with Enter. [`TYPED_KEYS`] names
+//! the printable keys a text field takes.
+//!
 //! A table that exits ends its session. The seat finds the exit after each of its own
 //! steps, and before each request from an update it did not run, such as Bevy's
 //! default render-error handler quitting from the render world's extract, while Bevy
@@ -356,6 +363,99 @@ pub enum Logical {
     /// A character key, by the text it types.
     Typed(&'static str),
 }
+
+/// The printable keys a text field takes, for a game whose seat types into one: the
+/// digits, each letter in lower then upper case, and thirteen punctuation marks, in
+/// that order. Each is named by the text it types and pressed on the key that types
+/// it on a US keyboard, shifted or not; the seat presses no Shift. None of them
+/// commits. Space, Enter, Backspace and whether any key commits stay the game's own.
+pub static TYPED_KEYS: [SeatKey; 75] = {
+    const fn typed(text: &'static str, code: KeyCode) -> SeatKey {
+        SeatKey {
+            name: text,
+            code,
+            logical: Logical::Typed(text),
+            commits: false,
+        }
+    }
+    [
+        typed("0", KeyCode::Digit0),
+        typed("1", KeyCode::Digit1),
+        typed("2", KeyCode::Digit2),
+        typed("3", KeyCode::Digit3),
+        typed("4", KeyCode::Digit4),
+        typed("5", KeyCode::Digit5),
+        typed("6", KeyCode::Digit6),
+        typed("7", KeyCode::Digit7),
+        typed("8", KeyCode::Digit8),
+        typed("9", KeyCode::Digit9),
+        typed("a", KeyCode::KeyA),
+        typed("A", KeyCode::KeyA),
+        typed("b", KeyCode::KeyB),
+        typed("B", KeyCode::KeyB),
+        typed("c", KeyCode::KeyC),
+        typed("C", KeyCode::KeyC),
+        typed("d", KeyCode::KeyD),
+        typed("D", KeyCode::KeyD),
+        typed("e", KeyCode::KeyE),
+        typed("E", KeyCode::KeyE),
+        typed("f", KeyCode::KeyF),
+        typed("F", KeyCode::KeyF),
+        typed("g", KeyCode::KeyG),
+        typed("G", KeyCode::KeyG),
+        typed("h", KeyCode::KeyH),
+        typed("H", KeyCode::KeyH),
+        typed("i", KeyCode::KeyI),
+        typed("I", KeyCode::KeyI),
+        typed("j", KeyCode::KeyJ),
+        typed("J", KeyCode::KeyJ),
+        typed("k", KeyCode::KeyK),
+        typed("K", KeyCode::KeyK),
+        typed("l", KeyCode::KeyL),
+        typed("L", KeyCode::KeyL),
+        typed("m", KeyCode::KeyM),
+        typed("M", KeyCode::KeyM),
+        typed("n", KeyCode::KeyN),
+        typed("N", KeyCode::KeyN),
+        typed("o", KeyCode::KeyO),
+        typed("O", KeyCode::KeyO),
+        typed("p", KeyCode::KeyP),
+        typed("P", KeyCode::KeyP),
+        typed("q", KeyCode::KeyQ),
+        typed("Q", KeyCode::KeyQ),
+        typed("r", KeyCode::KeyR),
+        typed("R", KeyCode::KeyR),
+        typed("s", KeyCode::KeyS),
+        typed("S", KeyCode::KeyS),
+        typed("t", KeyCode::KeyT),
+        typed("T", KeyCode::KeyT),
+        typed("u", KeyCode::KeyU),
+        typed("U", KeyCode::KeyU),
+        typed("v", KeyCode::KeyV),
+        typed("V", KeyCode::KeyV),
+        typed("w", KeyCode::KeyW),
+        typed("W", KeyCode::KeyW),
+        typed("x", KeyCode::KeyX),
+        typed("X", KeyCode::KeyX),
+        typed("y", KeyCode::KeyY),
+        typed("Y", KeyCode::KeyY),
+        typed("z", KeyCode::KeyZ),
+        typed("Z", KeyCode::KeyZ),
+        typed("!", KeyCode::Digit1),
+        typed("@", KeyCode::Digit2),
+        typed("(", KeyCode::Digit9),
+        typed(")", KeyCode::Digit0),
+        typed(",", KeyCode::Comma),
+        typed(".", KeyCode::Period),
+        typed("'", KeyCode::Quote),
+        typed("\"", KeyCode::Quote),
+        typed(";", KeyCode::Semicolon),
+        typed(":", KeyCode::Semicolon),
+        typed("/", KeyCode::Slash),
+        typed("?", KeyCode::Slash),
+        typed("-", KeyCode::Minus),
+    ]
+};
 
 /// The whole game-facing interface of the seat. A table supplies what needs knowledge
 /// of its game: its observation and revision, how a name resolves to screen positions
@@ -1206,7 +1306,8 @@ impl<G: Game> Seat<G> {
     }
 
     /// Press and release one key decided on `revision`. A key that can commit, or any
-    /// key given `focused`, presses only when the named control has focus.
+    /// key given `focused`, presses only when the named control has focus. The module
+    /// says which text each key carries.
     fn key(&mut self, app: &mut App, name: &str, revision: u64, focused: Option<&str>) -> Response {
         let pressable = self.game.keys().iter().find(|key| key.name == name);
         let pressable = pressable.map(|key| {
@@ -1250,12 +1351,17 @@ impl<G: Game> Seat<G> {
         else {
             return self.refused(app, "The seat has no logical primary window.".into());
         };
+        let text = match &logical {
+            Key::Character(text) => Some(text.clone()),
+            Key::Space => Some(" ".into()),
+            _ => None,
+        };
         for state in [ButtonState::Pressed, ButtonState::Released] {
             app.world_mut().write_message(KeyboardInput {
                 key_code: code,
                 logical_key: logical.clone(),
                 state,
-                text: None,
+                text: text.clone(),
                 repeat: false,
                 window,
             });
