@@ -38,7 +38,7 @@ case ${1:-} in
 esac
 [ $# -eq 3 ] || { usage >&2; exit 2; }
 kind=$1 ref=$2 file=$3
-[ -r "$file" ] || fail "cannot read $file"
+[ -r "$file" ] && [ ! -d "$file" ] || fail "cannot read $file"
 
 # `gh api` fills in {owner} and {repo} from this checkout.
 place='{owner}/{repo}'
@@ -53,12 +53,18 @@ case $kind in
 esac
 "${read[@]}" >"$scratch/json" || fail "cannot read $kind $ref"
 stored=$scratch/body
-jq -j .body "$scratch/json" >"$stored" || fail "no body in what GitHub gave for $kind $ref"
+jq -je '.body | strings' "$scratch/json" >"$stored" || fail "$kind $ref has no body"
 
-if cmp -s -- "$stored" "$file"; then
-  echo "posted-matches: $kind $ref matches $file"
-else
-  where=$(cmp -- "$stored" "$file" 2>&1 | head -1 || true)
-  echo "posted-matches: $kind $ref differs from $file: ${where//"$stored"/the stored text}"
-  exit 1
-fi
+# One read of FILE, which can be a pipe: cmp exits 0 on a match, 1 on a difference,
+# 2 on trouble.
+compared=0
+where=$(cmp -- "$stored" "$file" 2>&1) || compared=$?
+where=${where//"$stored"/the stored text}
+case $compared in
+  0) echo "posted-matches: $kind $ref matches $file" ;;
+  1)
+    echo "posted-matches: $kind $ref differs from $file: $where"
+    exit 1
+    ;;
+  *) fail "cannot compare $kind $ref with $file: $where" ;;
+esac

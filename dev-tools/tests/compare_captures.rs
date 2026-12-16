@@ -350,7 +350,7 @@ fn a_crop_of_a_large_picture_is_thirty_two_pixels_around_the_largest_difference(
 }
 
 #[test]
-fn no_crop_is_written_when_no_pixel_differs() {
+fn no_crop_is_written_when_no_pixel_changed() {
     let (run, crop) = cropped(&plain(), &plain(), &[]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
