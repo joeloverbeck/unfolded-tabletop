@@ -147,7 +147,7 @@ Run either with `--help` for its full description.
 
   ```sh
   cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin compare-captures -- \
-    <before.png> <after.png> [--ignore x,y,width,height] [--threshold <level>] [--limit <count>]
+    <before.png> <after.png> [--ignore x,y,width,height] [--threshold <level>] [--limit <count>] [--crop <png>]
   ```
 
 - **`move-pin`** moves every pin of this repository in a game's checkout to one

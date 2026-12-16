@@ -40,20 +40,10 @@ EOF
 gh issue create --title "Verify the recorded revision" --body-file "$body_file"
 ```
 
-When exact bytes matter, set `issue_number` to the created or edited issue's
-number and compare the stored body with the file. `jq -j` writes the body
-without adding a newline.
-
-```bash
-gh issue view "$issue_number" --json body | jq -j '.body' | cmp - "$body_file"
-```
-
-For a comment just posted, compare the last comment the same way. `gh --jq`
-adds a newline, so use `jq -j`.
-
-```bash
-gh issue view "$issue_number" --json comments | jq -j '.comments[-1].body' | cmp - "$body_file"
-```
+When exact bytes matter, compare what GitHub stored with the file:
+`scripts/posted-matches issue|pr|comment <number or comment id> "$body_file"`
+(`--help`; `--repo` for another repository). It reads the body with `jq -j`:
+`gh --jq` adds a newline, and a comparison through it fails.
 
 ## Source citations
 

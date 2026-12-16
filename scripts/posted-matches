@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Compare text posted on GitHub with the file it was posted from, byte for byte.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: scripts/posted-matches [--repo OWNER/NAME] issue|pr|comment REF FILE
+
+Compare what GitHub stores with FILE, byte for byte, and say whether they match:
+  issue N     the body of issue N
+  pr N        the body of pull request N
+  comment ID  an issue's or a pull request's comment, by its id (the number after
+              `issuecomment-` in its link)
+
+`gh ... --jq .body` adds a newline after the body, so a comparison through it
+differs from a file that ends without one. This reads the body with `jq -j`, which
+adds nothing. --repo names another repository; the default is this checkout's.
+
+Exit status: 0 when the stored text matches FILE, 1 when it differs, and 2 on a
+usage error or a failed read.
+EOF
+}
+
+repo=
+if [ "${1:-}" = --repo ]; then
+  [ $# -ge 2 ] || { usage >&2; exit 2; }
+  repo=$2
+  shift 2
+fi
+case ${1:-} in
+  -h | --help) usage; exit 0 ;;
+esac
+[ $# -eq 3 ] || { usage >&2; exit 2; }
+kind=$1 ref=$2 file=$3
+[ -f "$file" ] || { echo "posted-matches: no file $file" >&2; exit 2; }
+
+# `gh api` fills in {owner} and {repo} from this checkout.
+place='{owner}/{repo}'
+[ -z "$repo" ] || place=$repo
+scratch=$(mktemp -d)
+trap 'rm -rf -- "${scratch:?}"' EXIT
+case $kind in
+  issue) read=(gh issue view "$ref" ${repo:+--repo "$repo"} --json body) ;;
+  pr) read=(gh pr view "$ref" ${repo:+--repo "$repo"} --json body) ;;
+  comment) read=(gh api "repos/$place/issues/comments/$ref") ;;
+  *) usage >&2; exit 2 ;;
+esac
+"${read[@]}" >"$scratch/json" || { echo "posted-matches: cannot read $kind $ref" >&2; exit 2; }
+stored=$scratch/body
+jq -j .body "$scratch/json" >"$stored"
+
+if cmp -s -- "$stored" "$file"; then
+  echo "posted-matches: $kind $ref matches $file"
+else
+  echo "posted-matches: $kind $ref differs from $file: $(cmp -- "$stored" "$file" 2>&1 | head -1)"
+  exit 1
+fi

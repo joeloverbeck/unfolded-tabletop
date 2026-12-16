@@ -58,7 +58,8 @@ fn identical_pictures_differ_nowhere() {
         "threshold: 0, limit: 0, ignored: none\n\
          differing pixels: 0\n\
          largest difference: 0\n\
-         bounding box: none\n"
+         bounding box: none\n\
+         by size of difference: none\n"
     );
 }
 
@@ -71,8 +72,9 @@ fn a_known_change_reports_its_count_largest_difference_and_box() {
         run.stdout,
         "threshold: 0, limit: 0, ignored: none\n\
          differing pixels: 2\n\
-         largest difference: 100\n\
-         bounding box: 2,1,4,4\n"
+         largest difference: 100 at 2,1\n\
+         bounding box: 2,1,4,4\n\
+         by size of difference: 4-7: 1, 64-127: 1\n"
     );
 }
 
@@ -84,8 +86,9 @@ fn a_change_inside_the_ignored_rectangle_is_not_counted() {
         run.stdout,
         "threshold: 0, limit: 0, ignored: 1,0,2,2\n\
          differing pixels: 1\n\
-         largest difference: 5\n\
-         bounding box: 5,4,1,1\n"
+         largest difference: 5 at 5,4\n\
+         bounding box: 5,4,1,1\n\
+         by size of difference: 4-7: 1\n"
     );
 }
 
@@ -95,7 +98,7 @@ fn a_difference_at_the_threshold_does_not_count() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(
         run.stdout
-            .ends_with("differing pixels: 1\nlargest difference: 100\nbounding box: 2,1,1,1\n"),
+            .ends_with("differing pixels: 1\nlargest difference: 100 at 2,1\nbounding box: 2,1,1,1\nby size of difference: 64-127: 1\n"),
         "{}",
         run.stdout
     );
@@ -124,7 +127,7 @@ fn a_change_in_transparency_alone_differs() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(
         run.stdout
-            .ends_with("differing pixels: 1\nlargest difference: 255\nbounding box: 7,5,1,1\n"),
+            .ends_with("differing pixels: 1\nlargest difference: 255 at 7,5\nbounding box: 7,5,1,1\nby size of difference: 128-255: 1\n"),
         "{}",
         run.stdout
     );
@@ -190,6 +193,7 @@ fn help_names_the_exit_statuses() {
         "{text}"
     );
     assert!(text.contains("--threshold <THRESHOLD>"), "{text}");
+    assert!(text.contains("--crop <CROP>"), "{text}");
 }
 
 /// Two captures as `held-start` writes them, `before.table.png` and `after.table.png`,
@@ -236,7 +240,7 @@ fn captures_recorded_from_different_executables_say_so() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stdout
-            .ends_with("bounding box: none\nexecutables: different\n"),
+            .ends_with("bounding box: none\nby size of difference: none\nexecutables: different\n"),
         "{}",
         run.stdout
     );
@@ -244,7 +248,127 @@ fn captures_recorded_from_different_executables_say_so() {
     // A record from before executables were recorded says nothing of them.
     let run = compare_recorded(ONE, "revision: none");
     assert!(
-        run.stdout.ends_with("bounding box: none\n"),
+        run.stdout
+            .ends_with("bounding box: none\nby size of difference: none\n"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn the_sizes_double_from_one_to_two_hundred_fifty_five() {
+    // Ten pixels along the top row, each raised in blue by one of these.
+    let raised = [1u8, 2, 3, 4, 8, 16, 32, 64, 128, 225];
+    let before = RgbaImage::from_pixel(10, 1, Rgba([0, 0, 30, 255]));
+    let mut after = before.clone();
+    for (x, by) in (0..).zip(raised) {
+        after.put_pixel(x, 0, Rgba([0, 0, 30 + by, 255]));
+    }
+    let run = compare(&before, &after, &[]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    // 1 | 2, 3 | 4 | 8 | 16 | 32 | 64 | 128, 225.
+    assert!(
+        run.stdout.ends_with(
+            "largest difference: 225 at 9,0\nbounding box: 0,0,10,1\n\
+             by size of difference: 1: 1, 2-3: 2, 4-7: 1, 8-15: 1, 16-31: 1, 32-63: 1, \
+             64-127: 1, 128-255: 2\n"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
+/// Compare `before` and `after` with `--crop` and read the crop back.
+fn cropped(before: &RgbaImage, after: &RgbaImage, options: &[&str]) -> (Run, Option<RgbaImage>) {
+    let directory = tempfile::tempdir().unwrap();
+    let crop = directory.path().join("crop.png");
+    let mut all = vec!["--crop", crop.to_str().unwrap()];
+    all.extend_from_slice(options);
+    let run = compare(before, after, &all);
+    let picture = crop
+        .is_file()
+        .then(|| image::open(&crop).unwrap().into_rgba8());
+    (run, picture)
+}
+
+#[test]
+fn a_crop_shows_before_after_and_where_around_the_largest_difference() {
+    let (run, crop) = cropped(&plain(), &changed(), &[]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    // The whole 8 by 6 picture fits the 32-pixel window: three panels of 32 by 24, four
+    // times larger, with four black columns between them.
+    assert!(
+        run.stdout.contains(".png shows 0,0,8,6\n"),
+        "{}",
+        run.stdout
+    );
+    let crop = crop.expect("a crop is written");
+    assert_eq!(crop.dimensions(), (104, 24));
+    // (2, 1) is at 8, 4 in each panel; the panels start at 0, 36 and 72.
+    assert_eq!(crop.get_pixel(8, 4), &Rgba([10, 20, 30, 255]));
+    assert_eq!(crop.get_pixel(11, 7), &Rgba([10, 20, 30, 255]));
+    assert_eq!(crop.get_pixel(36 + 8, 4), &Rgba([10, 20, 130, 255]));
+    assert_eq!(crop.get_pixel(72 + 8, 4), &Rgba([255, 0, 255, 255]));
+    // (5, 4), raised by 5, differs too.
+    assert_eq!(crop.get_pixel(72 + 20, 16), &Rgba([255, 0, 255, 255]));
+    // An unchanged pixel in the third panel is the after picture in grey:
+    // (10 * 299 + 20 * 587 + 30 * 114) / 1000 = 18.
+    assert_eq!(crop.get_pixel(72, 0), &Rgba([18, 18, 18, 255]));
+    assert_eq!(crop.get_pixel(32, 0), &Rgba([0, 0, 0, 255]));
+}
+
+#[test]
+fn a_crop_marks_only_the_pixels_that_count() {
+    // At threshold 5 the red change at (5, 4) does not count, so it is not marked.
+    let (run, crop) = cropped(&plain(), &changed(), &["--threshold", "5"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let crop = crop.expect("a crop is written");
+    assert_eq!(crop.get_pixel(72 + 8, 4), &Rgba([255, 0, 255, 255]));
+    // After's (15, 20, 30): (15 * 299 + 20 * 587 + 30 * 114) / 1000 = 19.
+    assert_eq!(crop.get_pixel(72 + 20, 16), &Rgba([19, 19, 19, 255]));
+}
+
+#[test]
+fn a_crop_of_a_large_picture_is_thirty_two_pixels_around_the_largest_difference() {
+    let before = RgbaImage::from_pixel(100, 80, Rgba([10, 20, 30, 255]));
+    let mut after = before.clone();
+    after.put_pixel(90, 3, Rgba([10, 20, 130, 255]));
+    let (run, crop) = cropped(&before, &after, &[]);
+    // Centred on 90 the window would pass the right edge, so it ends there: it starts
+    // at 100 - 32 = 68. Centred on 3 it would start above the top, so it starts at 0.
+    assert!(
+        run.stdout.contains(".png shows 68,0,32,32\n"),
+        "{}",
+        run.stdout
+    );
+    let crop = crop.expect("a crop is written");
+    assert_eq!(crop.dimensions(), (3 * 128 + 8, 128));
+    // (90, 3) is at (90 - 68) * 4 = 88, 12 in each panel; the third starts at 264.
+    assert_eq!(crop.get_pixel(264 + 88, 12), &Rgba([255, 0, 255, 255]));
+    assert_eq!(crop.get_pixel(132 + 88, 12), &Rgba([10, 20, 130, 255]));
+}
+
+#[test]
+fn no_crop_is_written_when_no_pixel_differs() {
+    let (run, crop) = cropped(&plain(), &plain(), &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout.ends_with("crop: none, no pixel differs\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(crop.is_none());
+}
+
+#[test]
+fn the_largest_difference_is_placed_where_it_first_occurs() {
+    // Two pixels raised by 100; rows are read top to bottom, each left to right.
+    let mut after = plain();
+    after.put_pixel(6, 1, Rgba([10, 20, 130, 255]));
+    after.put_pixel(1, 4, Rgba([10, 20, 130, 255]));
+    let run = compare(&plain(), &after, &[]);
+    assert!(
+        run.stdout.contains("largest difference: 100 at 6,1\n"),
         "{}",
         run.stdout
     );
