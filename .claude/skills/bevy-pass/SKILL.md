@@ -77,7 +77,7 @@ A game is done when its pull request has merged, or when it has kept its pin wit
 ## 5. Closeout
 
 When every game is done:
-1. Post the result on the pass issue: each game's pull request, merge commit and issue, what the captures showed, and the burden measured against ADR 0001's ceiling.
+1. Post the result on the pass issue: each game's pull request, and the burden measured against ADR 0001's ceiling. For each public game, add its merge commit, its issue and what its captures showed; a private game's pull request holds its own.
 2. Name the evidence still kept, so Jon can release it.
 3. Add here what this pass taught that the next one should not have to learn again.
 4. Close the pass issue.
