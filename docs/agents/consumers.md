@@ -33,6 +33,8 @@ cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools
 
 Record the "before" case with `--clean` from `main`, then the "after" case from the branch. For each case, use the executable from the full check when its build log ties that executable to the captured revision. If the check did not build the game, build it in the same checkout and keep that build log.
 
+From a game's checkout, `cargo run` reads the game's `.cargo/config.toml` and builds both tools again (Arkham, 2026-12-15). Once this checkout has built them, run `target/debug/held-start` and `target/debug/compare-captures` from here instead.
+
 Before rebuilding in the same target directory, copy the baseline executable and verify its SHA-256 against the held-start record. Use that copy for baseline repeats. Set `baseline_executable` to the path that ran and `out_dir` and `baseline_case` to the output directory and case name passed to `held-start`.
 
 ```sh
@@ -141,6 +143,7 @@ before running affected checks.
 - **Verify:** Checked on 2026-12-14 at `5b1d952a`: from a clean candidate checkout, `scripts/detached --setenv="CARGO_TARGET_DIR=$CARGO_TARGET_DIR" scripts/check` followed by `scripts/detached --wait <run-dir>` ran `scripts/check` in a detached service and printed the granted memory allowance and any competing build at admission (`docs/agents/parallel-work.md`); when running `scripts/heavy scripts/check` in the foreground, wrap it in `timeout 900` and inspect the scope-allowance line at the top of its log (in #180 on 2026-12-14, Cuba Libre's `integration` binary stalled in the `6G/7G` scope). CI runs `scripts/check` on every pull request, and `main` requires it.
 - **Delivery native suite:** Checked on 2026-12-14 at `3d2432ca` (after Cuba Libre #608): for a standalone native-changing PR to `main`, run `CUBA_TEST_CARDS="${XDG_DATA_HOME:-$HOME/.local/share}/cuba-libre-unfolded/cards" scripts/native-shards --test-threads=4 --check-live-base` from the worktree (confirm `check live base: true` in its `run.log`; fall back to `--test-threads=2` after a capture timeout or renderer out-of-memory exit) and follow it with `scripts/detached --wait <evidence-dir>`.
 - **Held capture:** run from its checkout, since its art resolves against the working directory: requests `--request '{"op":"settle"}' --request '{"op":"capture","path":"table.png"}'`, game command `target/debug/cuba-libre --cards <cards> --save <fresh path> --agent-seat`. Two starts of the unchanged table were identical.
+- **Its own lock:** checked on 2026-12-16 at `fd146aaf`, `scripts/heavy` and `scripts/detached` waited on Cuba Libre's own lock, not on this repository's `scripts/build-slot`, so they could start beside another session's build. Run `scripts/heavy` through `scripts/build-slot`, and start a detached run only when `scripts/build-slot --status` shows the slot free.
 - **Hover dwell:** resting on a map space starts its status dwell, and the seat refuses input as busy until it settles. `point` and `settle` before a `drag`, `scroll` or `activate` there.
 - **Kidnap die skip:** the die holds the table unsettled until it lands. While it is in the air, its adapter's `Game::interrupts` lets through an activation of the tray, `kidnap-die`, and Enter or Space naming `kidnap-die` in `"focused"`. All other input is refused as busy. `native_seat_skips_the_die_by_enter_space_or_a_click_on_the_tray` sends each of the three (#77).
 - **Loops:** `native_controls_hover_camera_finish_and_process_restarts` and `native_terror_bells_loop_seamlessly_out_of_step_and_hover_their_space` cross the water and Terror loops with `advance`, two steps a request, and check that each reply took its steps on a settled table (#62).
@@ -180,6 +183,8 @@ before running affected checks.
 ## Between Tides (private)
 
 - **Verify:** `cargo xtask verify`, its one check, which must pass on the new pin.
+- **Held capture:** in the Bevy 0.20.1 pass, on 2026-12-15, `held-start` could not drive its seat. Run each executable directly, by the capture route its own instructions give. Name each picture `<case>.<name>` and write a `<case>.record` beside it with the `executable:` line that `held-start` writes, so that `compare-captures` can tell whether two captures came from one executable.
+- **Closing:** on 2026-12-16 its instructions asked a pull request that completes an issue to name that issue with a closing keyword. That rule wins over `For #N` above.
 - **Merge:** each piece of work reaches its main through its own pull request once its check passes on the exact head and the owner has chosen everything a player sees in it. An extraction's issue there links each pull request here and in the games it migrates, and records the new revision and the rollback, which is reverting the pins.
 - **Pins:** every package from this repository and the `wgpu-hal` patch come from one revision, moved together.
 - **Work-item limit:** set by the owner for each run of its work.

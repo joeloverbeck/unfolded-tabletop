@@ -1,0 +1,3 @@
+interface:
+  display_name: "Bevy Pass"
+  short_description: "Move every game to a new Bevy release"
