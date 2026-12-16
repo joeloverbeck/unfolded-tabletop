@@ -31,6 +31,8 @@ Look for the originating spec, in this order:
 3. A spec file under `docs/`, `specs/`, or `.scratch/` matching the branch name or feature.
 4. If nothing is found, ask the user where the spec is. If they say there isn't one, the **Spec** sub-agent will skip and report "no spec available".
 
+Also look for the text to be published about the change: the pull request's body (`gh pr view --json body`), or a drafted body or comment the user named.
+
 ### 3. Identify the standards sources
 
 Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
@@ -70,9 +72,9 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 - The diff command and commit list.
 - The path or fetched contents of the spec.
 - The text to be published about the change, when there is any: the pull request's body, or a drafted body or comment the user named.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong; (d) when text to be published is given, each figure in it (a count, a time, a size, a measured value) that the evidence it cites does not show. Quote the spec line for each finding. Under 400 words."
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong; (d) when text to be published is given, each figure in it (a count, a time, a size, a measured value) that cites no evidence, or that the evidence it cites does not show. Quote the spec line for each finding of (a) to (c), and the figure for (d). Under 400 words."
 
-If the spec is missing, skip the Spec sub-agent and note this in the final report.
+If the spec is missing, the Spec sub-agent checks only (d), and is skipped when there is no text to be published either; note this in the final report.
 
 ### 5. Aggregate
 

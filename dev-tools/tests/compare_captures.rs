@@ -59,7 +59,7 @@ fn identical_pictures_differ_nowhere() {
          differing pixels: 0\n\
          largest difference: 0\n\
          bounding box: none\n\
-         by size of difference: none\n"
+         changed pixels by size: none\n"
     );
 }
 
@@ -74,7 +74,7 @@ fn a_known_change_reports_its_count_largest_difference_and_box() {
          differing pixels: 2\n\
          largest difference: 100 at 2,1\n\
          bounding box: 2,1,4,4\n\
-         by size of difference: 4-7: 1, 64-127: 1\n"
+         changed pixels by size: 4-7: 1, 64-127: 1\n"
     );
 }
 
@@ -88,7 +88,7 @@ fn a_change_inside_the_ignored_rectangle_is_not_counted() {
          differing pixels: 1\n\
          largest difference: 5 at 5,4\n\
          bounding box: 5,4,1,1\n\
-         by size of difference: 4-7: 1\n"
+         changed pixels by size: 4-7: 1\n"
     );
 }
 
@@ -98,7 +98,7 @@ fn a_difference_at_the_threshold_does_not_count() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(
         run.stdout
-            .ends_with("differing pixels: 1\nlargest difference: 100 at 2,1\nbounding box: 2,1,1,1\nby size of difference: 64-127: 1\n"),
+            .ends_with("differing pixels: 1\nlargest difference: 100 at 2,1\nbounding box: 2,1,1,1\nchanged pixels by size: 4-7: 1, 64-127: 1\n"),
         "{}",
         run.stdout
     );
@@ -127,7 +127,7 @@ fn a_change_in_transparency_alone_differs() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert!(
         run.stdout
-            .ends_with("differing pixels: 1\nlargest difference: 255 at 7,5\nbounding box: 7,5,1,1\nby size of difference: 128-255: 1\n"),
+            .ends_with("differing pixels: 1\nlargest difference: 255 at 7,5\nbounding box: 7,5,1,1\nchanged pixels by size: 128-255: 1\n"),
         "{}",
         run.stdout
     );
@@ -239,8 +239,9 @@ fn captures_recorded_from_different_executables_say_so() {
     let run = compare_recorded(ONE, TWO);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
-        run.stdout
-            .ends_with("bounding box: none\nby size of difference: none\nexecutables: different\n"),
+        run.stdout.ends_with(
+            "bounding box: none\nchanged pixels by size: none\nexecutables: different\n"
+        ),
         "{}",
         run.stdout
     );
@@ -249,14 +250,14 @@ fn captures_recorded_from_different_executables_say_so() {
     let run = compare_recorded(ONE, "revision: none");
     assert!(
         run.stdout
-            .ends_with("bounding box: none\nby size of difference: none\n"),
+            .ends_with("bounding box: none\nchanged pixels by size: none\n"),
         "{}",
         run.stdout
     );
 }
 
 #[test]
-fn the_sizes_double_from_one_to_two_hundred_fifty_five() {
+fn changed_pixels_are_counted_in_sizes_that_double() {
     // Ten pixels along the top row, each raised in blue by one of these.
     let raised = [1u8, 2, 3, 4, 8, 16, 32, 64, 128, 225];
     let before = RgbaImage::from_pixel(10, 1, Rgba([0, 0, 30, 255]));
@@ -270,7 +271,7 @@ fn the_sizes_double_from_one_to_two_hundred_fifty_five() {
     assert!(
         run.stdout.ends_with(
             "largest difference: 225 at 9,0\nbounding box: 0,0,10,1\n\
-             by size of difference: 1: 1, 2-3: 2, 4-7: 1, 8-15: 1, 16-31: 1, 32-63: 1, \
+             changed pixels by size: 1: 1, 2-3: 2, 4-7: 1, 8-15: 1, 16-31: 1, 32-63: 1, \
              64-127: 1, 128-255: 2\n"
         ),
         "{}",
@@ -353,7 +354,7 @@ fn no_crop_is_written_when_no_pixel_differs() {
     let (run, crop) = cropped(&plain(), &plain(), &[]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
-        run.stdout.ends_with("crop: none, no pixel differs\n"),
+        run.stdout.ends_with("crop: none, no pixel changed\n"),
         "{}",
         run.stdout
     );
@@ -369,6 +370,64 @@ fn the_largest_difference_is_placed_where_it_first_occurs() {
     let run = compare(&plain(), &after, &[]);
     assert!(
         run.stdout.contains("largest difference: 100 at 6,1\n"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_crop_is_written_when_every_change_is_within_the_threshold() {
+    let (run, crop) = cropped(&plain(), &changed(), &["--threshold", "100"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stdout.contains("differing pixels: 0\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains(".png shows 0,0,8,6\n"),
+        "{}",
+        run.stdout
+    );
+    // Nothing differs, so nothing is marked: (2, 1) is after's (10, 20, 130) in grey,
+    // (10 * 299 + 20 * 587 + 130 * 114) / 1000 = 29.
+    let crop = crop.expect("a crop is written");
+    assert_eq!(crop.get_pixel(72 + 8, 4), &Rgba([29, 29, 29, 255]));
+}
+
+#[test]
+fn a_crop_is_a_png_whatever_its_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let crop = directory.path().join("crop");
+    let run = compare(&plain(), &changed(), &["--crop", crop.to_str().unwrap()]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let bytes = std::fs::read(&crop).unwrap();
+    assert_eq!(
+        image::guess_format(&bytes).ok(),
+        Some(image::ImageFormat::Png)
+    );
+}
+
+#[test]
+fn a_crop_draws_a_transparent_pixel_opaque() {
+    let mut after = plain();
+    after.put_pixel(7, 5, Rgba([10, 20, 30, 0]));
+    let (_, crop) = cropped(&plain(), &after, &[]);
+    let crop = crop.expect("a crop is written");
+    // (7, 5) is at 28, 20 in each panel; the second starts at 36.
+    assert_eq!(crop.get_pixel(36 + 28, 20), &Rgba([10, 20, 30, 255]));
+    assert_eq!(crop.get_pixel(72 + 28, 20), &Rgba([255, 0, 255, 255]));
+}
+
+#[test]
+fn a_crop_away_from_the_edges_is_centred_on_the_largest_difference() {
+    let before = RgbaImage::from_pixel(100, 80, Rgba([10, 20, 30, 255]));
+    let mut after = before.clone();
+    after.put_pixel(50, 40, Rgba([10, 20, 130, 255]));
+    let (run, _) = cropped(&before, &after, &[]);
+    // 50 - 16 = 34 and 40 - 16 = 24.
+    assert!(
+        run.stdout.contains(".png shows 34,24,32,32\n"),
         "{}",
         run.stdout
     );

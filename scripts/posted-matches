@@ -14,11 +14,17 @@ Compare what GitHub stores with FILE, byte for byte, and say whether they match:
 
 `gh ... --jq .body` adds a newline after the body, so a comparison through it
 differs from a file that ends without one. This reads the body with `jq -j`, which
-adds nothing. --repo names another repository; the default is this checkout's.
+adds nothing. --repo names another repository; the default is the one the current
+directory is a checkout of.
 
 Exit status: 0 when the stored text matches FILE, 1 when it differs, and 2 on a
 usage error or a failed read.
 EOF
+}
+
+fail() {
+  echo "posted-matches: $*" >&2
+  exit 2
 }
 
 repo=
@@ -32,7 +38,7 @@ case ${1:-} in
 esac
 [ $# -eq 3 ] || { usage >&2; exit 2; }
 kind=$1 ref=$2 file=$3
-[ -f "$file" ] || { echo "posted-matches: no file $file" >&2; exit 2; }
+[ -r "$file" ] || fail "cannot read $file"
 
 # `gh api` fills in {owner} and {repo} from this checkout.
 place='{owner}/{repo}'
@@ -45,13 +51,14 @@ case $kind in
   comment) read=(gh api "repos/$place/issues/comments/$ref") ;;
   *) usage >&2; exit 2 ;;
 esac
-"${read[@]}" >"$scratch/json" || { echo "posted-matches: cannot read $kind $ref" >&2; exit 2; }
+"${read[@]}" >"$scratch/json" || fail "cannot read $kind $ref"
 stored=$scratch/body
-jq -j .body "$scratch/json" >"$stored"
+jq -j .body "$scratch/json" >"$stored" || fail "no body in what GitHub gave for $kind $ref"
 
 if cmp -s -- "$stored" "$file"; then
   echo "posted-matches: $kind $ref matches $file"
 else
-  echo "posted-matches: $kind $ref differs from $file: $(cmp -- "$stored" "$file" 2>&1 | head -1)"
+  where=$(cmp -- "$stored" "$file" 2>&1 | head -1 || true)
+  echo "posted-matches: $kind $ref differs from $file: ${where//"$stored"/the stored text}"
   exit 1
 fi

@@ -42,8 +42,7 @@ gh issue create --title "Verify the recorded revision" --body-file "$body_file"
 
 When exact bytes matter, compare what GitHub stored with the file:
 `scripts/posted-matches issue|pr|comment <number or comment id> "$body_file"`
-(`--help`; `--repo` for another repository). It reads the body with `jq -j`:
-`gh --jq` adds a newline, and a comparison through it fails.
+(`--help`).
 
 ## Source citations
 

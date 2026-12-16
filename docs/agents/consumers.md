@@ -28,7 +28,7 @@ Put `For #N.` on its own line in commit messages and pull requests in a game (ch
 cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-seat-client --bin held-start -- \
   --require-success <requests> <short out-dir> <case> -- <game command>
 cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin compare-captures -- \
-  <out-dir>/<before case>.table.png <out-dir>/<after case>.table.png [--threshold 3]
+  <out-dir>/<before case>.table.png <out-dir>/<after case>.table.png [--threshold 3] [--crop <png>]
 ```
 
 Record the "before" case with `--clean` from `main`, then the "after" case from the branch. For each case, use the executable from the full check when its build log ties that executable to the captured revision. If the check did not build the game, build it in the same checkout and keep that build log.
