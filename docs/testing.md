@@ -8,13 +8,16 @@ These checks do not replace any consumer's own: assets, GPU, native acceptance, 
 
 ## Record a check
 
-Run the recorder from the checkout being tested. Choose an existing evidence
-directory outside the worktree and a fresh name for each attempt. For example,
-with `evidence_dir` set to that directory, record a full check as follows.
+Run the recorder from the checkout being tested. Build `unfolded-dev-tools`
+once, then invoke the built binary directly so recorded checks do not nest
+Cargo invocations. Choose an existing evidence directory outside the worktree
+and a fresh name for each attempt. For example, with `evidence_dir` set to
+that directory, record a full check as follows.
 
 ```sh
-cargo run --locked -p unfolded-dev-tools --bin unfolded-dev-tools -- \
-  record-check --output-dir "$evidence_dir/full" -- sh -c 'git rev-parse HEAD && exec scripts/check'
+cargo build --locked -p unfolded-dev-tools --bin unfolded-dev-tools
+target/debug/unfolded-dev-tools record-check \
+  --output-dir "$evidence_dir/full" -- sh -c 'git rev-parse HEAD && exec scripts/check'
 ```
 
 When a build slot or memory scope is required, run the command in that
@@ -91,6 +94,8 @@ RS
 ```
 
 Replace the body with the operation under investigation. The example prints the executable that actually ran. Use `sha256sum` on that path when recording a binary comparison. For a warm build, set `CARGO_TARGET_DIR` to a suitable absolute cache path before the run. The temporary clone can be discarded after inspecting the result.
+
+For repeated disposable probes of **this** repository (`unfolded-tabletop`), its root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`). Cloning into a new `mktemp -d` path on every probe changes that resolved path and recompiles `wgpu-hal` through `bevy` each time; sharing the main checkout's `target/` also invalidates the main checkout's cache. Instead, reuse one fixed probe clone path (fetching from the source checkout with `git fetch --quiet`, then resetting with `git switch --quiet --detach "$revision"` and `git clean -fdx` between probes) and set `CARGO_TARGET_DIR` to a dedicated probe target directory outside the main checkout's `target/`.
 
 ## What the host needs
 
