@@ -4,6 +4,8 @@ A grade claims **pressure**: something that makes the deepening pay now. The car
 
 ## Grades
 
+Grade the change named in the title. If a probe reveals a different fix, keep the original proposal and its evidence together. Give the fix its own scope, evidence, grade and outcome. Change the original grade only for evidence about that proposal. For example, losing a session log on restart can earn a local fix while sharing a last-writer check remains speculative.
+
 - **Strong**: pressure exists now. At least one of: a correction that reached one copy and not the others; a removal or change that an open issue already owes; a defect reproduced on input a consumer really has.
 - **Worth exploring**: the friction is in the code of two or more consumers today, and no such pressure is shown.
 - **Speculative**: everything else, including one consumer, an input no consumer has, and work that the module's documentation or an accepted issue leaves with the consumer.

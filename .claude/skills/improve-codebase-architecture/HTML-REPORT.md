@@ -41,12 +41,12 @@ Repo name, date, and a compact legend: solid box = module, dashed line = seam, r
 
 The diagrams carry the weight. Prose is sparse, plain, and uses the glossary terms (from the `/codebase-design` skill) without ceremony.
 
-Each candidate is one `<article>`:
+Give each candidate one `<article>` with a stable, unique `id`. Its title and badge name and grade the same change.
 
 - **Title**: short, names the deepening (e.g. "Collapse the Order intake pipeline").
 - **Badge row**: recommendation strength, the grade [EVIDENCE.md](EVIDENCE.md) gives the card's Evidence (`Strong` = emerald, `Worth exploring` = amber, `Speculative` = slate), plus a tag for the dependency category (`in-process`, `local-substitutable`, `ports & adapters`, `mock`).
 - **Files**: revision-pinned source links, `font-mono text-sm`.
-- **Probe evidence**: when a finding relies on a short disposable probe, embed its HTML-escaped source in a `<details>` block with a `<summary>Probe source</summary>` and `<pre><code>`. Open a copy of the HTML from a directory containing only that file and check that the source is readable there.
+- **Probe evidence**: put the HTML-escaped source of each disposable probe in its own `<pre><code>…</code></pre>` inside `<details class="probe"><summary>Probe source</summary>…</details>`. Preserve whitespace, including the final newline. The vocabulary check skips these source blocks. It still checks captions, inline code and diagrams.
 - **Before / After diagram**: the centrepiece. Two columns, side by side. See patterns below.
 - **Problem**: one sentence. What hurts.
 - **Evidence**: bullets, one dated fact each: commits by day, consumers by name and count, the issue that owes the work or leaves it with the consumer.
@@ -57,6 +57,36 @@ Each candidate is one `<article>`:
 
 No paragraphs of explanation. If the diagram needs a paragraph to be understood, redraw the diagram.
 
+## Check and update
+
+From the repository root, set `report` to the HTML path. Run [check-report](scripts/check-report) and [check-source-links](../../../scripts/check-source-links) before opening it. For each card with new or revised probes, pass one `--probe ID FILE` per source on that card in display order. The checker compares decoded text, normalizing line endings. Without source files it checks block structure and nonempty text only. Here `first` and `second` are the paths of the two probes for `seat`. Omit both options for a card without probes.
+
+```bash
+checker=.claude/skills/improve-codebase-architecture/scripts/check-report
+"$checker" "$report" --probe seat "$first" --probe seat "$second" &&
+  scripts/check-source-links "$report"
+```
+
+To revise one card, write its complete replacement to a file. Here `card` holds just the article with id `seat`. Stage a fresh copy beside the original. This also works for reports too large for a shell argument.
+
+```bash
+stage=$(mktemp -d "$(dirname "$report")/preview.XXXXXXXX")
+next="$stage/report.html"
+"$checker" "$report" --replace-card seat "$card" --output "$next" \
+  --probe seat "$first" --probe seat "$second" &&
+  scripts/check-source-links "$next"
+```
+
+On failure, keep the original and fix the reported input. Inspect the checked file alone in its directory. For an initial report, copy it into a fresh directory first and point `next` at that copy. With Chrome installed, capture the whole page from the shell.
+
+```bash
+url=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_uri())' "$next")
+google-chrome --headless=new --window-size=1280,6500 --virtual-time-budget=5000 \
+  --screenshot="${TMPDIR:-/tmp}/review-$$.png" "$url"
+```
+
+Inspect every panel. Increase the height if the last panel is clipped. Open the isolated file in a browser and expand each probe disclosure to check readability. Confirm the top recommendation still matches the evidence. Replace the original with the staged file only after these checks and after confirming the original is unchanged since editing began.
+
 ## Diagram patterns
 
 Pick the pattern that fits the candidate. Mix them. Don't make every diagram look the same. Variety is part of the point.
@@ -65,7 +95,7 @@ Pick the pattern that fits the candidate. Mix them. Don't make every diagram loo
 
 Use a Mermaid `flowchart` or `graph` when the point is "X calls Y calls Z, and look at the mess." Wrap it in a Tailwind-styled card so it doesn't feel parachuted in. Style with classDef to colour leakage edges red and the deep module dark. Sequence diagrams work well for "before: 6 round-trips; after: 1."
 
-Mermaid scales a diagram down to fit its column, so keep it narrow: a short sequence diagram with messages of a few words, or a small top-to-bottom flowchart. A left-to-right flowchart of six labelled nodes, or four nodes on one rank, shrinks to unreadable text in a before/after column: build those by hand. `deterministicIds` in the scaffold keeps diagrams rendered in the same millisecond from sharing an id and drawing into each other's panels. Render the file headless (`google-chrome --headless=new --screenshot=<png> <file>`) and look at every panel before the launch.
+Mermaid scales a diagram down to fit its column, so keep it narrow. Use a short sequence diagram or a small top-to-bottom flowchart. Draw wide diagrams by hand. `deterministicIds` in the scaffold keeps diagrams rendered in the same millisecond from sharing an id and drawing into each other's panels.
 
 ```html
 <div class="rounded-lg border border-slate-200 bg-white p-4">
