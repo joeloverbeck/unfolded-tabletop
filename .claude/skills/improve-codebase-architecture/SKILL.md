@@ -10,7 +10,7 @@ Surface architectural friction and propose **deepening opportunities**: refactor
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
-- Use the [design vocabulary](../codebase-design/SKILL.md#glossary) in every suggestion (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**). Apply the deletion test, test through the interface and distinguish a hypothetical seam with one adapter from a real one with two.
+- Use the [design vocabulary](../codebase-design/SKILL.md#glossary) and [principles](../codebase-design/SKILL.md#principles) in every suggestion (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**).
 - The domain language in `GLOSSARY.md` gives names to good seams; ADRs in `docs/adr/` record decisions this command should not re-litigate.
 
 ## Process
@@ -66,7 +66,7 @@ Do NOT propose interfaces yet. After the file is written, ask the user: "Which o
 
 ### 3. Grilling loop
 
-Resume from the selected card. Compare its linked commits with the revisions now under review. If a revision moved, inspect the diff around the cited symbols. Answer the open question at those named revisions and repeat [the evidence checks for each proposed change](EVIDENCE.md). Date the findings and [update the card](HTML-REPORT.md#check-and-update). Keep a distinct discovery in a separately titled note with its own grade and result. Carry forward applicable rule readings within the repository's reuse conditions. Read newly triggered rules in full before recording their IDs.
+Resume from the selected card. Compare its linked commits with the revisions now under review. If a revision moved, inspect the diff around the cited symbols. Answer the open question at those named revisions and repeat [the checks for each proposed change](EVIDENCE.md). Date the findings and [update the card](HTML-REPORT.md#check-and-update), giving each distinct discovery a separately titled note. Carry forward applicable rule readings within the repository's reuse conditions. Read newly triggered rules in full before recording their IDs.
 
 Walk through constraints, dependencies, the shape of the deepened module, what sits behind the seam and which tests survive. Put to the user only what `AGENT-5` reserves for a human, such as whether to select the work, its priority and its appetite. Decide the technical design yourself and record it as your recommendations.
 

@@ -22,10 +22,13 @@ class ReportTests(unittest.TestCase):
         return result.stdout + result.stderr
 
     def test_vocabulary_applies_to_decoded_prose(self):
-        for text in ("component", "comp&#111;nent", "comp&#x6f;nent"):
+        for text in ("component", "comp&#111;nent", "comp&#x6f;nent",
+                     "comp<span>&#111;</span>nent", "comp<!--comment-->onent"):
             with self.subTest(text=text):
                 self.report.write_text(f"<p>{text}</p>")
                 self.assertIn("component", self.check(status=1))
+        self.report.write_text("<p>comp</p><p>onent</p>")
+        self.check()
 
     def test_only_probe_source_is_exempt(self):
         source = "<pre><code>TargetName::Component(&amp;name)</code></pre>"
@@ -71,6 +74,13 @@ class ReportTests(unittest.TestCase):
                     f"<pre><code>{bad}</code></pre></details>"
                 )
                 self.check(status=1)
+
+    def test_probe_must_close_inside_its_disclosure(self):
+        self.report.write_text(
+            "<article id='seat'><details class='probe'><summary>Probe source</summary>"
+            "<pre><code>x</code></details></pre></article>"
+        )
+        self.assertIn("</details>", self.check(status=1))
 
     def test_bad_probe_cannot_publish_a_replacement(self):
         card = self.report.with_name("card.html")

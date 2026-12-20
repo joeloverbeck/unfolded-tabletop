@@ -67,7 +67,7 @@ checker=.claude/skills/improve-codebase-architecture/scripts/check-report
   scripts/check-source-links "$report"
 ```
 
-To revise one card, write its complete replacement to a file. Here `card` holds just the article with id `seat`. Stage a fresh copy beside the original. This also works for reports too large for a shell argument.
+Before revising a card, capture the original with `before=$(sha256sum -- "$report")`. Write its complete replacement to a file. Here `card` holds just the article with id `seat`. Stage a fresh copy beside the original. This also works for reports too large for a shell argument.
 
 ```bash
 stage=$(mktemp -d "$(dirname "$report")/preview.XXXXXXXX")
@@ -85,7 +85,7 @@ google-chrome --headless=new --window-size=1280,6500 --virtual-time-budget=5000 
   --screenshot="${TMPDIR:-/tmp}/review-$$.png" "$url"
 ```
 
-Inspect every panel. Increase the height if the last panel is clipped. Open the isolated file in a browser and expand each probe disclosure to check readability. Confirm the top recommendation still matches the evidence. Replace the original with the staged file only after these checks and after confirming the original is unchanged since editing began.
+Inspect every panel. Increase the height if the last panel is clipped. Open the isolated file in a browser and expand each probe disclosure to check readability. Confirm the top recommendation still matches the evidence. For a revision, install the checked copy with `printf '%s\n' "$before" | sha256sum --check && mv -- "$next" "$report"`. If the digest changed, restart from the current report.
 
 ## Diagram patterns
 

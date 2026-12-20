@@ -9,6 +9,16 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 
+# A word can span inline markup or a comment, but not separate paragraphs,
+# diagram labels or table cells in the report scaffold.
+BLOCKS = set("""
+    article aside blockquote br dd details div dl dt figcaption figure footer
+    h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section summary table
+    td text th tr ul
+""".split())
+SCOPED = {"article", "details", "summary", "pre"}
+
+
 class Report(HTMLParser):
     def __init__(self, source):
         super().__init__()
@@ -20,15 +30,14 @@ class Report(HTMLParser):
         self.hidden = None
         self.mermaid = False
         self.details = []  # None for ordinary details, source count for a probe.
-        self.in_summary = False
-        self.in_pre = False
+        self.stack = []
         self.code = None
         self.card = None
         self.probes = defaultdict(list)
         self.feed(source)
         self.close()
-        if self.code is not None or self.in_pre or self.details or self.card is not None:
-            raise ValueError("unclosed code, pre, details or article block")
+        if self.stack or self.code is not None:
+            raise ValueError("unclosed report block")
 
     def source_offset(self):
         line, column = self.getpos()
@@ -41,6 +50,8 @@ class Report(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if self.code is not None:
             raise ValueError(f"escape <{tag}> in probe source")
+        if tag in BLOCKS:
+            self.prose.append(" ")
         attrs = dict(attrs)
         classes = (attrs.get("class") or "").split()
         if tag in ("style", "script"):
@@ -54,16 +65,18 @@ class Report(HTMLParser):
             self.start = self.source_offset()
         elif tag == "details":
             self.details.append(0 if "probe" in classes else None)
-        elif tag == "summary":
-            self.in_summary = True
-        elif tag == "pre":
-            self.in_pre = True
-        elif tag == "code" and self.in_pre and self.details and self.details[-1] is not None:
+        elif tag == "code" and self.stack[-2:] == ["details", "pre"] and self.details[-1] is not None:
             self.code = []
+        if tag in SCOPED:
+            self.stack.append(tag)
         if "mermaid" in classes:
             self.mermaid = True
 
     def handle_endtag(self, tag):
+        if tag in SCOPED and (not self.stack or self.stack.pop() != tag):
+            raise ValueError(f"unexpected </{tag}>")
+        if tag in BLOCKS:
+            self.prose.append(" ")
         if self.code is not None:
             if tag != "code":
                 raise ValueError(f"expected </code> before </{tag}>")
@@ -73,18 +86,10 @@ class Report(HTMLParser):
             self.probes[self.card].append(source.replace("\r\n", "\n").replace("\r", "\n"))
             self.details[-1] += 1
             self.code = None
-        elif tag == "pre":
-            self.in_pre = False
-        elif tag == "summary":
-            self.in_summary = False
         elif tag == "details":
-            if not self.details:
-                raise ValueError("unexpected </details>")
             if self.details.pop() == 0:
                 raise ValueError("probe disclosure has no <pre><code> source")
         elif tag == "article":
-            if self.card is None or self.details or self.in_pre:
-                raise ValueError("unexpected </article>")
             self.cards[self.card] = (self.start, self.source.index(">", self.source_offset()) + 1)
             self.card = None
         if tag == self.hidden:
@@ -97,7 +102,7 @@ class Report(HTMLParser):
             self.scripts.append(text)
         elif not self.hidden:
             # The original scaffold identified probes by their summary alone.
-            if self.in_summary and self.details and text.strip() == "Probe source":
+            if self.stack[-2:] == ["details", "summary"] and text.strip() == "Probe source":
                 self.details[-1] = 0
             self.prose.append(text)
 
@@ -116,7 +121,7 @@ class Report(HTMLParser):
             re.search(r"\bdeterministicIds:\s*true\b", script) for script in self.scripts
         ):
             raise ValueError("Mermaid diagrams need deterministicIds: true in mermaid.initialize")
-        prose = " ".join(" ".join(self.prose).split())
+        prose = " ".join("".join(self.prose).split())
         match = re.search(r"\b(components?|services?|APIs?|boundar(?:y|ies))\b", prose, re.I)
         if match:
             excerpt = prose[max(0, match.start() - 50):match.end() + 50]

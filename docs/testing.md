@@ -64,17 +64,17 @@ choose a fresh directory.
 
 Before queuing a heavy run, check any lightweight standalone probe in its temporary directory. Use `bash -n probe.sh` for Bash, `python3 -m py_compile probe.py` for Python or `rustc --edition 2024 --emit=metadata probe.rs` for a standalone Rust program. Fix any errors before queuing. These checks do not run the probe.
 
-For a probe that needs game dependencies, add a Cargo example in a temporary copy at the revision under review. Building there uses the game's lockfile, workspace patches and features. The clone below also works across filesystems. Start in a Cuba Libre checkout with `shared_checkout` set to this repository's absolute path. See the [game's build controls](agents/consumers.md#cuba-libre-unfolded).
+For a probe that needs game dependencies, add a Cargo example in a temporary copy at the revision under review. Building there uses the game's lockfile, workspace patches and features. The clone below also works across filesystems. Start in a Cuba Libre checkout with `revision` set to the full commit under review and `shared_checkout` set to this repository's absolute path. See the [game's build controls](agents/consumers.md#cuba-libre-unfolded).
 
 ```bash
 (
-  set -e
+  set -eu
   probe_dir=$(mktemp -d)
-  revision=$(git rev-parse HEAD)
   git clone --quiet --no-hardlinks --no-checkout . "$probe_dir/game"
   cd "$probe_dir/game"
   git switch --quiet --detach "$revision"
-  git rev-parse HEAD
+  test "$(git rev-parse HEAD)" = "$revision"
+  echo "$revision"
   mkdir -p examples
   cat > examples/mesh_probe.rs <<'RS'
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCastSettings, RayCastVisibility};
