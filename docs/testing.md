@@ -2,7 +2,7 @@
 
 Run `scripts/check` from a clean clone before publication. CI runs the same entry point on Ubuntu, without game assets or a desktop. A focused command is only partial evidence. Cargo applies a positional test-name filter to every named target and exits `0` when all tests are filtered out, so run `--lib <mod>::` and `--test <bin>` as separate commands rather than combining them.
 
-`scripts/check` runs, in order: formatting; `scripts/check-docs`, which fails if a relative link or heading anchor in the repository's own Markdown, tracked or untracked but not ignored, does not resolve (it fetches no remote link, and skips `vendor/`, the verbatim constitution under `docs/principles/` and the `AGENTS.md` symlink); a search that fails if code in `src` or `seat-client/src` spells a seat status as a string literal (tests keep the spelling as the wire's oracle); a search that fails if a `#[deprecated]` outside `vendor/` has no note saying `removed in #N`; a check that any example with a `[dependencies]` TOML snippet declares every crate it imports; a check that every integration test under `tests/` directly calling `UnixListener::bind`, a literal `Command::new("...")`, `ptrace`, or `"/proc` is named in backticks under the matching requirement bullet in this file; strict Clippy on the workspace and on `unfolded-tabletop` with `render` and with `seat`; a check that no workspace member other than `unfolded-tabletop` reaches Bevy and that `unfolded-random` has no dependency, with each Bevy-free package linted alone, since a workspace build can supply a dependency feature that a consumer depending on that package alone would lack; rustdoc for the workspace and for `unfolded-tabletop` with `seat`, with warnings denied, so every doc link resolves; the workspace's tests and `unfolded-tabletop`'s with `render` and with `seat`; and the `vulkan::upload_memory` regression tests of `vendor/wgpu-hal`, from its own manifest and tracked lockfile.
+`scripts/check` runs, in order: formatting; `scripts/check-docs`, which fails if a relative link or heading anchor in the repository's own Markdown, tracked or untracked but not ignored, does not resolve (it fetches no remote link, and skips `vendor/`, the verbatim constitution under `docs/principles/` and the `AGENTS.md` symlink); the architecture report checker and card update tests with local HTML fixtures; a search that fails if code in `src` or `seat-client/src` spells a seat status as a string literal (tests keep the spelling as the wire's oracle); a search that fails if a `#[deprecated]` outside `vendor/` has no note saying `removed in #N`; a check that any example with a `[dependencies]` TOML snippet declares every crate it imports; a check that every integration test under `tests/` directly calling `UnixListener::bind`, a literal `Command::new("...")`, `ptrace`, or `"/proc` is named in backticks under the matching requirement bullet in this file; strict Clippy on the workspace and on `unfolded-tabletop` with `render` and with `seat`; a check that no workspace member other than `unfolded-tabletop` reaches Bevy and that `unfolded-random` has no dependency, with each Bevy-free package linted alone, since a workspace build can supply a dependency feature that a consumer depending on that package alone would lack; rustdoc for the workspace and for `unfolded-tabletop` with `seat`, with warnings denied, so every doc link resolves; the workspace's tests and `unfolded-tabletop`'s with `render` and with `seat`; and the `vulkan::upload_memory` regression tests of `vendor/wgpu-hal`, from its own manifest and tracked lockfile.
 
 These checks do not replace any consumer's own: assets, GPU, native acceptance, a real render through the seat, and saved-game continuity stay with each consumer (`docs/agents/consumers.md`).
 
@@ -62,17 +62,19 @@ choose a fresh directory.
 
 ## Run a disposable probe with a game's dependencies
 
-Add a Cargo example in a temporary copy of the consumer at the revision under review. Building there uses the game's lockfile, workspace patches and features. For example, run this from the root of a Cuba Libre checkout to exercise the mesh-picking dependency its table enables.
+Before queuing a heavy run, check any lightweight standalone probe in its temporary directory. Use `bash -n probe.sh` for Bash, `python3 -m py_compile probe.py` for Python or `rustc --edition 2024 --emit=metadata probe.rs` for a standalone Rust program. Fix any errors before queuing. These checks do not run the probe.
+
+For a probe that needs game dependencies, add a Cargo example in a temporary copy at the revision under review. Building there uses the game's lockfile, workspace patches and features. The clone below also works across filesystems. Start in a Cuba Libre checkout with `revision` set to the full commit under review and `shared_checkout` set to this repository's absolute path. See the [game's build controls](agents/consumers.md#cuba-libre-unfolded).
 
 ```bash
 (
-  set -e
+  set -eu
   probe_dir=$(mktemp -d)
-  revision=$(git rev-parse HEAD)
-  git clone --quiet --no-checkout . "$probe_dir/game"
+  git clone --quiet --no-hardlinks --no-checkout . "$probe_dir/game"
   cd "$probe_dir/game"
   git switch --quiet --detach "$revision"
-  git rev-parse HEAD
+  test "$(git rev-parse HEAD)" = "$revision"
+  echo "$revision"
   mkdir -p examples
   cat > examples/mesh_probe.rs <<'RS'
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCastSettings, RayCastVisibility};
@@ -84,7 +86,7 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 RS
-  cargo run --locked --features tabletop --example mesh_probe
+  "$shared_checkout/scripts/build-slot" -- scripts/heavy cargo run --locked --features tabletop --example mesh_probe
 )
 ```
 
@@ -131,6 +133,7 @@ xvfb-run -a -s '-screen 0 640x480x24 -screen 1 640x480x24 -nolisten tcp' \
 Rustup selects the compiler and components in `rust-toolchain.toml`, and the committed lockfile fixes the dependencies. Beyond that:
 
 - **Network** on a cold Cargo cache, to fetch the locked dependencies.
+- **Python 3** with its standard library runs the architecture report fixtures. No browser is needed for `scripts/check`.
 - **Lychee 0.24.2** on `PATH`, for `scripts/check-docs`: `cargo install lychee --locked --version 0.24.2`. CI installs the same release, checked against its SHA-256. The check runs offline.
 - **Bounded builds.** `.cargo/config.toml` sets four jobs and no debug info for every Cargo command run here, since unbounded parallel links of the Bevy test executables can exhaust a session's memory. The environment may override them. CI sets two jobs. Where several sessions share a machine, use `scripts/build-slot -- <command>` for heavy commands. It waits for a quiet window and reports queue and command durations separately. In the same execution context, `scripts/build-slot --status` reports the holder and threshold from one sample.
 - **ptrace.** `record-replacement/tests/record_replacement_trace.rs` traces its own child's renames. Ordinary Linux hosts and GitHub's Ubuntu runners allow it; a container that forbids ptrace fails it.

@@ -1,34 +1,166 @@
-#!/usr/bin/env bash
-# Check an architecture review report's own form before it is shown: its visible text
-# holds none of the four words SKILL.md bans for the architecture, and its Mermaid
-# diagrams get deterministic ids (HTML-REPORT.md, "Scaffold"). The report's source
-# links are checked by `scripts/check-source-links`.
-#
-# usage: check-report REPORT.html
-# Exit status: 0 when the report passes, 1 when it does not, 2 for a usage error.
-set -euo pipefail
+#!/usr/bin/env python3
+"""Check an architecture report. Run scripts/check-source-links separately."""
 
-if (( $# != 1 )) || [[ ! -r $1 ]]; then
-  echo "usage: $0 REPORT.html" >&2
-  exit 2
-fi
+import argparse
+import re
+import sys
+from collections import defaultdict
+from html.parser import HTMLParser
+from pathlib import Path
 
-perl -0777 -ne '
-  my $failed = 0;
-  if (/class="mermaid"/ && !/deterministicIds:\s*true/) {
-    print "Mermaid diagrams without `deterministicIds: true` in mermaid.initialize\n";
-    $failed = 1;
-  }
-  my $text = $_;
-  $text =~ s{<(script|style)\b.*?</\1>}{ }gsi;
-  $text =~ s{<[^>]+>}{ }gs;
-  $text =~ s{\s+}{ }g;
-  while ($text =~ /\b(components?|services?|APIs?|boundar(?:y|ies))\b/gi) {
-    my $from = $-[0] > 50 ? $-[0] - 50 : 0;
-    print "\"$1\" in: ...", substr($text, $from, 100 + length $1), "...\n";
-    $failed = 1;
-  }
-  my $words = () = $text =~ /\S+/g;
-  print "report passes: $words words of visible text\n" unless $failed;
-  exit $failed;
-' "$1"
+
+# A word can span inline markup or a comment, but not separate paragraphs,
+# diagram labels or table cells in the report scaffold.
+BLOCKS = set("""
+    article aside blockquote br dd details div dl dt figcaption figure footer
+    h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section summary table
+    td text th tr ul
+""".split())
+SCOPED = {"article", "details", "summary", "pre"}
+
+
+class Report(HTMLParser):
+    def __init__(self, source):
+        super().__init__()
+        self.source = source
+        self.lines = [0] + [m.end() for m in re.finditer("\n", source)]
+        self.cards = {}
+        self.prose = []
+        self.scripts = []
+        self.hidden = None
+        self.mermaid = False
+        self.details = []  # None for ordinary details, source count for a probe.
+        self.stack = []
+        self.code = None
+        self.card = None
+        self.probes = defaultdict(list)
+        self.feed(source)
+        self.close()
+        if self.stack or self.code is not None:
+            raise ValueError("unclosed report block")
+
+    def source_offset(self):
+        line, column = self.getpos()
+        return self.lines[line - 1] + column
+
+    def handle_comment(self, text):
+        if self.code is not None:
+            raise ValueError("escape HTML comments in probe source")
+
+    def handle_starttag(self, tag, attrs):
+        if self.code is not None:
+            raise ValueError(f"escape <{tag}> in probe source")
+        if tag in BLOCKS:
+            self.prose.append(" ")
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        if tag in ("style", "script"):
+            self.hidden = tag
+        elif tag == "article":
+            if self.card is not None:
+                raise ValueError("nested article")
+            self.card = attrs.get("id")
+            if not self.card or self.card in self.cards:
+                raise ValueError(f"missing or duplicate article id: {self.card!r}")
+            self.start = self.source_offset()
+        elif tag == "details":
+            self.details.append(0 if "probe" in classes else None)
+        elif tag == "code" and self.stack[-2:] == ["details", "pre"] and self.details[-1] is not None:
+            self.code = []
+        if tag in SCOPED:
+            self.stack.append(tag)
+        if "mermaid" in classes:
+            self.mermaid = True
+
+    def handle_endtag(self, tag):
+        if tag in SCOPED and (not self.stack or self.stack.pop() != tag):
+            raise ValueError(f"unexpected </{tag}>")
+        if tag in BLOCKS:
+            self.prose.append(" ")
+        if self.code is not None:
+            if tag != "code":
+                raise ValueError(f"expected </code> before </{tag}>")
+            source = "".join(self.code)
+            if not source.strip():
+                raise ValueError("empty probe source")
+            self.probes[self.card].append(source.replace("\r\n", "\n").replace("\r", "\n"))
+            self.details[-1] += 1
+            self.code = None
+        elif tag == "details":
+            if self.details.pop() == 0:
+                raise ValueError("probe disclosure has no <pre><code> source")
+        elif tag == "article":
+            self.cards[self.card] = (self.start, self.source.index(">", self.source_offset()) + 1)
+            self.card = None
+        if tag == self.hidden:
+            self.hidden = None
+
+    def handle_data(self, text):
+        if self.code is not None:
+            self.code.append(text)
+        elif self.hidden == "script":
+            self.scripts.append(text)
+        elif not self.hidden:
+            # The original scaffold identified probes by their summary alone.
+            if self.stack[-2:] == ["details", "summary"] and text.strip() == "Probe source":
+                self.details[-1] = 0
+            self.prose.append(text)
+
+    def replace(self, card, path):
+        if card not in self.cards:
+            raise ValueError(f"no article with id {card!r}")
+        fragment = Path(path).read_bytes().decode().strip()
+        if Report(fragment).cards != {card: (0, len(fragment))}:
+            raise ValueError(f"expected only the article with id {card!r} in {path}")
+        # Splice the original text so unrelated formatting and entities survive exactly.
+        start, end = self.cards[card]
+        return Report(self.source[:start] + fragment + self.source[end:])
+
+    def check(self, files):
+        if self.mermaid and not any(
+            re.search(r"\bdeterministicIds:\s*true\b", script) for script in self.scripts
+        ):
+            raise ValueError("Mermaid diagrams need deterministicIds: true in mermaid.initialize")
+        prose = " ".join("".join(self.prose).split())
+        match = re.search(r"\b(components?|services?|APIs?|boundar(?:y|ies))\b", prose, re.I)
+        if match:
+            excerpt = prose[max(0, match.start() - 50):match.end() + 50]
+            raise ValueError(f'"{match[0]}" in: ...{excerpt}...')
+        expected = defaultdict(list)
+        for card, path in files:
+            expected[card].append(Path(path))
+        for card, paths in expected.items():
+            sources = self.probes.get(card, [])
+            if len(sources) != len(paths):
+                raise ValueError(f"{card}: {len(sources)} probes for {len(paths)} files")
+            for index, (source, path) in enumerate(zip(sources, paths), 1):
+                if source != path.read_text(encoding="utf-8"):
+                    raise ValueError(f"{card} probe {index} differs from {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--replace-card", nargs=2, metavar=("ID", "HTML"),
+                        help="replace article ID with the single matching article in HTML")
+    parser.add_argument("--output", type=Path, help="fresh file for the checked replacement")
+    parser.add_argument("--probe", nargs=2, action="append", default=[], metavar=("ID", "FILE"),
+                        help="compare all probes on article ID, one FILE per block in order")
+    args = parser.parse_args()
+    if bool(args.replace_card) != bool(args.output):
+        parser.error("--replace-card and --output go together")
+    try:
+        report = Report(args.report.read_bytes().decode())
+        if args.replace_card:
+            report = report.replace(*args.replace_card)
+        report.check(args.probe)
+        if args.output:
+            with args.output.open("xb") as out:
+                out.write(report.source.encode())
+    except (ValueError, OSError) as error:
+        sys.exit(f"check-report: {error}")
+    print(f"report passes: {sum(map(len, report.probes.values()))} embedded probes")
+
+
+if __name__ == "__main__":
+    main()

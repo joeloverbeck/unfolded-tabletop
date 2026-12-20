@@ -10,7 +10,7 @@ Surface architectural friction and propose **deepening opportunities**: refactor
 
 This command is _informed_ by the project's domain model and built on a shared design vocabulary:
 
-- Call the Skill tool with "codebase-design" for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and its principles (the deletion test, "the interface is the test surface", "one adapter = hypothetical seam, two = real"). Use these terms exactly in every suggestion, and don't drift into "component," "service," "API," or "boundary."
+- Use the [design vocabulary](../codebase-design/SKILL.md#glossary) and [principles](../codebase-design/SKILL.md#principles) in every suggestion (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**).
 - The domain language in `GLOSSARY.md` gives names to good seams; ADRs in `docs/adr/` record decisions this command should not re-litigate.
 
 ## Process
@@ -52,7 +52,7 @@ For each candidate, render a card with:
 - **Before / After diagram**: side-by-side, custom-drawn, illustrating the shallowness and the deepening
 - **Recommendation strength**: the grade that evidence earns under [EVIDENCE.md](EVIDENCE.md), one of `Strong`, `Worth exploring`, `Speculative`, rendered as a badge
 
-Run every check in EVIDENCE.md on each candidate before grading it. The cards are ready when each one's Evidence answers every check, or names the check that does not apply and why.
+Work one candidate at a time. Read source, callers and tests in focused ranges at named revisions (`git show <revision>:<path>`). Keep long excerpts separate from rule readings. Before grading, answer every check in EVIDENCE.md or say why it does not apply. For disposable probes, use the [testing recipe](../../../docs/testing.md#run-a-disposable-probe-with-a-games-dependencies).
 
 End the report with a **Top recommendation** section: which candidate you'd tackle first and why.
 
@@ -60,24 +60,24 @@ End the report with a **Top recommendation** section: which candidate you'd tack
 
 **ADR conflicts**: if a candidate contradicts an existing ADR, only surface it when the friction is real enough to warrant revisiting the ADR. Mark it clearly in the card (e.g. a warning callout: _"contradicts ADR-0007, but worth reopening because…"_). Don't list every theoretical refactor an ADR forbids.
 
-See [HTML-REPORT.md](HTML-REPORT.md) for the full HTML scaffold, diagram patterns, and styling guidance. Before requesting the launch, run [`scripts/check-report`](scripts/check-report) and the repository's [`scripts/check-source-links`](../../../scripts/check-source-links) on the file, and fix what each reports.
+Use [HTML-REPORT.md](HTML-REPORT.md) for the scaffold and diagrams. [Check the report](HTML-REPORT.md#check-and-update) before requesting the launch and after each revision.
 
 Do NOT propose interfaces yet. After the file is written, ask the user: "Which of these would you like to explore?"
 
 ### 3. Grilling loop
 
-When the user picks a candidate, resume from its report card. Compare the linked commits with the revisions now under review. If a revision moved, inspect the diff around the cited symbols and update the evidence. Read the source, callers and tests needed to answer the card's open question, each at a named revision (`git show <revision>:<path>`): another session may switch this checkout's branch. Run the checks in [EVIDENCE.md](EVIDENCE.md) again with what you read, and correct the card's grade and Evidence, with a dated note saying what changed. Carry forward applicable rule readings within the repository's reuse conditions. For newly triggered rules, read the full text in batches small enough to see it before recording the IDs as consulted.
+Resume from the selected card. Compare its linked commits with the revisions now under review. If a revision moved, inspect the diff around the cited symbols. Answer the open question at those named revisions and repeat [the checks for each proposed change](EVIDENCE.md). Date the findings and [update the card](HTML-REPORT.md#check-and-update), giving each distinct discovery a separately titled note. Carry forward applicable rule readings within the repository's reuse conditions. Read newly triggered rules in full before recording their IDs.
 
-Once the user picks a candidate, call the Skill tool with "grilling" to walk the decision tree with them: constraints, dependencies, the shape of the deepened module, what sits behind the seam, what tests survive. Put to the user only what `AGENT-5` reserves for a human, such as whether to select the work, its priority and its appetite. Decide the technical design yourself and record it as your recommendations.
+Walk through constraints, dependencies, the shape of the deepened module, what sits behind the seam and which tests survive. Put to the user only what `AGENT-5` reserves for a human, such as whether to select the work, its priority and its appetite. Decide the technical design yourself and record it as your recommendations.
 
-Side effects happen inline as decisions crystallize; call the Skill tool with "domain-modeling" to keep the domain model current as you go:
+Keep the domain model current as decisions crystallize.
 
 - **Naming a deepened module after a concept not in `GLOSSARY.md`?** Add the term to `GLOSSARY.md`. Create the file lazily if it doesn't exist.
 - **Sharpening a fuzzy term during the conversation?** Update `GLOSSARY.md` right there.
-- **Want to explore alternative interfaces for the deepened module?** Call the Skill tool with "codebase-design" and use its design-it-twice parallel sub-agent pattern.
+- **Comparing interfaces?** Use the [design-it-twice pattern](../codebase-design/DESIGN-IT-TWICE.md) with the same callers, constraints and tests.
 
-Each explored candidate ends in one result:
+Record one result per proposed change.
 
 - **Ticket**, when the evidence earns the work. Publish it to the issue tracker as a proposal: label it `needs-triage` and open it with a line saying the owner has not selected it. Give the evidence with [revision-pinned links](../../../docs/agents/issue-tracker.md#source-citations), your design recommendations, and what `WORK-1` asks an issue to record. Add the card a dated note linking the ticket, then ask the user one question: whether to select it. On yes, record the selection in the issue and relabel it `ready-for-agent` ([triage-labels.md](../../../docs/agents/triage-labels.md)).
-- **Revised card**, when it does not. Lower the grade, add a dated note saying what the checks showed, and publish nothing. A small true finding goes in that note.
+- **Revised card**, when the evidence falls short. Record the grade the checks support and why. Publish nothing for that proposal.
 - **ADR**, when the user rejects the candidate with a load-bearing reason. Offer it, framed as: _"Want me to record this as an ADR so future architecture reviews don't re-suggest it?"_ Only offer when the reason would actually be needed by a future explorer to avoid re-suggesting the same thing; skip ephemeral reasons ("not worth it right now") and self-evident ones.

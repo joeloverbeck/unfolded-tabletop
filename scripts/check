@@ -6,6 +6,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 cargo fmt --all -- --check
 # Local Markdown links and heading anchors resolve (#174).
 scripts/check-docs
+# Check the architecture report commands with local fixtures, without a browser.
+python3 .claude/skills/improve-codebase-architecture/scripts/test-report.py -v
 # The seat protocol's statuses are spelled once, in `unfolded-seat-protocol` (#34).
 # Code elsewhere names them through its `Status`; a response field such as
 # `"settled":` or `["pressed"]` is no status. Tests keep the spelling as the wire's
