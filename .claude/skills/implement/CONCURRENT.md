@@ -5,7 +5,9 @@ shutdown or file publication, trace when the operation begins, when its result
 becomes visible and which outcome wins when operations race. If the path acquires a resource, name
 when it acquires the specific instance, what observation proves completion and
 what happens on refusal or failed acquisition. Choose a focused regression for
-plausible premature signals or resource replacement. Use a synchronized
+plausible premature signals or resource replacement. Trace teardown through
+every enclosing fixture drop, and verify surviving replacements after both inner
+and enclosing cleanup run. Use a synchronized
 fixture or trace to show the tested ordering or collision and its outcome. Run
 the focused regression, finish the ordering review and resolve findings that
 could invalidate the checks before queuing full producer or consumer checks.

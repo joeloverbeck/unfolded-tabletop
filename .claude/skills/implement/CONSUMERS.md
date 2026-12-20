@@ -48,6 +48,7 @@ size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
 from its worktree. Follow [verification worktree and target
 retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
 Once adopting consumers merge, update the mechanism's row in `docs/governance.md`
+(recording detailed dated adoption notes in `docs/governance-history.md`)
 and `docs/provenance.md` in the retro (`CODING_STANDARDS.md`, "Accurate claims").
 
 Before the shared issue closes, open an issue in the tracker of each consumer whose
