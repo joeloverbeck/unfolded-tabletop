@@ -15,11 +15,20 @@
 use bevy::{asset::AssetPlugin, prelude::*};
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
+    fs::{DirBuilder, File, Metadata},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    net::Shutdown,
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt},
+        net::UnixStream,
+    },
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 use unfolded_tabletop::{
@@ -193,26 +202,395 @@ fn game(arguments: &[String]) -> ExitCode {
     }
 }
 
+/// Wait budget for a held seat to remove its socket and finish writing its final log line.
+const WAIT: Duration = Duration::from_secs(10);
+
 /// A directory of this run's own, removed when it ends. Its path stays short, since a
 /// socket path holds at most 107 bytes.
-struct Scratch(PathBuf);
+struct Scratch {
+    path: PathBuf,
+    next: AtomicUsize,
+}
 
 impl Scratch {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("ut-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self {
+            path,
+            next: AtomicUsize::new(0),
+        }
     }
 
     fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        self.path.join(name)
+    }
+
+    /// A fresh, owner-only directory inside this scratch root for one held-start exchange.
+    fn private_dir(&self) -> PathBuf {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let dir = self.path.join(format!("d{id}"));
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(&dir).unwrap();
+        dir
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Which file a path names: its device and inode.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+}
+
+impl FileIdentity {
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+}
+
+fn file_id(path: &Path) -> Option<FileIdentity> {
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| FileIdentity::of(&meta))
+}
+
+fn log_path(socket: &Path) -> PathBuf {
+    let mut log = socket.as_os_str().to_owned();
+    log.push(".log");
+    log.into()
+}
+
+fn read_open_log(file: &File) -> io::Result<String> {
+    let mut reader = file;
+    reader.seek(SeekFrom::Start(0))?;
+    let mut text = String::new();
+    reader.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// One established connection to a held seat, split into a writer and buffered reader.
+struct Connection {
+    writer: UnixStream,
+    reader: BufReader<UnixStream>,
+}
+
+impl Connection {
+    fn from_stream(stream: UnixStream) -> io::Result<Self> {
+        let reader = BufReader::new(stream.try_clone()?);
+        Ok(Self {
+            writer: stream,
+            reader,
+        })
+    }
+
+    fn set_deadline(&self, deadline: Instant) -> Result<(), String> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("cleanup wait budget expired".into());
+        }
+        self.writer
+            .set_write_timeout(Some(remaining))
+            .map_err(|error| format!("cannot bound write timeout: {error}"))?;
+        self.reader
+            .get_ref()
+            .set_read_timeout(Some(remaining))
+            .map_err(|error| format!("cannot bound read timeout: {error}"))?;
+        Ok(())
+    }
+
+    fn send_line(&mut self, request: &Value) -> io::Result<()> {
+        writeln!(self.writer, "{request}")?;
+        self.writer.flush()
+    }
+
+    fn read_line_json(&mut self) -> Result<Option<Value>, String> {
+        let mut line = String::new();
+        let read = self
+            .reader
+            .read_line(&mut line)
+            .map_err(|error| format!("cannot read seat response: {error}"))?;
+        if read == 0 {
+            return Ok(None);
+        }
+        serde_json::from_str(&line)
+            .map(Some)
+            .map_err(|error| format!("invalid JSON from seat ({error}): {line}"))
+    }
+}
+
+/// A detached held seat from a successful launch, bound to the single connection
+/// established for that launch so unwinding quits only this seat without reconnecting
+/// by path or disturbing a replacement listener.
+struct HeldSeat {
+    dir: PathBuf,
+    socket: PathBuf,
+    log_path: PathBuf,
+    log: Option<(File, FileIdentity)>,
+    connection: Option<Connection>,
+    quit_sent: bool,
+    ended: bool,
+    cleanup_wait: Duration,
+    uncertain: Option<String>,
+    notes: Option<Arc<Mutex<Vec<String>>>>,
+}
+
+impl HeldSeat {
+    /// Launch `case` in a fresh private directory and attach immediately on success.
+    /// A failed or refused launch returns `None` and never connects or sends `quit`.
+    fn launch(scratch: &Scratch, socket_name: &str, case: &str) -> (Output, Option<Self>) {
+        Self::launch_in(scratch.private_dir(), socket_name, case)
+    }
+
+    /// Launch `case` at `dir/socket_name` and attach immediately if the launcher succeeded.
+    fn launch_in(dir: PathBuf, socket_name: &str, case: &str) -> (Output, Option<Self>) {
+        let socket = dir.join(socket_name);
+        let output = command(&[case, "--socket", socket.to_str().unwrap()])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            return (output, None);
+        }
+        (output, Some(Self::attach(dir, socket)))
+    }
+
+    /// Attach to the seat that a successful launch just handed over on `socket`.
+    fn attach(dir: PathBuf, socket: PathBuf) -> Self {
+        let log_path = log_path(&socket);
+        let log = File::open(&log_path).ok().and_then(|file| {
+            file.metadata()
+                .ok()
+                .map(|meta| (file, FileIdentity::of(&meta)))
+        });
+        let (connection, uncertain) =
+            match UnixStream::connect(&socket).and_then(Connection::from_stream) {
+                Ok(connection) => (Some(connection), None),
+                Err(error) => (
+                    None,
+                    Some(format!(
+                        "cannot attach to launched seat at {}: {error}",
+                        socket.display()
+                    )),
+                ),
+            };
+        Self {
+            dir,
+            socket,
+            log_path,
+            log,
+            connection,
+            quit_sent: false,
+            ended: false,
+            cleanup_wait: WAIT,
+            uncertain,
+            notes: None,
+        }
+    }
+
+    fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    fn log_path(&self) -> &Path {
+        &self.log_path
+    }
+
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn clone_log(&self) -> Option<File> {
+        self.log
+            .as_ref()
+            .and_then(|(file, _)| file.try_clone().ok())
+    }
+
+    fn read_log(&self) -> String {
+        if let Some((file, _)) = &self.log
+            && let Ok(text) = read_open_log(file)
+        {
+            return text;
+        }
+        std::fs::read_to_string(&self.log_path).unwrap_or_default()
+    }
+
+    fn log_contains(&self, needle: &str) -> bool {
+        self.read_log().contains(needle)
+    }
+
+    /// Send one request and read its single response on the established connection,
+    /// leaving the connection open.
+    fn ask(&mut self, request: &Value) -> Value {
+        let connection = self.connection.as_mut().unwrap_or_else(|| {
+            panic!(
+                "no active seat connection: {}",
+                self.uncertain.as_deref().unwrap_or("already closed")
+            )
+        });
+        connection.set_deadline(Instant::now() + WAIT).unwrap();
+        connection.send_line(request).unwrap();
+        if request["op"] == "quit" {
+            self.quit_sent = true;
+        }
+        connection
+            .read_line_json()
+            .unwrap()
+            .expect("seat closed connection without answering")
+    }
+
+    /// Send a batch of requests ending with `quit` on the established connection,
+    /// close the write half, and return every response until EOF.
+    fn converse_and_quit(&mut self, requests: &[Value]) -> Vec<Value> {
+        assert!(
+            requests.iter().any(|request| request["op"] == "quit"),
+            "converse_and_quit requires a quit request"
+        );
+        let mut connection = self.connection.take().unwrap_or_else(|| {
+            panic!(
+                "no active seat connection: {}",
+                self.uncertain.as_deref().unwrap_or("already closed")
+            )
+        });
+        let deadline = Instant::now() + WAIT;
+        connection.set_deadline(deadline).unwrap();
+        for request in requests {
+            connection.send_line(request).unwrap();
+            if request["op"] == "quit" {
+                self.quit_sent = true;
+            }
+        }
+        connection.writer.shutdown(Shutdown::Write).unwrap();
+        let mut replies = Vec::new();
+        while let Some(reply) = connection.read_line_json().unwrap() {
+            replies.push(reply);
+        }
+        self.ended = self.quit_sent;
+        replies
+    }
+
+    fn report_uncertainty(&self, message: String) {
+        eprintln!("seat_start cleanup uncertain: {message}");
+        if let Some(notes) = &self.notes
+            && let Ok(mut guard) = notes.lock()
+        {
+            guard.push(message);
+        }
+    }
+
+    fn cleanup_on_drop(&mut self) {
+        let deadline = Instant::now() + self.cleanup_wait;
+        if !self.ended {
+            if let Some(mut connection) = self.connection.take() {
+                if !self.quit_sent {
+                    match connection
+                        .set_deadline(deadline)
+                        .and_then(|()| {
+                            connection
+                                .send_line(&json!({"op": "quit"}))
+                                .map_err(|error| format!("cannot send quit: {error}"))
+                        })
+                        .and_then(|()| {
+                            connection
+                                .writer
+                                .shutdown(Shutdown::Write)
+                                .map_err(|error| format!("cannot shut down write half: {error}"))
+                        }) {
+                        Ok(()) => self.quit_sent = true,
+                        Err(error) => self.report_uncertainty(error),
+                    }
+                }
+                if self.quit_sent {
+                    let mut saw_bye = false;
+                    loop {
+                        if let Err(error) = connection.set_deadline(deadline) {
+                            self.report_uncertainty(error);
+                            break;
+                        }
+                        match connection.read_line_json() {
+                            Ok(Some(reply)) => {
+                                if reply["status"] == "bye" {
+                                    saw_bye = true;
+                                }
+                            }
+                            Ok(None) => {
+                                if !saw_bye {
+                                    self.report_uncertainty(
+                                        "seat closed cleanup connection without sending bye".into(),
+                                    );
+                                }
+                                break;
+                            }
+                            Err(error) => {
+                                self.report_uncertainty(error);
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else if !self.quit_sent {
+                let message = self.uncertain.clone().unwrap_or_else(|| {
+                    format!(
+                        "ownership uncertain for {}; leaving listener untouched",
+                        self.socket.display()
+                    )
+                });
+                self.report_uncertainty(message);
+            }
+
+            if self.quit_sent
+                && let Some((file, _)) = &self.log
+            {
+                let mut logged_end = false;
+                loop {
+                    if read_open_log(file)
+                        .is_ok_and(|text| text.contains("The agent seat's session ended."))
+                    {
+                        logged_end = true;
+                        break;
+                    }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(remaining.min(Duration::from_millis(20)));
+                }
+                if !logged_end {
+                    self.report_uncertainty(format!(
+                        "seat at {} did not log session end within {:?}",
+                        self.socket.display(),
+                        self.cleanup_wait
+                    ));
+                }
+            }
+        }
+
+        // Preserve replacement protection: never unlink the socket path directly (the
+        // seat's own Listener removes it only if its identity still matches), unlink the
+        // log only if it is still ours, and remove the folder only when empty.
+        if let Some((_, expected)) = self.log
+            && file_id(&self.log_path) == Some(expected)
+        {
+            let _ = std::fs::remove_file(&self.log_path);
+        }
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+impl Drop for HeldSeat {
+    fn drop(&mut self) {
+        self.cleanup_on_drop();
     }
 }
 
@@ -236,22 +614,9 @@ fn refused(error: &str) -> Value {
     json!({"ok": false, "mode": "seat", "status": "refused", "error": error})
 }
 
-/// One connection to a held session: each request, then its response.
-fn converse(socket: &Path, requests: &[Value]) -> Vec<Value> {
-    let mut stream = UnixStream::connect(socket).unwrap();
-    for request in requests {
-        writeln!(stream, "{request}").unwrap();
-    }
-    stream.shutdown(std::net::Shutdown::Write).unwrap();
-    BufReader::new(stream)
-        .lines()
-        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
-        .collect()
-}
-
 /// Wait until `done` holds, for at most ten seconds.
 fn eventually(mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + WAIT;
     while !done() {
         if Instant::now() >= deadline {
             return false;
@@ -262,34 +627,246 @@ fn eventually(mut done: impl FnMut() -> bool) -> bool {
 }
 
 fn a_held_start_prints_the_launched_seats_ready_and_leaves_it_serving(scratch: &Scratch) {
-    let socket = scratch.join("ready.sock");
-    let started = command(&["ready", "--socket", socket.to_str().unwrap()])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let (started, seat) = HeldSeat::launch(scratch, "ready.sock", "ready");
     assert!(started.status.success(), "{started:?}");
+    let mut seat = seat.expect("successful held start attaches to its seat");
     let printed = responses(&started);
     assert_eq!(printed.len(), 1, "{printed:?}");
     assert_eq!(printed[0]["status"], "ready", "{printed:?}");
     assert_eq!(printed[0]["observation"], json!({"table": "empty"}));
 
-    let answered = converse(&socket, &[json!({"op": "observe"}), json!({"op": "quit"})]);
+    let answered = seat.converse_and_quit(&[json!({"op": "observe"}), json!({"op": "quit"})]);
     let statuses: Vec<_> = answered.iter().map(|line| &line["status"]).collect();
     assert_eq!(statuses, ["observed", "bye"], "{answered:?}");
     assert!(
-        eventually(|| !socket.exists()),
+        eventually(|| !seat.socket().exists()),
         "the session left its socket"
     );
-    let log = scratch.join("ready.sock.log");
-    let ended = || {
-        std::fs::read_to_string(&log)
-            .unwrap()
-            .contains("The agent seat's session ended.")
-    };
     assert!(
-        eventually(ended),
+        eventually(|| seat.log_contains("The agent seat's session ended.")),
         "{}",
-        std::fs::read_to_string(&log).unwrap()
+        seat.read_log()
+    );
+}
+
+/// A panic before observation validation still quits the launched seat on its
+/// established connection and cleans up its private directory.
+fn a_panic_before_observation_checks_still_quits_the_launched_seat(scratch: &Scratch) {
+    let (started, seat) = HeldSeat::launch(scratch, "ready.sock", "ready");
+    assert!(started.status.success(), "{started:?}");
+    let seat = seat.expect("successful held start attaches to its seat");
+    let socket = seat.socket().to_path_buf();
+    let dir = seat.dir().to_path_buf();
+    let log = seat.clone_log().expect("launched seat created a log");
+
+    let panicked = catch_unwind(AssertUnwindSafe(move || {
+        let _seat = seat;
+        let _printed = responses(&Output {
+            status: started.status,
+            stdout: b"not-json\n".to_vec(),
+            stderr: Vec::new(),
+        });
+        unreachable!("invalid launcher stdout panics before observation checks");
+    }));
+
+    let payload = panicked.expect_err("pre-observation parsing failure must panic");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("");
+    assert!(
+        message.contains("not JSON: not-json"),
+        "original panic message lost: {message}"
+    );
+    assert!(!socket.exists(), "cleanup left the socket behind");
+    assert!(
+        read_open_log(&log)
+            .unwrap()
+            .contains("The agent seat's session ended."),
+        "seat did not log session end on unwind"
+    );
+    assert!(!dir.exists(), "cleanup left the empty private directory");
+}
+
+/// When cleanup cannot reach a seat during unwind, it stays bounded, reports
+/// uncertainty, preserves the original panic, and never reconnects by path.
+fn a_cleanup_failure_during_unwind_stays_bounded_reports_uncertainty_and_keeps_the_original_panic(
+    scratch: &Scratch,
+) {
+    // 1. Unresponsive established connection during unwind: bounded timeout, uncertainty
+    // reported, and original panic preserved.
+    let dir = scratch.private_dir();
+    let (client, _unresponsive_peer) = UnixStream::pair().unwrap();
+    let notes = Arc::new(Mutex::new(Vec::new()));
+    let seat = HeldSeat {
+        socket: dir.join("unresponsive.sock"),
+        log_path: dir.join("unresponsive.sock.log"),
+        dir: dir.clone(),
+        log: None,
+        connection: Some(Connection::from_stream(client).unwrap()),
+        quit_sent: false,
+        ended: false,
+        cleanup_wait: Duration::from_millis(80),
+        uncertain: None,
+        notes: Some(notes.clone()),
+    };
+
+    let start = Instant::now();
+    let panicked = catch_unwind(AssertUnwindSafe(move || {
+        let _seat = seat;
+        panic!("original assertion failure");
+    }));
+    let elapsed = start.elapsed();
+
+    let payload = panicked.expect_err("original panic must survive cleanup failure");
+    assert_eq!(
+        payload.downcast_ref::<&str>().copied(),
+        Some("original assertion failure")
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "cleanup was not bounded: {elapsed:?}"
+    );
+    assert!(
+        !notes.lock().unwrap().is_empty(),
+        "cleanup failure must report uncertainty"
+    );
+    assert!(!dir.exists(), "empty private dir still cleaned up");
+
+    // 2. Uncertain ownership at a path where a live seat answers: cleanup must never
+    // reconnect by path to send quit, and the live seat must keep answering.
+    let (live_output, live) = HeldSeat::launch(scratch, "live.sock", "ready");
+    assert!(live_output.status.success(), "{live_output:?}");
+    let mut live = live.expect("live seat attached");
+    let uncertain_notes = Arc::new(Mutex::new(Vec::new()));
+    let uncertain = HeldSeat {
+        dir: live.dir().to_path_buf(),
+        socket: live.socket().to_path_buf(),
+        log_path: live.log_path().to_path_buf(),
+        log: None,
+        connection: None,
+        quit_sent: false,
+        ended: false,
+        cleanup_wait: Duration::from_millis(80),
+        uncertain: Some("simulated attachment failure".into()),
+        notes: Some(uncertain_notes.clone()),
+    };
+
+    let panicked = catch_unwind(AssertUnwindSafe(move || {
+        let _uncertain = uncertain;
+        panic!("failure while ownership is uncertain");
+    }));
+    let payload = panicked.expect_err("panic must propagate");
+    assert_eq!(
+        payload.downcast_ref::<&str>().copied(),
+        Some("failure while ownership is uncertain")
+    );
+    assert_eq!(
+        uncertain_notes.lock().unwrap().as_slice(),
+        ["simulated attachment failure"]
+    );
+    assert!(
+        live.socket().exists(),
+        "uncertain cleanup removed another owner's socket"
+    );
+    let observed = live.ask(&json!({"op": "observe"}));
+    assert_eq!(observed["status"], "observed", "{observed:?}");
+
+    // 3. A refused launch produces no HeldSeat handle (no right to send quit).
+    let (refused_output, refused_seat) = HeldSeat::launch(scratch, "refused.sock", "refused");
+    assert!(!refused_output.status.success(), "{refused_output:?}");
+    assert!(refused_seat.is_none(), "refused launch must not attach");
+}
+
+/// A duplicate held start on an active socket is refused and leaves the original seat
+/// answering.
+fn a_duplicate_start_refusal_leaves_the_original_seat_answering(scratch: &Scratch) {
+    let (started, seat) = HeldSeat::launch(scratch, "dup.sock", "ready");
+    assert!(started.status.success(), "{started:?}");
+    let mut seat = seat.expect("original seat attached");
+
+    let (duplicate, duplicate_seat) =
+        HeldSeat::launch_in(seat.dir().to_path_buf(), "dup.sock", "ready");
+    assert!(!duplicate.status.success(), "{duplicate:?}");
+    assert!(
+        duplicate_seat.is_none(),
+        "refused duplicate launch must not acquire cleanup ownership"
+    );
+    let error = format!(
+        "Cannot listen on {}: an agent seat already answers there and was left untouched; quit that seat or choose another path",
+        seat.socket().display()
+    );
+    assert_eq!(responses(&duplicate), [refused(&error)]);
+
+    let answered = seat.converse_and_quit(&[json!({"op": "observe"}), json!({"op": "quit"})]);
+    let statuses: Vec<_> = answered.iter().map(|line| &line["status"]).collect();
+    assert_eq!(statuses, ["observed", "bye"], "{answered:?}");
+    assert!(
+        eventually(|| !seat.socket().exists()),
+        "original session left its socket"
+    );
+    assert!(
+        eventually(|| seat.log_contains("The agent seat's session ended.")),
+        "{}",
+        seat.read_log()
+    );
+}
+
+/// When a socket path is replaced by a new listener, the old owner's cleanup (quit on
+/// its own connection, log cleanup, and folder cleanup) leaves the replacement alive
+/// and answering.
+fn a_replaced_socket_survives_the_previous_owners_cleanup(scratch: &Scratch) {
+    let (first_output, first) = HeldSeat::launch(scratch, "shared.sock", "ready");
+    assert!(first_output.status.success(), "{first_output:?}");
+    let first = first.expect("first seat attached");
+    let dir = first.dir().to_path_buf();
+    let first_log = first.clone_log().expect("first seat created a log");
+
+    std::fs::remove_file(first.socket()).unwrap();
+    let (second_output, second) = HeldSeat::launch_in(dir.clone(), "shared.sock", "ready");
+    assert!(second_output.status.success(), "{second_output:?}");
+    let mut second = second.expect("replacement seat attached");
+    let second_socket_id = file_id(second.socket()).expect("replacement socket exists");
+    let second_log_id = file_id(second.log_path()).expect("replacement log exists");
+
+    // Dropping the first owner quits only the first seat over its established
+    // connection and runs its log and folder cleanup.
+    drop(first);
+
+    assert!(
+        read_open_log(&first_log)
+            .unwrap()
+            .contains("The agent seat's session ended."),
+        "first seat did not finish shutting down"
+    );
+    assert_eq!(
+        file_id(second.socket()),
+        Some(second_socket_id),
+        "old owner's cleanup disturbed the replacement socket"
+    );
+    assert_eq!(
+        file_id(second.log_path()),
+        Some(second_log_id),
+        "old owner's cleanup disturbed the replacement log"
+    );
+
+    let answered = second.converse_and_quit(&[json!({"op": "observe"}), json!({"op": "quit"})]);
+    let statuses: Vec<_> = answered.iter().map(|line| &line["status"]).collect();
+    assert_eq!(statuses, ["observed", "bye"], "{answered:?}");
+    assert!(
+        eventually(|| !second.socket().exists()),
+        "replacement session left its socket"
+    );
+    assert!(
+        eventually(|| second.log_contains("The agent seat's session ended.")),
+        "{}",
+        second.read_log()
+    );
+    drop(second);
+    assert!(
+        !dir.exists(),
+        "empty folder should be removed once the replacement ends"
     );
 }
 
@@ -436,10 +1013,26 @@ fn main() -> ExitCode {
     if arguments.first().is_some_and(|first| first == "game") {
         return game(&arguments[1..]);
     }
-    let tests: [Test; 8] = [
+    let tests: [Test; 12] = [
         (
             "a_held_start_prints_the_launched_seats_ready_and_leaves_it_serving",
             a_held_start_prints_the_launched_seats_ready_and_leaves_it_serving,
+        ),
+        (
+            "a_panic_before_observation_checks_still_quits_the_launched_seat",
+            a_panic_before_observation_checks_still_quits_the_launched_seat,
+        ),
+        (
+            "a_cleanup_failure_during_unwind_stays_bounded_reports_uncertainty_and_keeps_the_original_panic",
+            a_cleanup_failure_during_unwind_stays_bounded_reports_uncertainty_and_keeps_the_original_panic,
+        ),
+        (
+            "a_duplicate_start_refusal_leaves_the_original_seat_answering",
+            a_duplicate_start_refusal_leaves_the_original_seat_answering,
+        ),
+        (
+            "a_replaced_socket_survives_the_previous_owners_cleanup",
+            a_replaced_socket_survives_the_previous_owners_cleanup,
         ),
         (
             "batch_form_answers_ready_first_and_then_its_input",
