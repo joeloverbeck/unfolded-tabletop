@@ -30,6 +30,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-dev-tools::source_analysis` | Rust module-tree walking, item diffing against a base revision, and changed helpers and removed items reached by visible name in one test target | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
+| `unfolded-dev-tools::planted_fault` | Planting a fault in source files, running a check on it and restoring the files, to show that the check fails when what it guards is broken, and the `plant-fault` tool | never |
 | `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | yes |
 | `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | yes |
 | `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | yes |
@@ -131,7 +132,7 @@ Some calls still return text:
 ## Tools
 
 These tools run from a checkout of this repository, and a game need not pin them.
-Run either with `--help` for its full description.
+Run any of them with `--help` for its full description.
 
 - **`held-start`** records one held start of a game's agent seat as pull-request
   evidence, with the game's revision beside any captures. The held seat is Linux
@@ -156,6 +157,17 @@ Run either with `--help` for its full description.
   ```sh
   cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- \
     <game checkout> <full commit hash>
+  ```
+
+- **`plant-fault`** replaces text in a game's source, runs a check and puts the text
+  back, to show that the check fails when the behaviour it guards is broken. A game whose
+  standards ask for that runs it from its pin, through
+  `unfolded_dev_tools::planted_fault::run_from` in a tool of its own. From a checkout it
+  runs as:
+
+  ```sh
+  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin plant-fault -- \
+    --edit <file> <old text> <new text> -- <check command>
   ```
 
 ## Working on this repository

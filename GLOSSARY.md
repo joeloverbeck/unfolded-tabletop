@@ -40,6 +40,10 @@ _Avoid_: server, seat host, transport
 The folder outside a game's checkout where one tool's sessions of an agent player run. It holds the player's instructions, that tool's permission for the one client program, and the session's notes.
 _Avoid_: checkout, workspace
 
+**Planted fault**:
+A deliberate, temporary change to code, made to show that a check fails when the behaviour it guards is broken, and undone afterwards. A check that fails on it has caught it; one that passes has missed it.
+_Avoid_: mutant, breakage
+
 **Held start**:
 A start of the agent seat whose session is kept open on a local socket across shell commands, rather than answered on standard input and output.
 _Avoid_: daemon, server mode
