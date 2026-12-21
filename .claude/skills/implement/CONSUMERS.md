@@ -39,7 +39,7 @@ When a producer change affects consumers, commit and check the producer, then pu
 
 ## Review
 
-When the work spans repositories, review each repository's pull request before it merges and check its Evidence section against the logs it cites. When launching workspace-scoped read-only review subagents from this checkout for a public consumer PR, export that consumer's diff and repo-specific standards and spec files into your client's own session scratch directory outside this checkout (such as Antigravity's `<appDataDir>/brain/<conversation-id>/scratch/`; keep private consumers' content inside their own repositories) so reviewers can read them directly.
+When the work spans repositories, review each repository's pull request before it merges and check its Evidence section against the logs it cites. Each game settles its reviewers' model its own way: read its `implement` and `code-review` skills and its root instructions first, and launch on a standing choice recorded there. Ask Jon only for a game that records none or that asks for every ticket, in one batch for all such games. When launching workspace-scoped read-only review subagents from this checkout for a public consumer PR, export that consumer's diff and repo-specific standards and spec files into your client's own session scratch directory outside this checkout (such as Antigravity's `<appDataDir>/brain/<conversation-id>/scratch/`; keep private consumers' content inside their own repositories) so reviewers can read them directly.
 
 ## Closeout
 

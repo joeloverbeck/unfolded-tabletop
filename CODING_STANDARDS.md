@@ -21,6 +21,7 @@ These are the review rules for this repository. They are judgement calls that no
 ## Consumers
 
 - **Newly derived facts.** When a mechanism starts deriving a fact that a consumer used to supply itself, or never had, the pull request names each consumer that gains the fact and what in that consumer it now covers. Search each consumer for the entities the fact matches, such as pickable UI nodes for "pointer over UI", and flag a consumer whose behaviour changes unnamed.
+- **Private consumers in public text.** This repository is public, and `docs/agents/consumers.md` marks the consumers that are private. Read the commit messages (`git log <fixed-point>..HEAD`) and the text to be published with the diff. Each says of a private consumer only which mechanism it uses and what kind of change it needs. Flag a path, an identifier, a command or a description of how a consumer's code or checks work when the text does not name a public consumer as its source: leaving the game unnamed does not make the detail public.
 - **Changed wording.** When a change alters text a game can display, or the error type behind it, the pull request names each game test that reads that text, from the search in `docs/agents/consumers.md`, "Changing shared text". Flag a claim such as "no game's test reads it" that names no search.
 
 ## Bevy
