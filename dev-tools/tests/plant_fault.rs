@@ -385,9 +385,12 @@ fn the_checks_output_and_errors_are_passed_on_apart_and_it_reads_no_input() {
 fn a_check_whose_descendant_keeps_its_output_open_does_not_hold_the_restore() {
     let directory = files();
     // With the fault planted the check fails and leaves, outside its process group, a
-    // sleeper that still holds the check's standard output and standard error.
-    let script =
-        "grep -q '== 17' code.rs && exit 0; setsid sleep 30 & echo $! > descendant; exit 1";
+    // sleeper that still holds the check's standard output and standard error. The check
+    // waits for the sleeper's own word that it has left the group: one still on its way
+    // out would be ended with the group, and would hold nothing.
+    let script = "grep -q '== 17' code.rs && exit 0; \
+                  setsid sh -c 'echo $$ > descendant; exec sleep 30' & \
+                  until test -s descendant; do sleep 0.05; done; exit 1";
     let started = Instant::now();
     let run = plant(
         directory.path(),
