@@ -793,23 +793,29 @@ fn quoted(command: &[OsString]) -> Vec<u8> {
 /// The tests a log marks as failed, in order, each once. Rust's test harness writes
 /// `test NAME ... FAILED`, with the test's mode after the name when it has one
 /// (`test NAME - should panic ... FAILED`), and `NAME --- FAILED` in its terse format,
-/// which `cargo test -q` asks for.
+/// which `cargo test -q` asks for. Under one test thread it writes `test NAME ... ` before
+/// the test runs, so with the capture off what the test writes can end that line; the
+/// `FAILED` that then stands alone on a later line is that test's.
 fn failed_tests(log: &str) -> Vec<&str> {
-    const MODES: [&str; 3] = [" - should panic", " - compile fail", " - compile"];
+    fn without_mode(name: &str) -> &str {
+        [" - should panic", " - compile fail", " - compile"]
+            .iter()
+            .find_map(|mode| name.strip_suffix(mode))
+            .unwrap_or(name)
+    }
     let mut names = Vec::new();
+    let mut started = None;
     for line in log.lines() {
         let line = line.trim_end_matches('\r');
-        let name = line
-            .strip_prefix("test ")
-            .and_then(|rest| rest.strip_suffix(" ... FAILED"))
-            .map(|name| {
-                MODES
-                    .iter()
-                    .find_map(|mode| name.strip_suffix(mode))
-                    .unwrap_or(name)
-            })
-            .or_else(|| line.strip_suffix(" --- FAILED"));
-        if let Some(name) = name
+        let name = match line.strip_prefix("test ") {
+            Some(rest) => {
+                started = rest.strip_suffix(" ... ");
+                rest.strip_suffix(" ... FAILED")
+            }
+            None if line == "FAILED" => started.take(),
+            None => line.strip_suffix(" --- FAILED"),
+        };
+        if let Some(name) = name.map(without_mode)
             && !names.contains(&name)
         {
             names.push(name);

@@ -1133,6 +1133,36 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
         terse.stderr
     );
 
+    // With one test thread and its capture off, the harness writes a test's name before
+    // the test runs, so what the test writes to standard error stands between the name
+    // and `FAILED`.
+    let one_thread = plant(
+        directory.path(),
+        &[
+            "--require-failed-test",
+            "--receipt",
+            "out/one-thread",
+            "--edit",
+            "code.rs",
+            "current_card",
+            "x",
+            "--",
+            "sh",
+            "-c",
+            "grep -q current_card code.rs && exit 0; \
+             printf 'running 2 tests\\ntest facts::opening_bet ... '; printf 'ok\\n'; \
+             printf 'test facts::short_blind ... '; \
+             printf '\\nthread main panicked at src/facts.rs:3:5:\\nFAILED to post\\n' >&2; \
+             printf 'FAILED\\n'; exit 101",
+        ],
+    );
+    assert_eq!(one_thread.code, Some(0), "{}", one_thread.stderr);
+    assert!(
+        lines(&one_thread.stderr).contains(&"failed tests: facts::short_blind"),
+        "{}",
+        one_thread.stderr
+    );
+
     // The check failed, but nothing in its output says that a test did.
     let unnamed = plant(
         directory.path(),
