@@ -1,16 +1,23 @@
 ---
 name: implement-spec
-description: "Implement the result of /to-spec and /to-tickets in code."
+description: "Carry out a ticketed investigation or implement a spec in code."
 disable-model-invocation: true
 ---
 
-You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
+Use the [issue tracker](../../../docs/agents/issue-tracker.md) to read the spec, its tickets, comments and blocking relationships. Check what the owner has activated. If the work is inactive, report the next decision and stop.
 
-The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+Choose the path by the deliverable. When the spec ends with evidence or recommendations, follow [Investigation](#investigation) and finish there, even if a comparison needs disposable code. For a change to ship, follow [Code changes](#code-changes).
 
-The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
+## Investigation
 
-The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
+1. Before each ticket, including on resume, check the spec's order, open blockers, prerequisites, stop conditions and remaining allowance against the recorded results. Track active time across tickets. Reserve time to return the findings.
+2. Keep any experiments isolated and disposable. Record the revisions, evidence, decision or unresolved question, time used and time left on the existing issues. For work across repositories, follow [Public evidence](../../../docs/agents/consumers.md#public-evidence).
+3. Continue only with an unblocked ticket if the evidence satisfies the spec's conditions and time remains. A closed blocker alone cannot earn an extension. Apply each stop to the scope the spec names. In [#217](https://github.com/joeloverbeck/unfolded-tabletop/issues/217), a supported decision to keep the current checks can unlock more time. An inconclusive first comparison ends the investigation. A missing host prerequisite can stop just the second comparison.
+4. At completion or an early stop, return the combined result for owner review. Identify skipped tickets, why they were skipped and what remains unproved. Never report skipped work as completed. Close issues only as authorized. Finish without an integration branch or implementation PR. Adoption needs a separate decision.
+
+## Code changes
+
+Implement the spec on a single **integration branch**. The **frontier** consists of authorized tickets whose blockers and other prerequisites are satisfied.
 
 Start every subagent with a fresh context window.
 
@@ -18,9 +25,9 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 **Implementer subagents** should be run in the background where possible for maximum concurrency.
 
-## Steps
+### Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Identify the first frontier in the task graph.
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 

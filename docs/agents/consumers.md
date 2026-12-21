@@ -2,6 +2,8 @@
 
 What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, Campaign Unfolded's at `080e779` on 2026-12-16, and Poker Unfolded's at `78226e0` on 2026-12-21; each repository's own instructions win where they differ.
 
+Read each affected game's section separately under its `##` heading. For a comparison, see [Public evidence](#public-evidence). For a change, check the [mechanism's boundary](../governance.md#which-boundary-covers-each-mechanism), [compatibility checks](#compatibility-checks) and, for adoption, [the merged pin](#adopting-the-merged-pin).
+
 **Setting up Claude Code or Codex for an agent player.** Start from what the games have already found of each client version, in [`clients.md`](clients.md).
 
 To find the consumers' use of an item here, run `scripts/consumers-grep '<regex>'` (`--help`). It reads each consumer's checkout beside this one at its `origin/main` and prints a count for each, the matching lines with `--lines`, or the files with `--files`. A search of a working tree instead reads whatever branch is checked out, and the build output, evidence snapshots and stale worktrees under `target`, `local` and `.claude`.
@@ -68,13 +70,19 @@ compatibility-only checkout whose cleanup the owner approved, retain its check
 record outside the worktree and remove the approved worktree and target after
 the producer merges.
 
+## Public evidence
+
+Before assembling a public draft or inventory, verify the expected sources with `gh repo view OWNER/REPO --json nameWithOwner,visibility`. Select evidence by exact `owner/repository` from the confirmed `PUBLIC` matches. Omit unverified or conflicting sources. Reordering the inputs or adding an unfamiliar checkout must leave the selection unchanged.
+
+Keep private routes, paths, identifiers and detailed evidence in the owning repository. Before publishing, check the final text, links, attachments and commit messages against the selected sources and the [private consumer rule](../../CODING_STANDARDS.md#consumers). Check for local paths and private details even in excerpts from a public source.
+
 ## Cross-repository specs
 
 When a single specification spans this repository and one or more consumers:
 
 - Merge the shared-library PR into `main` first so each adopting consumer pins an immutable merged commit, never an unmerged branch.
 - Keep each consumer's pin move and adapter migration in an isolated branch/PR so the pin and adapter remain atomically reversible together, separate from unrelated consumer work.
-- Follow each repository's own `CLAUDE.md` and tracker rules for branch layout, merge mechanics, work-item limits and issue closure, and keep private repositories' routes, paths, identifiers and detailed evidence strictly inside their own repositories.
+- Follow each repository's own `CLAUDE.md` and tracker rules for branch layout, merge mechanics, work-item limits and issue closure. Apply [Public evidence](#public-evidence) to anything shared publicly.
 
 ## Adopting the merged pin
 
