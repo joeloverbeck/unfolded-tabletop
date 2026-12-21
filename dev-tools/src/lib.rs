@@ -4,8 +4,8 @@
 //! and the runtime crate does not depend on it.
 //!
 //! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`], [`bevy_version`],
-//! [`source_analysis`], [`window_capture`], [`planted_fault`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading and
-//! recording commands in a
+//! [`source_analysis`], [`window_capture`], [`planted_fault`], [`build_slot`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading,
+//! admission and recording commands in a
 //! process of their own, which installs its interrupt handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
 //! logs, source fingerprints, interruption and child cleanup. What they produce is
@@ -23,6 +23,7 @@ use std::{
 };
 
 pub mod bevy_version;
+pub mod build_slot;
 pub mod check;
 pub mod planted_fault;
 pub mod process;
@@ -46,6 +47,7 @@ enum Command {
     CheckSummary(check::summary::Args),
     ResourceSummary(check::resources::summary::Args),
     RecordCheck(check::CheckArgs),
+    BuildSlot(build_slot::Args),
 }
 
 /// Run the shared commands in a dedicated process. Installs one interrupt handler;
@@ -60,7 +62,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
             return code;
         }
     };
-    let failure = if matches!(cli.command, Command::RecordCheck(_)) {
+    let failure = if matches!(cli.command, Command::RecordCheck(_) | Command::BuildSlot(_)) {
         1
     } else {
         2
@@ -72,6 +74,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
         Command::CheckSummary(args) => check::summary::run(args),
         Command::ResourceSummary(args) => check::resources::summary::run(args),
         Command::RecordCheck(args) => check::run(args),
+        Command::BuildSlot(args) => build_slot::run(args),
     });
     match result {
         Ok(code) => code,

@@ -31,6 +31,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
 | `unfolded-dev-tools::planted_fault` | Planting a fault in source files, running a check on it and restoring the files, to show that the check fails when what it guards is broken, and the `plant-fault` tool | never |
+| `unfolded-dev-tools::build_slot` | Checking free disk space and waiting for a quiet window with no heavy Cargo tree or user systemd `run-*.scope` before running a heavy command, and `unfolded-dev-tools build-slot` | never |
 | `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | yes |
 | `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | yes |
 | `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | yes |
