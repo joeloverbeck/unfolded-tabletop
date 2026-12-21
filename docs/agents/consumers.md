@@ -1,6 +1,6 @@
 # Consumers
 
-What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, and Campaign Unfolded's at `080e779` on 2026-12-16; each repository's own instructions win where they differ.
+What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, Campaign Unfolded's at `080e779` on 2026-12-16, and Poker Unfolded's at `85b2cc7` on 2026-12-21; each repository's own instructions win where they differ.
 
 **Setting up Claude Code or Codex for an agent player.** Start from what the games have already found of each client version, in [`clients.md`](clients.md).
 
@@ -197,5 +197,13 @@ before running affected checks.
 - **Adopting a revision:** at `080e779`, on 2026-12-16, [its engineering foundation](https://github.com/joeloverbeck/campaign-unfolded/blob/main/docs/foundation/engineering.md#before-settling-a-spec), step 4, had Campaign pin a mechanism that moved here for it at the merged revision only after the shared and migrating consumers' pull requests merged, each affected local `main` was pulled and its required checks passed there, and had its spec or linked work record those pull requests, revisions and results. An unmerged branch pin did not count.
 - **Merge:** on 2026-12-16 its instructions at `080e779` named no merge command, and its `main` had no branch protection. [#19](https://github.com/joeloverbeck/campaign-unfolded/pull/19), its first pin of this repository, merged with a merge commit after CI passed on its head.
 - **Work-item limit:** Constitution default. At `080e779`, on 2026-12-16, its constitution, revision 2026-11-28.1, recorded no limit of its own, so `WORK-3`'s three completed work items applied.
+
+## Poker Unfolded
+
+- **No pin yet:** at `85b2cc7`, on 2026-12-21, its main held no Cargo manifest and used nothing from here, so `scripts/consumers-grep` did not list it. Ticket [#25](https://github.com/joeloverbeck/poker-unfolded/issues/25) of its spec [#19](https://github.com/joeloverbeck/poker-unfolded/issues/19) is to pin `unfolded-random` alone, at one full revision, and use its fresh seed, generator, index and shuffle to pick a live evening's first button and deal its live hands, under the [Poker Unfolded waiver](../governance.md#poker-unfolded-waiver). On that day the spec described a library without Bevy or a window, so no held capture, native inspection or `wgpu-hal` patch applied to it.
+- **Verify:** at `85b2cc7`, on 2026-12-21, `scripts/check` checked its documents, local links and art files offline, and `scripts/test-check-art` exercised that check's refusals in a disposable checkout. CI ran both on every pull request. Neither built Rust: spec #19 is to add formatting, lint and locked tests to `scripts/check`.
+- **Adopting a revision:** at `85b2cc7`, on 2026-12-21, [its engineering foundation](https://github.com/joeloverbeck/poker-unfolded/blob/main/docs/foundation/engineering.md#when-extraction-is-warranted) had Poker adopt a shared change only after the shared pull request and every affected consumer's had merged and passed their checks on each main, at one merged revision for every package. A branch dependency or a local copy did not count.
+- **Merge:** on 2026-12-21 its instructions at `85b2cc7` named no merge command, and a ruleset on its `main` required the `checkout` check to pass, without requiring an up-to-date branch. They allowed a closing keyword only where closure was authorized and the merge met every remaining criterion of that issue; that rule wins over leaving closing keywords out, above.
+- **Work-item limit:** Constitution default. On 2026-12-20 the owner continued past it, in spec #19's "Allocation", for that spec and the art direction study before it, and nothing else. There a ticket and its retrospective follow-up count as one item, and the count resets only once the owner has played a hand at the window.
 
 Keep this public file to what kind of change each game needs. Leave out mudsong's and Between Tides' paths, identifiers and content.
