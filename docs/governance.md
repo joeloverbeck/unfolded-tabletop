@@ -2,6 +2,8 @@
 
 The evidence boundaries under which mechanisms are shared here, and which one covers each mechanism. Read this before extracting a mechanism, adopting a consumer, or anything that could end a boundary below. The constitution is `docs/principles/principles-for-repos.md`; `CLAUDE.md` names its revision and adopted modules.
 
+Start with the [mechanism table](#which-boundary-covers-each-mechanism). Read each boundary named in the row separately, including its scope and end conditions, then check the [affected consumers](agents/consumers.md#compatibility-checks).
+
 None of these boundaries establishes general library fitness or accepts an untested migration. Each requires every affected consumer's own checks through its actual changed path, the game's policy kept in its adapter, and a coordinated rollback (`docs/provenance.md`).
 
 ## Two-consumer specialization
