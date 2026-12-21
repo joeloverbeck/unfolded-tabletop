@@ -9,7 +9,9 @@
 //! What it leaves to the game: which check it runs and through which wrapper, which files
 //! it lets a fault be planted in, whether a checkout with changes is refused, whether a
 //! check that leaves a change of its own is an error, where receipts are kept, and which
-//! of its standards ask for a planted fault.
+//! of its standards ask for a planted fault. A script of the game's that starts the tool
+//! passes on an interrupt, a hang-up or a termination signal it receives and waits for
+//! the tool: one that ends alone returns to its caller while the fault is still planted.
 //!
 //! What no test holds: the refusal of a file whose modification time cannot be set, and
 //! a restore that gives a file its bytes back without that time. Each needs a file that

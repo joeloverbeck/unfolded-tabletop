@@ -14,8 +14,8 @@ Cargo invocations. Choose an existing evidence directory outside the worktree
 and a fresh name for each attempt. Keep it where it outlives the session, such
 as `~/.cache/<repository>-<issue>/`: a client's session scratch folder can be
 cleared before a reviewer or the owner reads the record. The recorder refuses a
-directory whose parent is missing and says so on its standard error, so create
-the evidence directory first and keep the launcher's own output. For example,
+directory whose parent is missing and says so on its standard error: keep the
+launcher's own output, where that refusal appears. For example,
 with `evidence_dir` set to that directory, record a full check as follows.
 
 ```sh

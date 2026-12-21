@@ -162,10 +162,8 @@ Run any of them with `--help` for its full description.
 - **`plant-fault`** replaces text in a game's source, runs a check and puts the text
   back, to show that the check fails when the behaviour it guards is broken. A game whose
   standards ask for that runs it from its pin, through
-  `unfolded_dev_tools::planted_fault::run_from` in a tool of its own. A script that starts
-  that tool passes a `TERM`, `HUP` or `INT` it receives on to the tool and waits for it:
-  a script that ends alone returns to its caller while the fault is still planted. From a
-  checkout it runs as:
+  `unfolded_dev_tools::planted_fault::run_from` in a tool of its own. From a checkout it
+  runs as:
 
   ```sh
   cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin plant-fault -- \
