@@ -1,7 +1,9 @@
 //! Isolated process and CLI tests for `unfolded-dev-tools build-slot` and `scripts/build-slot`.
 
 use std::{
+    ffi::OsStr,
     fs,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -39,6 +41,26 @@ fn wait_until_gone(pid: u32) -> bool {
         thread::sleep(Duration::from_millis(20));
     }
     true
+}
+
+fn wait_for_sigterm_caught(pid: u32) {
+    let bit = 1u64 << (libc::SIGTERM as u32 - 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status"))
+            && let Some(line) = status.lines().find(|l| l.starts_with("SigCgt:"))
+            && let Some(hex) = line.split_whitespace().nth(1)
+            && let Ok(mask) = u64::from_str_radix(hex, 16)
+            && (mask & bit) != 0
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pid {pid} did not register SIGTERM handler within 5s"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn wait_for_pid_file(path: &Path) -> u32 {
@@ -123,6 +145,13 @@ fn invalid_min_free_env_and_zero_poll_are_refused_with_exit_2() {
         .output()
         .unwrap();
     assert_eq!(status_with_cmd.status.code(), Some(2));
+
+    let non_utf8 = Command::new(bin())
+        .args(["build-slot", "--status"])
+        .env("BUILD_SLOT_MIN_FREE_GIB", OsStr::from_bytes(&[0xff, 0xfe]))
+        .output()
+        .unwrap();
+    assert_eq!(non_utf8.status.code(), Some(2));
 }
 
 #[test]
@@ -189,6 +218,18 @@ fn admitted_command_preserves_arguments_and_nonzero_exit_status() {
         stderr.contains("build-slot: command ") && stderr.contains(", exit 7"),
         "stderr: {stderr}"
     );
+
+    // Wait-only mode (no command after `--`) succeeds after admission.
+    let wait_only = Command::new(bin())
+        .args(["build-slot", "--min-free-gib", "0", "--quiet-seconds", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(wait_only.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&wait_only.stderr).contains("build-slot: queue "),
+        "stderr: {}",
+        String::from_utf8_lossy(&wait_only.stderr)
+    );
 }
 
 #[test]
@@ -216,7 +257,7 @@ fn sigterm_during_queue_wait_exits_promptly_without_running_child() {
         .spawn()
         .unwrap();
 
-    thread::sleep(Duration::from_millis(250));
+    wait_for_sigterm_caught(child.id());
     let stopped_at = Instant::now();
     // SAFETY: signaling our own spawned child process.
     assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
@@ -272,34 +313,104 @@ fn sigterm_during_running_child_cleans_up_descendant_group() {
 fn wrapper_script_cold_preflight_refuses_bad_env_and_low_disk_before_building() {
     let script = repo_root().join("scripts/build-slot");
     let tmp = tempfile::tempdir().unwrap();
-    let missing_bin = tmp.path().join("never-built-target");
+    let cold_target = tmp.path().join("cold-target");
+    let stub_bin = tmp.path().join("bin");
+    fs::create_dir(&stub_bin).unwrap();
+    let cargo_ran = tmp.path().join("cargo-ran");
+    let stub_cargo = stub_bin.join("cargo");
+    fs::write(
+        &stub_cargo,
+        format!("#!/bin/sh\necho ran > '{}'\nexit 99\n", cargo_ran.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&stub_cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let path_env = format!(
+        "{}:{}",
+        stub_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
 
-    let bad = Command::new(&script)
+    for bad in ["abc", "-5", "18446744073709551616"] {
+        let out = Command::new(&script)
+            .arg("--status")
+            .env("PATH", &path_env)
+            .env("BUILD_SLOT_TARGET_DIR", &cold_target)
+            .env("BUILD_SLOT_MIN_FREE_GIB", bad)
+            .env_remove("BUILD_SLOT_BIN")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "bad={bad} must exit 2");
+        assert!(!cargo_ran.exists(), "bad={bad} must not invoke cargo build");
+    }
+
+    // Low disk refuses both normal invocations and cold `--status` (including leading-zero
+    // decimal values and u64::MAX without octal crash or 64-bit signed wraparound).
+    for (label, value, args) in [
+        ("normal", "999999999", &["--", "sh", "-c", "exit 0"][..]),
+        (
+            "leading-zero",
+            "0999999999",
+            &["--", "sh", "-c", "exit 0"][..],
+        ),
+        (
+            "u64-max",
+            "18446744073709551615",
+            &["--", "sh", "-c", "exit 0"][..],
+        ),
+        ("cold-status", "999999999", &["--status"][..]),
+    ] {
+        let out = Command::new(&script)
+            .args(args)
+            .env("PATH", &path_env)
+            .env("BUILD_SLOT_TARGET_DIR", &cold_target)
+            .env("BUILD_SLOT_MIN_FREE_GIB", value)
+            .env_remove("BUILD_SLOT_BIN")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "case={label} must exit 1");
+        assert!(
+            !cargo_ran.exists(),
+            "case={label} must refuse before invoking cargo build"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("build-slot: refusing build:"),
+            "case={label} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Warm delegation via BUILD_SLOT_BIN passes arguments and exit code without invoking cargo.
+    let warm = Command::new(&script)
+        .args([
+            "--min-free-gib",
+            "0",
+            "--quiet-seconds",
+            "0",
+            "--",
+            "sh",
+            "-c",
+            "printf '%s' \"$1\"; exit 9",
+            "sh",
+            "warm-ok",
+        ])
+        .env("PATH", &path_env)
+        .env("BUILD_SLOT_BIN", bin())
+        .output()
+        .unwrap();
+    assert_eq!(warm.status.code(), Some(9));
+    assert_eq!(String::from_utf8_lossy(&warm.stdout), "warm-ok");
+    assert!(
+        !cargo_ran.exists(),
+        "warm BUILD_SLOT_BIN must not invoke cargo"
+    );
+
+    // Non-executable BUILD_SLOT_BIN refuses immediately with exit 2 without invoking cargo.
+    let missing = Command::new(&script)
         .arg("--status")
-        .env("BUILD_SLOT_MIN_FREE_GIB", "abc")
-        .env("BUILD_SLOT_BIN", &missing_bin)
+        .env("PATH", &path_env)
+        .env("BUILD_SLOT_BIN", tmp.path().join("missing-bin"))
         .output()
         .unwrap();
-    assert_eq!(bad.status.code(), Some(2));
-    assert!(
-        !missing_bin.exists(),
-        "invalid env must not trigger a cold build"
-    );
-
-    let low = Command::new(&script)
-        .args(["--", "sh", "-c", "exit 0"])
-        .env("BUILD_SLOT_MIN_FREE_GIB", "999999999")
-        .env("BUILD_SLOT_BIN", &missing_bin)
-        .output()
-        .unwrap();
-    assert_eq!(low.status.code(), Some(1));
-    assert!(
-        !missing_bin.exists(),
-        "low disk must refuse before building unfolded-dev-tools"
-    );
-    assert!(
-        String::from_utf8_lossy(&low.stderr).contains("build-slot: refusing build:"),
-        "stderr: {}",
-        String::from_utf8_lossy(&low.stderr)
-    );
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(!cargo_ran.exists());
 }

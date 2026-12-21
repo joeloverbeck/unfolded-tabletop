@@ -21,21 +21,23 @@
 //!      for non-cache memory (`memory.current - (file - shmem)` from `memory.stat`, falling back
 //!      to `memory.current` when `memory.stat` is unreadable or lacks `file`), and treats the slot
 //!      as busy while any scope meets or exceeds `--scope-threshold-mib` (default `2048`).
-//!   4. **Quiet window:** requires `--quiet-seconds` (default `30`) divided into `--poll-seconds`
-//!      (default `10`) consecutive quiet samples before running the command. Logs the holder when
-//!      waiting starts and every five minutes thereafter.
-//! - **What it refuses:** non-numeric or negative `BUILD_SLOT_MIN_FREE_GIB` (exit `2`),
-//!   `--poll-seconds 0` (exit `2`), and insufficient free disk space (exit `1`).
+//!   4. **Quiet window:** requires `ceil(quiet_seconds / poll_seconds)` consecutive quiet samples
+//!      of `--poll-seconds` (default `10`) each — 3 samples for the default `--quiet-seconds 30`
+//!      — before running the command. Logs the holder when waiting starts and every five minutes
+//!      thereafter.
+//! - **What it refuses:** non-numeric, non-UTF-8, or negative `BUILD_SLOT_MIN_FREE_GIB` (exit
+//!   `2`), `--poll-seconds 0` (exit `2`), and insufficient free disk space (exit `1`).
 //! - **Interrupts:** [`crate::process::pause`] checks [`crate::process::interrupted`] during the
 //!   quiet wait, and [`OwnedChild`] owns the spawned command in its own process group so `SIGINT`
 //!   or `SIGTERM` cleans up the child group and exits `130`.
 //! - **What it leaves to the consumer:** resource thresholds, systemd unit/scope lifecycle,
 //!   working-tree cleanliness, check recording, and delivery verdicts.
 //! - **What no test holds:** live host contention with another `cargo` tree above
-//!   `--cargo-threshold-mib` or a live user systemd `run-*.scope` above `--scope-threshold-mib`;
-//!   the cgroup v2 non-cache calculation and Cargo process-tree aggregation are unit-tested on
-//!   fixture data, while disk refusal, argument preservation, exit propagation, and signal cleanup
-//!   are tested against real child processes in `dev-tools/tests/build_slot.rs`.
+//!   `--cargo-threshold-mib`, a live user systemd `run-*.scope` above `--scope-threshold-mib`, or
+//!   a live busy-to-quiet reset across multiple poll samples; the cgroup v2 non-cache calculation
+//!   and Cargo process-tree aggregation are unit-tested on fixture data, while disk refusal,
+//!   wait-only mode, argument preservation, exit propagation, and signal cleanup are tested
+//!   against real child processes in `dev-tools/tests/build_slot.rs`.
 
 use crate::process::{self, Completion, OwnedChild};
 use anyhow::{Context, Result};
@@ -44,6 +46,7 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::{CString, OsStr, OsString},
     fs,
+    mem::MaybeUninit,
     os::unix::{ffi::OsStrExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::Command,
@@ -63,7 +66,7 @@ const EXIT_INTERRUPTED: u8 = 130;
 /// Wait for a quiet build slot and run a heavy command.
 #[derive(ClapArgs, Debug)]
 pub struct Args {
-    /// Print one read of the admission thresholds and free disk without waiting.
+    /// Print one sample of slot state and free disk without waiting.
     #[arg(long, conflicts_with = "command")]
     pub status: bool,
     /// Minimum free GiB required on target and tmp filesystems (overrides `BUILD_SLOT_MIN_FREE_GIB`).
@@ -88,27 +91,29 @@ pub struct Args {
 
 fn parse_min_free_gib(
     explicit: Option<u64>,
-    env_val: Option<&str>,
+    env_val: Option<&OsStr>,
 ) -> std::result::Result<u64, String> {
     if let Some(value) = explicit {
         return Ok(value);
     }
-    let Some(raw) = env_val else {
+    let Some(raw_os) = env_val else {
         return Ok(DEFAULT_MIN_FREE_GIB);
     };
-    if raw.is_empty() {
+    if raw_os.is_empty() {
         return Ok(DEFAULT_MIN_FREE_GIB);
     }
-    if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(format!(
-            "build-slot: invalid BUILD_SLOT_MIN_FREE_GIB={raw:?}; expected a non-negative integer"
-        ));
-    }
-    raw.parse::<u64>().map_err(|_| {
+    let invalid = || {
         format!(
-            "build-slot: invalid BUILD_SLOT_MIN_FREE_GIB={raw:?}; expected a non-negative integer"
+            "build-slot: invalid BUILD_SLOT_MIN_FREE_GIB={raw_os:?}; expected a non-negative integer"
         )
-    })
+    };
+    let Some(raw) = raw_os.to_str() else {
+        return Err(invalid());
+    };
+    if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    raw.parse::<u64>().map_err(|_| invalid())
 }
 
 fn env_path_or(name: &str, default: &str) -> PathBuf {
@@ -133,12 +138,14 @@ fn existing_ancestor(path: &Path) -> PathBuf {
 fn free_gib(path: &Path) -> Option<u64> {
     let target = existing_ancestor(path);
     let c_path = CString::new(target.as_os_str().as_bytes()).ok()?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `c_path` is a valid NUL-terminated path and `stat` is writable.
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    let mut stat = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `c_path` is a valid NUL-terminated path and `stat` points to writable storage.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
     if rc != 0 {
         return None;
     }
+    // SAFETY: `libc::statvfs` returned 0, so it initialized `stat`.
+    let stat = unsafe { stat.assume_init() };
     let unit = if stat.f_frsize > 0 {
         stat.f_frsize
     } else {
@@ -239,7 +246,19 @@ fn exe_label(pid: u32) -> String {
     }
 }
 
-fn scope_non_cache_memory(scope: &Path) -> Option<(u64, Option<(u64, u64)>)> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScopeMemoryBreakdown {
+    anon_mib: u64,
+    page_cache_mib: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScopeMemory {
+    non_cache_bytes: u64,
+    breakdown: Option<ScopeMemoryBreakdown>,
+}
+
+fn scope_non_cache_memory(scope: &Path) -> Option<ScopeMemory> {
     let current = fs::read_to_string(scope.join("memory.current"))
         .ok()?
         .trim()
@@ -270,14 +289,20 @@ fn scope_non_cache_memory(scope: &Path) -> Option<(u64, Option<(u64, u64)>)> {
         }
         if seen_file {
             let page_cache = file.saturating_sub(shmem);
-            let non_cache = current.saturating_sub(page_cache);
-            return Some((
-                non_cache,
-                Some((anon / (1024 * 1024), page_cache / (1024 * 1024))),
-            ));
+            let non_cache_bytes = current.saturating_sub(page_cache);
+            return Some(ScopeMemory {
+                non_cache_bytes,
+                breakdown: Some(ScopeMemoryBreakdown {
+                    anon_mib: anon / (1024 * 1024),
+                    page_cache_mib: page_cache / (1024 * 1024),
+                }),
+            });
         }
     }
-    Some((current, None))
+    Some(ScopeMemory {
+        non_cache_bytes: current,
+        breakdown: None,
+    })
 }
 
 fn find_busy_holder(cargo_threshold_mib: u64, scope_threshold_mib: u64) -> Option<String> {
@@ -321,10 +346,10 @@ fn find_busy_holder(cargo_threshold_mib: u64, scope_threshold_mib: u64) -> Optio
             .collect();
         scopes.sort();
         for scope in scopes {
-            let Some((bytes, details)) = scope_non_cache_memory(&scope) else {
+            let Some(memory) = scope_non_cache_memory(&scope) else {
                 continue;
             };
-            if bytes >= scope_threshold_bytes {
+            if memory.non_cache_bytes >= scope_threshold_bytes {
                 let name = scope
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -343,14 +368,16 @@ fn find_busy_holder(cargo_threshold_mib: u64, scope_threshold_mib: u64) -> Optio
                     }
                 }
                 let exe = largest_pid.map(exe_label).unwrap_or_default();
-                return Some(match details {
-                    Some((anon_mib, cache_mib)) => format!(
-                        "{name} ({} MiB non-cache scope memory, anon {anon_mib} MiB, page cache {cache_mib} MiB, {scope_threshold_mib} MiB threshold){exe}",
-                        bytes / (1024 * 1024)
+                let mib = memory.non_cache_bytes / (1024 * 1024);
+                return Some(match memory.breakdown {
+                    Some(ScopeMemoryBreakdown {
+                        anon_mib,
+                        page_cache_mib,
+                    }) => format!(
+                        "{name} ({mib} MiB non-cache scope memory, anon {anon_mib} MiB, page cache {page_cache_mib} MiB, {scope_threshold_mib} MiB threshold){exe}"
                     ),
                     None => format!(
-                        "{name} ({} MiB scope memory, {scope_threshold_mib} MiB threshold){exe}",
-                        bytes / (1024 * 1024)
+                        "{name} ({mib} MiB scope memory, {scope_threshold_mib} MiB threshold){exe}"
                     ),
                 });
             }
@@ -365,7 +392,7 @@ pub fn run(args: Args) -> Result<u8> {
         eprintln!("build-slot: --poll-seconds must be at least 1");
         return Ok(EXIT_USAGE);
     }
-    let env_min_free = std::env::var("BUILD_SLOT_MIN_FREE_GIB").ok();
+    let env_min_free = std::env::var_os("BUILD_SLOT_MIN_FREE_GIB");
     let min_free = match parse_min_free_gib(args.min_free_gib, env_min_free.as_deref()) {
         Ok(value) => value,
         Err(message) => {
@@ -432,21 +459,36 @@ pub fn run(args: Args) -> Result<u8> {
         return Ok(EXIT_OK);
     };
 
+    if process::interrupted() {
+        return Ok(EXIT_INTERRUPTED);
+    }
+
     let started = Instant::now();
     let mut command = Command::new(program);
     command.args(rest);
-    let mut child = OwnedChild::spawn(&mut command)
-        .with_context(|| format!("failed to launch {}", program.to_string_lossy()))?;
+    let mut child = match OwnedChild::spawn(&mut command) {
+        Ok(child) => child,
+        Err(_) if process::interrupted() => return Ok(EXIT_INTERRUPTED),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to launch {}", program.to_string_lossy()));
+        }
+    };
     let status = loop {
         match child.wait(CHILD_WAIT_SLICE)? {
             Completion::Exited(status) => break status,
             Completion::TimedOut => continue,
             Completion::Interrupted => {
-                let _ = child.cleanup();
+                if let Err(error) = child.cleanup() {
+                    eprintln!("build-slot: warning: child cleanup failed: {error:#}");
+                }
                 return Ok(EXIT_INTERRUPTED);
             }
         }
     };
+    if let Err(error) = child.cleanup() {
+        eprintln!("build-slot: warning: child cleanup failed: {error:#}");
+    }
     let code = status
         .code()
         .or_else(|| status.signal().map(|sig| 128 + sig))
@@ -464,13 +506,21 @@ mod tests {
 
     #[test]
     fn min_free_gib_parses_explicit_env_and_rejects_invalid_strings() {
-        assert_eq!(parse_min_free_gib(Some(5), Some("abc")).unwrap(), 5);
+        assert_eq!(
+            parse_min_free_gib(Some(5), Some(OsStr::new("abc"))).unwrap(),
+            5
+        );
         assert_eq!(parse_min_free_gib(None, None).unwrap(), 20);
-        assert_eq!(parse_min_free_gib(None, Some("")).unwrap(), 20);
-        assert_eq!(parse_min_free_gib(None, Some("42")).unwrap(), 42);
-        assert!(parse_min_free_gib(None, Some(" 42 ")).is_err());
-        assert!(parse_min_free_gib(None, Some("abc")).is_err());
-        assert!(parse_min_free_gib(None, Some("-1")).is_err());
+        assert_eq!(parse_min_free_gib(None, Some(OsStr::new(""))).unwrap(), 20);
+        assert_eq!(
+            parse_min_free_gib(None, Some(OsStr::new("42"))).unwrap(),
+            42
+        );
+        assert_eq!(parse_min_free_gib(None, Some(OsStr::new("08"))).unwrap(), 8);
+        assert!(parse_min_free_gib(None, Some(OsStr::new(" 42 "))).is_err());
+        assert!(parse_min_free_gib(None, Some(OsStr::new("abc"))).is_err());
+        assert!(parse_min_free_gib(None, Some(OsStr::new("-1"))).is_err());
+        assert!(parse_min_free_gib(None, Some(OsStr::from_bytes(&[0xff, 0xfe]))).is_err());
     }
 
     #[test]
@@ -496,12 +546,24 @@ mod tests {
         .unwrap();
         assert_eq!(
             scope_non_cache_memory(tmp.path()),
-            Some((2200 * mib, Some((2100, 800))))
+            Some(ScopeMemory {
+                non_cache_bytes: 2200 * mib,
+                breakdown: Some(ScopeMemoryBreakdown {
+                    anon_mib: 2100,
+                    page_cache_mib: 800,
+                }),
+            })
         );
 
         // Missing memory.stat falls back to raw memory.current.
         fs::remove_file(tmp.path().join("memory.stat")).unwrap();
-        assert_eq!(scope_non_cache_memory(tmp.path()), Some((3000 * mib, None)));
+        assert_eq!(
+            scope_non_cache_memory(tmp.path()),
+            Some(ScopeMemory {
+                non_cache_bytes: 3000 * mib,
+                breakdown: None,
+            })
+        );
 
         // memory.stat lacking `file` also falls back to raw memory.current.
         fs::write(
@@ -509,7 +571,13 @@ mod tests {
             format!("anon {}\n", 2100 * mib),
         )
         .unwrap();
-        assert_eq!(scope_non_cache_memory(tmp.path()), Some((3000 * mib, None)));
+        assert_eq!(
+            scope_non_cache_memory(tmp.path()),
+            Some(ScopeMemory {
+                non_cache_bytes: 3000 * mib,
+                breakdown: None,
+            })
+        );
     }
 
     #[test]

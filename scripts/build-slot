@@ -6,17 +6,25 @@
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-bin=${BUILD_SLOT_BIN:-"$repo/target/debug/unfolded-dev-tools"}
+target_dir=${BUILD_SLOT_TARGET_DIR:-"$repo/target"}
+
+if [[ -n ${BUILD_SLOT_BIN:-} ]]; then
+  bin=$BUILD_SLOT_BIN
+  if [[ ! -x $bin ]]; then
+    printf 'build-slot: BUILD_SLOT_BIN is not executable: %s\n' "$bin" >&2
+    exit 2
+  fi
+  exec "$bin" build-slot "$@"
+fi
+
+bin="$target_dir/debug/unfolded-dev-tools"
 
 needs_build() {
   [[ -x $bin ]] || return 0
-  # Rebuild when using the default checkout binary and any dev-tools source is newer.
-  [[ $bin == "$repo/target/debug/unfolded-dev-tools" ]] || return 1
+  [[ "$repo/Cargo.toml" -nt "$bin" ]] && return 0
+  [[ "$repo/Cargo.lock" -nt "$bin" ]] && return 0
   [[ "$repo/dev-tools/Cargo.toml" -nt "$bin" ]] && return 0
-  local src
-  for src in "$repo/dev-tools/src"/*.rs "$repo/dev-tools/src"/*/*.rs; do
-    [[ -e $src && $src -nt $bin ]] && return 0
-  done
+  [[ -n $(find "$repo/dev-tools/src" -type f -name '*.rs' -newer "$bin" -print -quit) ]] && return 0
   return 1
 }
 
@@ -28,13 +36,35 @@ existing_ancestor() {
   printf '%s\n' "$path"
 }
 
+# Unsigned decimal comparison without signed 64-bit overflow or octal interpretation.
+# Returns 0 when normalized decimal $1 < normalized decimal $2.
+dec_lt() {
+  local a=$1 b=$2
+  ((${#a} < ${#b})) && return 0
+  ((${#a} > ${#b})) && return 1
+  [[ $a < $b ]]
+}
+
+normalize_u64() {
+  local raw=$1 norm
+  [[ $raw =~ ^[0-9]+$ ]] || return 1
+  norm=${raw#"${raw%%[!0]*}"}
+  norm=${norm:-0}
+  if ((${#norm} > 20)) || { ((${#norm} == 20)) && [[ $norm > 18446744073709551615 ]]; }; then
+    return 1
+  fi
+  printf '%s\n' "$norm"
+}
+
 cold_disk_preflight() {
   local raw=${BUILD_SLOT_MIN_FREE_GIB:-20}
   local explicit_min_free=false
-  local status_or_help=false
+  local is_help=false
+  local is_status=false
   while (($#)); do
     case $1 in
-      --status|-h|--help) status_or_help=true; shift ;;
+      -h|--help) is_help=true; shift ;;
+      --status) is_status=true; shift ;;
       --min-free-gib)
         if (($# >= 2)); then
           raw=$2
@@ -53,7 +83,13 @@ cold_disk_preflight() {
       *) shift ;;
     esac
   done
-  if [[ ! $raw =~ ^[0-9]+$ ]]; then
+
+  local min_free
+  if [[ $is_help == true ]]; then
+    # Match the warm binary: `--help` succeeds even when BUILD_SLOT_MIN_FREE_GIB is invalid,
+    # while still keeping a 20 GiB free-disk guard before cold compilation writes to disk.
+    min_free=20
+  elif ! min_free=$(normalize_u64 "$raw"); then
     if [[ $explicit_min_free == true ]]; then
       printf 'build-slot: invalid --min-free-gib="%s"; expected a non-negative integer\n' "$raw" >&2
     else
@@ -61,18 +97,21 @@ cold_disk_preflight() {
     fi
     exit 2
   fi
-  if [[ $status_or_help == true ]]; then
-    return 0
+
+  local -a check_paths=("$target_dir" "${TMPDIR:-/tmp}")
+  if [[ $is_help == false && $is_status == false ]]; then
+    check_paths=("${CARGO_TARGET_DIR:-.}" "${check_paths[@]}")
   fi
+
   local path target avail_bytes avail_gib
-  for path in "${CARGO_TARGET_DIR:-.}" "${TMPDIR:-/tmp}" "$repo/target"; do
+  for path in "${check_paths[@]}"; do
     target=$(existing_ancestor "$path")
-    avail_bytes=$(df -B1 --output=avail "$target" 2>/dev/null | awk 'NR == 2 { print $1 }') || continue
+    avail_bytes=$(df -B1 --output=avail -- "$target" 2>/dev/null | awk 'NR == 2 { print $1 }') || continue
     [[ $avail_bytes =~ ^[0-9]+$ ]] || continue
-    avail_gib=$((avail_bytes / 1073741824))
-    if ((avail_gib < raw)); then
+    avail_gib=$((10#$avail_bytes / 1073741824))
+    if dec_lt "$avail_gib" "$min_free"; then
       printf 'build-slot: refusing build: only %s GiB free at %s (need at least %s GiB; set BUILD_SLOT_MIN_FREE_GIB to override).\n' \
-        "$avail_gib" "$path" "$raw" >&2
+        "$avail_gib" "$path" "$min_free" >&2
       exit 1
     fi
   done
@@ -80,8 +119,11 @@ cold_disk_preflight() {
 
 if needs_build; then
   cold_disk_preflight "$@"
-  CARGO_TARGET_DIR="$repo/target" cargo build --locked --quiet \
-    --manifest-path "$repo/Cargo.toml" -p unfolded-dev-tools --bin unfolded-dev-tools
+  (
+    cd -- "$repo"
+    CARGO_TARGET_DIR="$target_dir" cargo build --locked --quiet \
+      -p unfolded-dev-tools --bin unfolded-dev-tools
+  )
 fi
 
 exec "$bin" build-slot "$@"
