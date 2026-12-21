@@ -10,9 +10,9 @@ Choose the path by the deliverable. When the spec ends with evidence or recommen
 
 ## Investigation
 
-1. Before each ticket, including on resume, check the spec's order, open blockers, prerequisites, stop conditions and remaining allowance against the recorded results. Track active time across tickets. Reserve time to return the findings.
-2. Keep any experiments isolated and disposable. Record the revisions, evidence, decision or unresolved question, time used and time left on the existing issues. For work across repositories, follow [Public evidence](../../../docs/agents/consumers.md#public-evidence).
-3. Continue only with an unblocked ticket if the evidence satisfies the spec's conditions and time remains. A closed blocker alone cannot earn an extension. Apply each stop to the scope the spec names. In [#217](https://github.com/joeloverbeck/unfolded-tabletop/issues/217), a supported decision to keep the current checks can unlock more time. An inconclusive first comparison ends the investigation. A missing host prerequisite can stop just the second comparison.
+1. Before each ticket, including on resume, read the latest results on the issues. Recheck affected evidence if the spec or input revisions changed. Follow the spec's order and track active time across tickets, reserving time to return the findings.
+2. Start only unblocked work whose prerequisites and continuation conditions hold within the remaining allowance. A closed blocker alone cannot earn an extension. If a prerequisite fails, check whether the spec stops that comparison or the whole investigation.
+3. Keep experiments isolated and disposable. Record the revisions, evidence, decision or unresolved question, time used and time left on the existing issues. For work across repositories, follow [Public evidence](../../../docs/agents/consumers.md#public-evidence).
 4. At completion or an early stop, return the combined result for owner review. Identify skipped tickets, why they were skipped and what remains unproved. Never report skipped work as completed. Close issues only as authorized. Finish without an integration branch or implementation PR. Adoption needs a separate decision.
 
 ## Code changes
