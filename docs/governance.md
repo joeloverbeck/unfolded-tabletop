@@ -126,7 +126,7 @@ On 2026-12-21 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2` for on
 | Field | Accepted boundary |
 | --- | --- |
 | Exact rule | `EVID-6`: three materially different real design cases and one further holdout |
-| Scope | One command in `unfolded-dev-tools` that plants a fault, runs a check and restores, as Campaign Unfolded and Cuba Libre Unfolded use it in place of their scripts, as Between Tides uses it in place of its own, and as Poker Unfolded uses it for its probes |
+| Scope | One command in `unfolded-dev-tools` that plants a fault, runs a check and restores, as Campaign Unfolded and Cuba Libre Unfolded use it in place of their scripts, as Between Tides uses it, and as Poker Unfolded uses it for its probes |
 | Reason | Two games wrote it separately within three days, each lacks what the other learned, and Poker may not write a third |
 | Accepted risk | Two designed cases may share an assumption, so a later game may force an interface change or a reversal |
 | Appetite | Two active hours for the command and the first comparison against both scripts and, if that comparison holds, up to six more for the four games' adoptions |

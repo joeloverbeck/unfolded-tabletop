@@ -5,28 +5,16 @@ use std::{
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-/// Record an interrupt, hang-up or termination signal instead of ending the process.
-/// Calling it again changes nothing and returns what the first call returned, so a tool
-/// may install it before a command that installs it too.
 pub fn install_interrupt_handler() -> Result<()> {
-    static INSTALLED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
-    INSTALLED
-        .get_or_init(|| {
-            ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::SeqCst))
-                .map_err(|error| error.to_string())
-        })
-        .clone()
-        .map_err(anyhow::Error::msg)
+    ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::SeqCst))?;
+    Ok(())
 }
 
 pub fn interrupted() -> bool {

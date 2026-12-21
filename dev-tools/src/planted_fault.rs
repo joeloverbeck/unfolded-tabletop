@@ -227,6 +227,9 @@ fn probe(matches: &ArgMatches) -> Result<Probe> {
 }
 
 /// Run the command line `args`, which includes `argv[0]`, and return the exit status.
+///
+/// It installs the process's interrupt handler, as [`crate::run_cli`] does, so a process
+/// calls one of the two, and once.
 pub fn run_from(args: impl IntoIterator<Item = OsString>) -> u8 {
     let matches = match command().try_get_matches_from(args) {
         Ok(matches) => matches,
@@ -248,7 +251,7 @@ pub fn run_from(args: impl IntoIterator<Item = OsString>) -> u8 {
 /// Plant the fault, run the check, restore the files, and return the exit status that
 /// `ABOUT` describes. The verdict and every refusal are printed to standard error.
 fn run(probe: Probe) -> u8 {
-    match process::install_interrupt_handler().and_then(|()| verdict(&probe)) {
+    match process::install_interrupt_handler().and_then(|()| carry_out(&probe)) {
         Ok(code) => code,
         Err(error) => {
             if process::interrupted() && error.downcast_ref::<NotRestored>().is_none() {
@@ -426,9 +429,10 @@ fn plan(edits: &[Edit]) -> Result<(Vec<FilePlan>, Vec<u8>)> {
 }
 
 /// Whether `command` hands a shell a script that may pipe without `pipefail`: `sh`,
-/// `bash`, `dash` or `zsh`, then its options, the last of them holding `c`, then a script
-/// with a `|` that is not half of `||` and without the word `pipefail`. A `|` inside a
-/// quoted text counts too: the script is not parsed.
+/// `bash`, `dash` or `zsh`, then its options, one of them a group of letters holding
+/// `c`, then a script with a `|` that is not half of `||`, where neither the script nor
+/// an option says `pipefail`. A `|` inside a quoted text counts too: the script is not
+/// parsed.
 fn hides_a_status(command: &[OsString]) -> bool {
     let shell = |word: &OsStr| {
         let name = Path::new(word).file_name().map(OsStr::as_bytes);
@@ -436,29 +440,51 @@ fn hides_a_status(command: &[OsString]) -> bool {
             .iter()
             .any(|shell| name == Some(shell))
     };
-    let option = |word: &OsStr| word.as_bytes().len() > 1 && word.as_bytes()[0] == b'-';
-    let takes_a_script = |word: &OsStr| {
-        let letters = &word.as_bytes()[1..];
-        letters.iter().all(u8::is_ascii_lowercase) && letters.contains(&b'c')
-    };
-    let pipes = |script: &OsStr| {
-        let script = script.as_bytes();
+    let pipes = |script: &[u8]| {
         (0..script.len()).any(|at| {
             script[at] == b'|'
                 && (at == 0 || script[at - 1] != b'|')
                 && script.get(at + 1) != Some(&b'|')
-        }) && !script.windows(8).any(|window| window == b"pipefail")
+        })
     };
+    let says_pipefail =
+        |word: &OsString| word.as_bytes().windows(8).any(|part| part == b"pipefail");
     (0..command.len())
         .filter(|at| shell(&command[*at]))
         .any(|at| {
-            let options = command[at + 1..].iter().take_while(|word| option(word));
-            let count = options.clone().count();
-            options.last().is_some_and(|last| takes_a_script(last))
-                && command
-                    .get(at + 1 + count)
-                    .is_some_and(|script| pipes(script))
+            let words = &command[at + 1..];
+            script_after_options(words).is_some_and(|script| {
+                pipes(words[script].as_bytes()) && !words[..=script].iter().any(says_pipefail)
+            })
         })
+}
+
+/// Where a shell's script stands among the `words` after the shell's name, when its
+/// options ask for one with `c`. The options end at `--`, at `-` or at the first word
+/// that starts with neither `-` nor `+`. A group that ends in `o` or `O` takes the next
+/// word as its value, as `--rcfile` and `--init-file` do.
+fn script_after_options(words: &[OsString]) -> Option<usize> {
+    let mut takes_a_script = false;
+    let mut at = 0;
+    while let Some(word) = words.get(at).map(|word| word.as_bytes()) {
+        at += 1;
+        match word {
+            b"--" | b"-" => break,
+            b"--rcfile" | b"--init-file" => at += 1,
+            [b'-', b'-', ..] => {}
+            [sign @ (b'-' | b'+'), letters @ ..] if !letters.is_empty() => {
+                takes_a_script |= *sign == b'-' && letters.contains(&b'c');
+                if matches!(letters.last(), Some(b'o' | b'O')) {
+                    at += 1;
+                }
+            }
+            _ => {
+                at -= 1;
+                break;
+            }
+        }
+    }
+    (takes_a_script && at < words.len()).then_some(at)
 }
 
 /// The files with the fault planted, and a copy of each one's original outside it.
@@ -487,12 +513,16 @@ impl<'a> Planted<'a> {
             copies: Vec::new(),
             restored: false,
         };
+        // Every file is looked at before any is written, so a refusal plants nothing.
         for file in files {
-            let shown = file.shown.display();
             ensure!(
                 fs::read(&file.path).is_ok_and(|bytes| bytes == file.original),
-                "refused: {shown} changed while the check ran on the unchanged code"
+                "refused: {} changed while the check ran on the unchanged code",
+                file.shown.display()
             );
+        }
+        for file in files {
+            let shown = file.shown.display();
             let mut copy = tempfile::NamedTempFile::new()?;
             copy.write_all(&file.original)?;
             copy.as_file().sync_all()?;
@@ -761,15 +791,23 @@ fn quoted(command: &[OsString]) -> Vec<u8> {
 }
 
 /// The tests a log marks as failed, in order, each once. Rust's test harness writes
-/// `test NAME ... FAILED`, and `NAME --- FAILED` in its terse format, which `cargo test -q`
-/// asks for.
+/// `test NAME ... FAILED`, with the test's mode after the name when it has one
+/// (`test NAME - should panic ... FAILED`), and `NAME --- FAILED` in its terse format,
+/// which `cargo test -q` asks for.
 fn failed_tests(log: &str) -> Vec<&str> {
+    const MODES: [&str; 3] = [" - should panic", " - compile fail", " - compile"];
     let mut names = Vec::new();
     for line in log.lines() {
         let line = line.trim_end_matches('\r');
         let name = line
             .strip_prefix("test ")
             .and_then(|rest| rest.strip_suffix(" ... FAILED"))
+            .map(|name| {
+                MODES
+                    .iter()
+                    .find_map(|mode| name.strip_suffix(mode))
+                    .unwrap_or(name)
+            })
             .or_else(|| line.strip_suffix(" --- FAILED"));
         if let Some(name) = name
             && !names.contains(&name)
@@ -894,7 +932,8 @@ fn conclude(
         Ok(Ended::Exited(status)) => {
             lines.push(match (status.code(), status.signal()) {
                 (Some(code), _) => format!("exit: {code}"),
-                (None, signal) => format!("exit: none (signal {})", signal.unwrap_or(0)),
+                (None, Some(signal)) => format!("exit: none (signal {signal})"),
+                (None, None) => "exit: none (it ended without a status)".to_owned(),
             });
             status.code().filter(|code| matches!(code, 126 | 127))
         }
@@ -986,7 +1025,7 @@ fn conclude(
     Ok(CAUGHT)
 }
 
-fn verdict(probe: &Probe) -> Result<u8> {
+fn carry_out(probe: &Probe) -> Result<u8> {
     ensure!(!probe.command.is_empty(), "refused: no command was given");
     ensure!(
         !hides_a_status(&probe.command),

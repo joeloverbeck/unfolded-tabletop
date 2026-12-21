@@ -304,6 +304,39 @@ fn a_file_the_first_run_changed_or_that_cannot_be_written_is_left_alone() {
     assert_eq!(changed.code, Some(2), "{}", changed.stderr);
     assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\nadded\n"));
 
+    // Nothing is planted in an earlier file either: it is not written at all.
+    let directory = files();
+    let earlier = directory.path().join("lib.rs");
+    let written = fs::metadata(&earlier).unwrap().modified().unwrap();
+    let later = plant(
+        directory.path(),
+        &[
+            "--edit",
+            "lib.rs",
+            "    1",
+            "    2",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--",
+            "sh",
+            "-c",
+            "grep -q 17 code.rs && echo added >> code.rs",
+        ],
+    );
+    assert_eq!(later.code, Some(2), "{}", later.stderr);
+    assert_eq!(
+        fs::metadata(&earlier).unwrap().modified().unwrap(),
+        written,
+        "{}",
+        later.stderr
+    );
+    assert_eq!(
+        read(&directory, "lib.rs"),
+        "fn value() -> u32 {\n    1\n}\n"
+    );
+
     // An ordinary user cannot open a read-only file for writing.
     use std::os::unix::fs::PermissionsExt;
     let locked = directory.path().join("test.rs");
@@ -387,6 +420,17 @@ fn a_shell_script_that_pipes_without_pipefail_is_refused() {
         vec!["/bin/bash", "-euc", "grep -q 17 code.rs | tail -1"],
         vec!["env", "bash", "-c", "grep -q 17 code.rs |& cat"],
         vec!["bash", "-e", "-c", "grep -q 17 code.rs | cat"],
+        // An option's value, a capital letter and a long option come before `-c` too.
+        vec!["bash", "-o", "errexit", "-c", "grep -q 17 code.rs | cat"],
+        vec!["bash", "-eEc", "grep -q 17 code.rs | cat"],
+        vec!["bash", "--norc", "-c", "grep -q 17 code.rs | cat"],
+        vec![
+            "bash",
+            "--rcfile",
+            "/dev/null",
+            "-c",
+            "grep -q 17 code.rs | cat",
+        ],
         // The script is not parsed, so a `|` inside a quoted text is refused too.
         vec!["sh", "-c", "grep -qE '17|18' code.rs"],
     ] {
@@ -1024,8 +1068,9 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
     fs::write(
         directory.path().join("tests"),
         "running 3 tests\ntest facts::opening_bet ... ok\ntest facts::short_blind ... FAILED\n\
-         test views::target ... FAILED\n\nfailures:\n    facts::short_blind\n    views::target\n\n\
-         test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n",
+         test views::target ... FAILED\ntest views::refuses - should panic ... FAILED\n\n\
+         failures:\n    facts::short_blind\n    views::target\n    views::refuses\n\n\
+         test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out\n",
     )
     .unwrap();
     fs::write(
@@ -1053,7 +1098,8 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
         ],
     );
     assert_eq!(named.code, Some(0), "{}", named.stderr);
-    let line = "failed tests: facts::short_blind, views::target";
+    // A test's mode, such as "should panic", is no part of its name.
+    let line = "failed tests: facts::short_blind, views::target, views::refuses";
     assert!(lines(&named.stderr).contains(&line), "{}", named.stderr);
     assert!(lines(&read(&directory, "out/named")).contains(&line));
 
@@ -1144,6 +1190,8 @@ fn a_receipt_names_the_revision_and_whether_the_checkout_had_changes() {
         let output = Command::new("git")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", "2026-12-21T00:00:00+00:00")
+            .env("GIT_COMMITTER_DATE", "2026-12-21T00:00:00+00:00")
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .arg("-C")
@@ -1162,13 +1210,13 @@ fn a_receipt_names_the_revision_and_whether_the_checkout_had_changes() {
             .output()
             .unwrap();
         assert!(output.status.success(), "git {args:?}");
-        String::from_utf8(output.stdout).unwrap()
     };
-    git(&["init", "-q"]);
+    git(&["init", "-q", "--object-format=sha1"]);
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "base"]);
-    let revision = git(&["rev-parse", "HEAD"]);
-    let revision = revision.trim();
+    // The commit `files` makes with that name, address and date, worked out once by
+    // hand: the test does not ask Git, as the command does.
+    let revision = "8a502c42d56c66f1d84c7e12c5ccd5edc8b2eb74";
     let receipt = |name: &str| {
         let path = receipts.path().join(name);
         let run = plant(
