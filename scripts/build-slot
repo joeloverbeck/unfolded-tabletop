@@ -1,38 +1,32 @@
 #!/usr/bin/env bash
-# Wait for this machine's build slot: for 30 seconds, no `cargo` process whose tree
-# (cargo, rustc, linkers, test executables) holds 512 MB or more, and no check's scope
-# (`run-*.scope`) holding 2 GB or more of non-cache memory (`memory.current` minus
-# reclaimable filesystem page cache `file - shmem`, falling back to `memory.current`
-# when `memory.stat` is unreadable). A build, its linkers and its GPU tests can
-# exhaust a session's memory scope. A run of small builds, such as one short non-Bevy test
-# after another, holds less and does not hold the slot (#83 retro). Run it before
-# each heavy command: `scripts/build-slot -- <command>`. It reports queue and command
-# time separately and returns the command's exit status. It reports the holder when
-# it starts waiting and again every five minutes. It names the largest resident
-# process in a scope or descendant of Cargo when available. Run `scripts/build-slot
-# --status` for one read of the same thresholds without waiting. Without
-# arguments it only waits.
+# Wait for this machine's build slot via `unfolded_dev_tools::build_slot`.
+# On a cold checkout where `unfolded-dev-tools` has not been built yet, validates
+# `BUILD_SLOT_MIN_FREE_GIB` and checks free disk space before building the Bevy-free
+# tool binary so compiling the guard cannot write to a full disk (#219, #223).
 set -euo pipefail
 
-status_only=false
-if [[ $# == 1 && $1 == --status ]]; then
-  status_only=true
-  shift
-elif (($#)); then
-  if [[ $1 != -- ]] || (($# < 2)); then
-    echo 'usage: scripts/build-slot [--status | -- <command> [<argument>...]]' >&2
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+target_dir=${BUILD_SLOT_TARGET_DIR:-"$repo/target"}
+
+if [[ -n ${BUILD_SLOT_BIN:-} ]]; then
+  bin=$BUILD_SLOT_BIN
+  if [[ ! -x $bin ]]; then
+    printf 'build-slot: BUILD_SLOT_BIN is not executable: %s\n' "$bin" >&2
     exit 2
   fi
-  shift
+  exec "$bin" build-slot "$@"
 fi
 
-scopes=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice
-cargo_threshold_kib=$((512 * 1024))
-scope_threshold_bytes=$((2 * 1024 ** 3))
-min_free_gib=${BUILD_SLOT_MIN_FREE_GIB:-20}
-holder=
-holder_scope=
-holder_child=
+bin="$target_dir/debug/unfolded-dev-tools"
+
+needs_build() {
+  [[ -x $bin ]] || return 0
+  [[ "$repo/Cargo.toml" -nt "$bin" ]] && return 0
+  [[ "$repo/Cargo.lock" -nt "$bin" ]] && return 0
+  [[ "$repo/dev-tools/Cargo.toml" -nt "$bin" ]] && return 0
+  [[ -n $(find "$repo/dev-tools/src" -type f -name '*.rs' -newer "$bin" -print -quit) ]] && return 0
+  return 1
+}
 
 existing_ancestor() {
   local path=$1
@@ -42,175 +36,94 @@ existing_ancestor() {
   printf '%s\n' "$path"
 }
 
-free_gib() {
-  local target
-  target=$(existing_ancestor "$1")
-  df -BG --output=avail "$target" 2>/dev/null | awk 'NR == 2 { gsub(/[^0-9]/, "", $1); print $1 }'
+# Unsigned decimal comparison without signed 64-bit overflow or octal interpretation.
+# Returns 0 when normalized decimal $1 < normalized decimal $2.
+dec_lt() {
+  local a=$1 b=$2
+  ((${#a} < ${#b})) && return 0
+  ((${#a} > ${#b})) && return 1
+  [[ $a < $b ]]
 }
 
-check_disk_space() {
-  local check_paths=("${CARGO_TARGET_DIR:-.}" "${TMPDIR:-/tmp}")
-  local path avail tmp_root
+normalize_u64() {
+  local raw=$1 norm
+  [[ $raw =~ ^[0-9]+$ ]] || return 1
+  norm=${raw#"${raw%%[!0]*}"}
+  norm=${norm:-0}
+  if ((${#norm} > 20)) || { ((${#norm} == 20)) && [[ $norm > 18446744073709551615 ]]; }; then
+    return 1
+  fi
+  printf '%s\n' "$norm"
+}
+
+cold_disk_preflight() {
+  local raw=${BUILD_SLOT_MIN_FREE_GIB:-20}
+  local explicit_min_free=false
+  local is_help=false
+  local is_status=false
+  while (($#)); do
+    case $1 in
+      -h|--help) is_help=true; shift ;;
+      --status) is_status=true; shift ;;
+      --min-free-gib)
+        if (($# >= 2)); then
+          raw=$2
+          explicit_min_free=true
+          shift 2
+        else
+          shift
+        fi
+        ;;
+      --min-free-gib=*)
+        raw=${1#--min-free-gib=}
+        explicit_min_free=true
+        shift
+        ;;
+      --) break ;;
+      *) shift ;;
+    esac
+  done
+
+  local min_free
+  if [[ $is_help == true ]]; then
+    # Match the warm binary: `--help` succeeds even when BUILD_SLOT_MIN_FREE_GIB is invalid,
+    # while still keeping a 20 GiB free-disk guard before cold compilation writes to disk.
+    min_free=20
+  elif ! min_free=$(normalize_u64 "$raw"); then
+    if [[ $explicit_min_free == true ]]; then
+      printf 'build-slot: invalid --min-free-gib="%s"; expected a non-negative integer\n' "$raw" >&2
+    else
+      printf 'build-slot: invalid BUILD_SLOT_MIN_FREE_GIB="%s"; expected a non-negative integer\n' "$raw" >&2
+    fi
+    exit 2
+  fi
+
+  local -a check_paths=("$target_dir" "${TMPDIR:-/tmp}")
+  if [[ $is_help == false && $is_status == false ]]; then
+    check_paths=("${CARGO_TARGET_DIR:-.}" "${check_paths[@]}")
+  fi
+
+  local path target avail_bytes avail_gib
   for path in "${check_paths[@]}"; do
-    avail=$(free_gib "$path") || continue
-    [[ -n $avail ]] || continue
-    if ((avail < min_free_gib)); then
+    target=$(existing_ancestor "$path")
+    avail_bytes=$(df -B1 --output=avail -- "$target" 2>/dev/null | awk 'NR == 2 { print $1 }') || continue
+    [[ $avail_bytes =~ ^[0-9]+$ ]] || continue
+    avail_gib=$((10#$avail_bytes / 1073741824))
+    if dec_lt "$avail_gib" "$min_free"; then
       printf 'build-slot: refusing build: only %s GiB free at %s (need at least %s GiB; set BUILD_SLOT_MIN_FREE_GIB to override).\n' \
-        "$avail" "$path" "$min_free_gib" >&2
-      tmp_root=${TMPDIR:-$HOME/.cache/agent-tmp}
-      if [[ -d $tmp_root ]]; then
-        printf 'build-slot: largest entries under %s:\n' "$tmp_root" >&2
-        du -sh "$tmp_root"/* 2>/dev/null | sort -rh | head -n 5 >&2 || true
-      fi
-      return 1
+        "$avail_gib" "$path" "$min_free" >&2
+      exit 1
     fi
   done
-  return 0
 }
 
-# Resident memory in KiB for the tree and the PID of its largest child.
-cargo_tree() {
-  ps -e -o pid=,ppid=,rss= | awk -v root="$1" '
-    { parent[$1] = $2; rss[$1] = $3 }
-    END {
-      for (p in rss) {
-        q = p
-        while (q != root && q in parent && q > 1) q = parent[q]
-        if (q != root) continue
-        total += rss[p]
-        if (p != root && rss[p] > largest) {
-          largest = rss[p]
-          child = p
-        }
-      }
-      printf "%.0f %.0f\n", total, child
-    }'
-}
-
-process_workload() {
-  local executable
-  executable=$(readlink "/proc/$1/exe" 2>/dev/null) || return 0
-  printf ' [exe %q]' "${executable##*/}"
-}
-
-# Inspect only the scope's members and print the executable basename.
-scope_workload() {
-  local scope=$1 pid
-  local IFS=,
-  local -a members=()
-  mapfile -t members 2>/dev/null < "$scope/cgroup.procs" || return 0
-  ((${#members[@]})) || return 0
-  pid=$(ps -p "${members[*]}" -o pid=,rss= 2>/dev/null |
-    awk '$2 > rss { pid = $1; rss = $2 } END { if (pid) print pid }') || return 0
-  [[ -n $pid ]] || return 0
-  process_workload "$pid"
-}
-
-# Non-cache memory bytes (`memory.current - (file - shmem)`), plus anon and page-cache
-# MiB, for a cgroup v2 scope. In cgroup v2, `file` includes `shmem`, so subtracting only
-# `file - shmem` excludes reclaimable disk page cache (such as idle `sccache` buffers)
-# while keeping `anon`, `kernel`, `slab`, and `shmem` counted. Falls back to raw
-# `memory.current` when `memory.stat` is unreadable or lacks a `file` entry.
-scope_memory() {
-  local scope=$1 current file=0 shmem=0 anon=0 seen_file=0 page_cache non_cache key val
-  read -r current 2>/dev/null < "$scope/memory.current" || return 1
-  if [[ -r $scope/memory.stat ]]; then
-    while read -r key val _; do
-      case $key in
-        file)
-          file=$val
-          seen_file=1
-          ;;
-        shmem) shmem=$val ;;
-        anon) anon=$val ;;
-      esac
-    done 2>/dev/null < "$scope/memory.stat" || true
-    if ((seen_file)); then
-      page_cache=$((file > shmem ? file - shmem : 0))
-      non_cache=$((current > page_cache ? current - page_cache : 0))
-      printf '%s %s %s\n' "$non_cache" "$((anon / 1024 ** 2))" "$((page_cache / 1024 ** 2))"
-      return 0
-    fi
-  fi
-  printf '%s ? ?\n' "$current"
-}
-
-busy() {
-  local pid kib child scope bytes anon_mib page_cache_mib checkout
-  holder_scope=
-  holder_child=
-  # By name: `pgrep -f` would match this script's own command line.
-  for pid in $(pgrep -x cargo || true); do
-    read -r kib child < <(cargo_tree "$pid") || continue
-    if ((kib >= cargo_threshold_kib)); then
-      checkout=$(readlink "/proc/$pid/cwd" 2>/dev/null || printf 'unknown checkout')
-      holder="cargo PID $pid in $checkout ($((kib / 1024)) MiB tree RSS, $((cargo_threshold_kib / 1024)) MiB threshold)"
-      if ((child)); then holder_child=$child; fi
-      return 0
-    fi
-  done
-  for scope in "$scopes"/run-*.scope; do
-    [[ -r $scope/memory.current ]] || continue
-    read -r bytes anon_mib page_cache_mib < <(scope_memory "$scope") || continue
-    if ((bytes >= scope_threshold_bytes)); then
-      if [[ $anon_mib == "?" ]]; then
-        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB scope memory, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
-      else
-        holder="${scope##*/} ($((bytes / 1024 ** 2)) MiB non-cache scope memory, anon ${anon_mib} MiB, page cache ${page_cache_mib} MiB, $((scope_threshold_bytes / 1024 ** 2)) MiB threshold)"
-      fi
-      holder_scope=$scope
-      return 0
-    fi
-  done
-  return 1
-}
-
-describe_holder() {
-  printf '%s' "$holder"
-  if [[ -n "$holder_scope" ]]; then
-    scope_workload "$holder_scope"
-  elif [[ -n "$holder_child" ]]; then
-    process_workload "$holder_child"
-  fi
-}
-
-if "$status_only"; then
-  if busy; then
-    printf 'build-slot: busy with %s\n' "$(describe_holder)"
-  else
-    printf 'build-slot: quiet at this sample. Admission requires a 30-second quiet window.\n'
-  fi
-  target_free=$(free_gib "${CARGO_TARGET_DIR:-.}" || printf '?')
-  tmp_free=$(free_gib "${TMPDIR:-/tmp}" || printf '?')
-  printf 'build-slot: free disk: target %s GiB, tmp %s GiB (minimum %s GiB).\n' \
-    "$target_free" "$tmp_free" "$min_free_gib"
-  exit 0
+if needs_build; then
+  cold_disk_preflight "$@"
+  (
+    cd -- "$repo"
+    CARGO_TARGET_DIR="$target_dir" cargo build --locked --quiet \
+      -p unfolded-dev-tools --bin unfolded-dev-tools
+  )
 fi
 
-check_disk_space
-
-quiet=0
-told=-300
-queued_at=$SECONDS
-while ((quiet < 3)); do
-  waited=$((SECONDS - queued_at))
-  if busy; then
-    quiet=0
-    if ((waited - told >= 300)); then
-      printf 'build-slot: waited %ss so far for %s\n' "$waited" "$(describe_holder)" >&2
-      told=$waited
-    fi
-  else
-    quiet=$((quiet + 1))
-  fi
-  sleep 10
-done
-
-printf 'build-slot: queue %ss\n' "$((SECONDS - queued_at))" >&2
-if (($#)); then
-  started_at=$SECONDS
-  status=0
-  "$@" || status=$?
-  printf 'build-slot: command %ss, exit %s\n' "$((SECONDS - started_at))" "$status" >&2
-  exit "$status"
-fi
+exec "$bin" build-slot "$@"
