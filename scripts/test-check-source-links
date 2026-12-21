@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Offline regression suite for scripts/check-source-links (#224).
+set -euo pipefail
+
+repo=$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+self=$scratch/unfolded-tabletop
+sibling=$scratch/sibling-game
+mkdir -p "$self/scripts" "$self/dir" "$sibling"
+cp -- "$repo/scripts/check-source-links" "$self/scripts/check-source-links"
+chmod +x "$self/scripts/check-source-links"
+
+printf 'line one\nline two\nline three\n' >"$self/sample.txt"
+printf '# Title\n\nBody.\n' >"$self/notes.md"
+printf 'spaced file\n' >"$self/dir/a b.txt"
+git -C "$self" init -q
+git -C "$self" add .
+git -C "$self" -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
+sha=$(git -C "$self" rev-parse HEAD)
+
+printf 'sibling line 1\nsibling line 2\n' >"$sibling/peer.txt"
+git -C "$sibling" init -q
+git -C "$sibling" add .
+git -C "$sibling" -c user.name=Test -c user.email=test@example.invalid commit -qm peer
+peer_sha=$(git -C "$sibling" rev-parse HEAD)
+
+checker=$self/scripts/check-source-links
+draft=$scratch/draft.md
+out=$scratch/out.txt
+base=https://github.com/joeloverbeck/unfolded-tabletop/blob/$sha
+peer_base=https://github.com/joeloverbeck/sibling-game/blob/$peer_sha
+
+failures=0
+expect_run() {
+  local label=$1 expected=$2 needle=$3
+  shift 3
+  local status=0
+  "$checker" "$@" >"$out" 2>&1 || status=$?
+  if [[ $status != "$expected" ]] || { [[ -n $needle ]] && ! grep -Fq -- "$needle" "$out"; }; then
+    printf 'FAIL %s (expected exit %s, got %s)\n' "$label" "$expected" "$status" >&2
+    cat "$out" >&2
+    failures=$((failures + 1))
+  else
+    printf 'PASS %s\n' "$label"
+  fi
+}
+
+# Single-quoted HTML attribute (both file-only and line-range forms).
+cat >"$draft" <<EOF
+<a href='$base/sample.txt'>file</a>
+<a href='$base/sample.txt#L1-L2'>range</a>
+EOF
+expect_run 'single-quoted HTML href' 0 '2  line two' "$draft"
+
+# Bracketed bare URL (both file-only and line-range forms).
+cat >"$draft" <<EOF
+See [$base/sample.txt] and [$base/sample.txt#L2-L3].
+EOF
+expect_run 'bracketed URL' 0 '3  line three' "$draft"
+
+# Default prints first and last line only; --lines prints intermediate lines too.
+printf 'See [sample](%s/sample.txt#L1-L3) and again [dup](%s/sample.txt#L1-L3).\n' "$base" "$base" >"$draft"
+expect_run 'default range prints boundary lines and dedups repeat' 0 '(already printed above)' "$draft"
+if grep -Fq '2  line two' "$out"; then
+  echo 'FAIL default range printed middle line without --lines' >&2
+  failures=$((failures + 1))
+fi
+expect_run '--lines prints middle line' 0 '2  line two' --lines "$draft"
+
+# Percent-escaped path, Markdown heading anchor, and sibling repository lookup.
+cat >"$draft" <<EOF
+[spaced]($base/dir/a%20b.txt#L1)
+[heading]($base/notes.md#title)
+[peer]($peer_base/peer.txt#L1-L2)
+EOF
+expect_run 'percent-escaped path, heading anchor, and sibling checkout' 0 '2  sibling line 2' "$draft"
+grep -Fq 'heading not verified' "$out" || { echo 'FAIL missing heading-not-verified note' >&2; failures=$((failures + 1)); }
+
+# Reversed range fails.
+printf '[rev](%s/sample.txt#L3-L1)\n' "$base" >"$draft"
+expect_run 'reversed range fails' 1 'cannot read the full range' "$draft"
+
+# Past-EOF range fails.
+printf '[eof](%s/sample.txt#L1-L99)\n' "$base" >"$draft"
+expect_run 'past-EOF range fails' 1 'cannot read the full range' "$draft"
+
+# Invalid URL encoding (%00 and malformed percent) fails.
+printf '[nul](%s/dir/a%%00b.txt)\n' "$base" >"$draft"
+expect_run 'NUL percent encoding fails' 1 'invalid URL encoding' "$draft"
+printf '[badpct](%s/dir/a%%ZZb.txt)\n' "$base" >"$draft"
+expect_run 'malformed percent encoding fails' 1 'invalid URL encoding' "$draft"
+
+# Missing sibling checkout fails cleanly.
+printf '[missing-peer](https://github.com/joeloverbeck/absent-game/blob/%s/peer.txt#L1)\n' "$peer_sha" >"$draft"
+expect_run 'missing sibling checkout fails' 1 'not checked, no checkout' "$draft"
+
+# Draft with only non-blob links fails.
+printf 'Only issue link: https://github.com/joeloverbeck/unfolded-tabletop/issues/224\n' >"$draft"
+expect_run 'draft with no blob links fails' 1 'no source link' "$draft"
+
+[[ $failures == 0 ]]
+echo 'test-check-source-links: passed'
