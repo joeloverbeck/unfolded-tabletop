@@ -28,7 +28,7 @@ Use the [consumer's capture route](../../../docs/agents/consumers.md) for change
 
 When the work edits render scheduling or readiness, read [`RENDER-READINESS.md`](RENDER-READINESS.md).
 
-When the work edits concurrent code or fixtures for queue admission, deadlines, shutdown or file publication, read [`CONCURRENT.md`](CONCURRENT.md).
+When the work edits concurrent code or fixtures for queue admission, deadlines, shutdown, child processes or file publication, read [`CONCURRENT.md`](CONCURRENT.md).
 
 Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 

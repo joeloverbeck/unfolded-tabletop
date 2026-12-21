@@ -11,8 +11,12 @@ These checks do not replace any consumer's own: assets, GPU, native acceptance, 
 Run the recorder from the checkout being tested. Build `unfolded-dev-tools`
 once, then invoke the built binary directly so recorded checks do not nest
 Cargo invocations. Choose an existing evidence directory outside the worktree
-and a fresh name for each attempt. For example, with `evidence_dir` set to
-that directory, record a full check as follows.
+and a fresh name for each attempt. Keep it where it outlives the session, such
+as `~/.cache/<repository>-<issue>/`: a client's session scratch folder can be
+cleared before a reviewer or the owner reads the record. The recorder refuses a
+directory whose parent is missing and says so on its standard error: keep the
+launcher's own output, where that refusal appears. For example,
+with `evidence_dir` set to that directory, record a full check as follows.
 
 ```sh
 cargo build --locked -p unfolded-dev-tools --bin unfolded-dev-tools
