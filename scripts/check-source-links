@@ -64,7 +64,7 @@ this=${this%.git}
 this=${this##*[/:]}
 [[ -n $this ]] || this=${self##*/}
 
-url_end='^[^[:space:]<>()`"]*'
+url_end=$'^[^][:space:]<>()`"\']*'
 line_anchor='^L([1-9][0-9]*)(-L([1-9][0-9]*))?$'
 declare -A seen=()
 
