@@ -16,8 +16,8 @@ use std::{
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// Record an interrupt, hang-up or termination signal instead of ending the process.
-/// Calling it again changes nothing, so a tool may install it before a command that
-/// installs it too.
+/// Calling it again changes nothing and returns what the first call returned, so a tool
+/// may install it before a command that installs it too.
 pub fn install_interrupt_handler() -> Result<()> {
     static INSTALLED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
     INSTALLED

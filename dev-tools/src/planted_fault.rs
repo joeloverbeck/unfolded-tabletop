@@ -2,17 +2,18 @@
 //! behaviour it guards is broken. `ABOUT`, which `plant-fault --help` prints, describes
 //! what the command does and refuses.
 //!
-//! A game runs it from the revision it pins, in a tool of its own: [`run_from`] takes the
-//! command line, and [`run`] a [`Probe`] the game builds itself. Both install this crate's
-//! interrupt handler, so the files are restored when the tool is interrupted.
+//! A game runs it from the revision it pins, in a tool of its own that hands [`run_from`]
+//! its command line. `run_from` installs this crate's interrupt handler, so the files are
+//! restored when the tool is interrupted.
 //!
 //! What it leaves to the game: which check it runs and through which wrapper, which files
 //! it lets a fault be planted in, whether a checkout with changes is refused, whether a
 //! check that leaves a change of its own is an error, where receipts are kept, and which
 //! of its standards ask for a planted fault.
 //!
-//! What no test holds: a restore that fails, which needs a file that stops accepting
-//! writes while the check runs.
+//! What no test holds: the refusal of a file whose modification time cannot be set, and
+//! a restore that gives a file its bytes back without that time. Each needs a file that
+//! another user owns.
 
 use crate::process::{self, Completion, OwnedChild};
 use anyhow::{Context, Result, bail, ensure};
@@ -20,21 +21,28 @@ use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{Read, Write},
+    io::{ErrorKind, PipeReader, Read, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, SystemTime},
 };
 
 const NAME: &str = "plant-fault";
 
+/// The exit statuses `ABOUT` gives.
+const CAUGHT: u8 = 0;
+const MISSED: u8 = 1;
+const NO_VERDICT: u8 = 2;
+const INTERRUPTED: u8 = 130;
+
 /// What `--help` prints above the options.
-pub const ABOUT: &str = "\
+const ABOUT: &str = "\
 Plant a fault, run a check and put the code back.
 
 It replaces text in one or more files, runs COMMAND, and restores every file byte for
@@ -48,9 +56,14 @@ text in the file, or when its file is missing or cannot be written. Several edit
 in the order given, each to the file as the earlier ones left it.
 
 COMMAND first runs on the unchanged code, and must pass there: a check that already
-fails shows nothing. --skip-first-run leaves that run out, and the verdict says so. A
-COMMAND that gives a shell a script with -c is refused when the script pipes without
-pipefail, because its status would be its last command's.
+fails shows nothing, and nothing is planted. Nothing is planted either when that run
+changed a file an edit names. COMMAND reads no standard input.
+
+A COMMAND in which sh, bash, dash or zsh is given a script with -c is refused when the
+script holds a | that is not half of || and nowhere says pipefail, because a pipe's
+status is its last command's, so a failing check would read as passing. The script is
+not parsed: a | inside a quoted text counts too, and `set -o pipefail;` at its start
+settles either.
 
 While COMMAND runs with the fault planted, each file's original is kept in a temporary
 file that the command names, so a killed run can be put back by hand. Every file is
@@ -59,47 +72,49 @@ than the end of that run, so that a build that follows does not reuse the faulte
 COMMAND runs in a process group of its own, which is ended with it.
 
 The verdict is COMMAND's exit status and nothing else. Beside a caught fault the command
-names each test that COMMAND's output marks FAILED in Rust's test format, and the first
-panic with its place and the start of its message. When the output names neither, it
+names each test that COMMAND's output marks FAILED as Rust's tests do, in their usual
+format or their terse one, and the first panic with its place and the start of its
+message. When the output names neither, it
 says so: the faulted code may not have compiled. Read the output to see that the check
 failed at the assertion it claims. With --require-failed-test, a failed COMMAND whose
 output names no failed test gives no verdict.
 
-Without --receipt, COMMAND's output is passed on to standard output. With it, the output
-of the run on the unchanged code goes to PATH.first.log and that of the run with the
-fault planted to PATH.log, and PATH records the directory; the Git revision there, and
-whether the checkout had changes; each edit, with how often its old and new text
-occurred before and after; the command; the first run; the exit status and the log's
-last 40 lines; the restore; the failed tests and the first panic; and the verdict. A
-receipt is written once every edit has applied, so a refusal before that leaves none,
-and a PATH that exists is refused.
+Without --receipt, COMMAND's standard output and standard error are passed on to this
+command's own. With it, they go together to PATH.first.log for the run on the unchanged
+code and to PATH.log for the run with the fault planted, and PATH records the directory;
+the Git revision there, and whether the checkout had changes; when the probe started;
+each edit, with how often its old and new text occurred before and after, the lines the
+old text started on, and both texts; the command; the first run; the exit status and the
+log's last 40 lines; the restore; the failed tests and the first panic; and the verdict.
+A receipt is written once every edit has applied, so a refusal before that leaves none;
+a first run that fails leaves PATH.first.log, which shows why. A PATH, PATH.log or
+PATH.first.log that exists is refused.
 
 Exit status: 0 when the fault is caught, 1 when it is missed, 2 when there is no
 verdict: a refusal, a COMMAND that could not be started or that exited 126 or 127, or a
-file that was not restored. 130 when interrupted.";
+file that was not restored. 130 when an interrupt, a hang-up or a termination signal
+stopped it, once every file is restored.";
 
 /// One replacement in one file.
-pub struct Edit {
-    pub file: PathBuf,
-    pub old: Vec<u8>,
-    pub new: Vec<u8>,
+struct Edit {
+    file: PathBuf,
+    old: Vec<u8>,
+    new: Vec<u8>,
     /// How many times `old` must occur. Every occurrence is replaced.
-    pub times: usize,
+    times: usize,
     /// `old` and `new` are each one whole line, without its line ending.
-    pub whole_line: bool,
+    whole_line: bool,
 }
 
 /// A fault to plant and the check to run on it.
-pub struct Probe {
-    pub edits: Vec<Edit>,
+struct Probe {
+    edits: Vec<Edit>,
     /// The check: a program and its arguments.
-    pub command: Vec<OsString>,
-    /// Leave out the run on the unchanged code.
-    pub skip_first_run: bool,
+    command: Vec<OsString>,
     /// Give no verdict for a check that failed without its output naming a failed test.
-    pub require_failed_test: bool,
+    require_failed_test: bool,
     /// Where to write the receipt. The check's output goes beside it and nowhere else.
-    pub receipt: Option<PathBuf>,
+    receipt: Option<PathBuf>,
 }
 
 fn command() -> clap::Command {
@@ -136,12 +151,6 @@ fn command() -> clap::Command {
             ["FILE", "LINE", "NEW"],
             "Replace the whole line LINE, which must be one line of FILE, with the line NEW",
         ))
-        .arg(
-            Arg::new("skip-first-run")
-                .long("skip-first-run")
-                .action(ArgAction::SetTrue)
-                .help("Do not run COMMAND on the unchanged code first"),
-        )
         .arg(
             Arg::new("require-failed-test")
                 .long("require-failed-test")
@@ -212,7 +221,6 @@ fn probe(matches: &ArgMatches) -> Result<Probe> {
             .flatten()
             .cloned()
             .collect(),
-        skip_first_run: matches.get_flag("skip-first-run"),
         require_failed_test: matches.get_flag("require-failed-test"),
         receipt: matches.get_one::<PathBuf>("receipt").cloned(),
     })
@@ -232,58 +240,63 @@ pub fn run_from(args: impl IntoIterator<Item = OsString>) -> u8 {
         Ok(probe) => run(probe),
         Err(error) => {
             eprintln!("{NAME}: {error:#}");
-            2
+            NO_VERDICT
         }
     }
 }
 
 /// Plant the fault, run the check, restore the files, and return the exit status that
 /// `ABOUT` describes. The verdict and every refusal are printed to standard error.
-pub fn run(probe: Probe) -> u8 {
+fn run(probe: Probe) -> u8 {
     match process::install_interrupt_handler().and_then(|()| verdict(&probe)) {
         Ok(code) => code,
         Err(error) => {
-            if process::interrupted() {
+            if process::interrupted() && error.downcast_ref::<NotRestored>().is_none() {
                 eprintln!("{NAME}: interrupted: no verdict");
-                130
+                INTERRUPTED
             } else {
                 eprintln!("{NAME}: no verdict: {error:#}");
-                2
+                NO_VERDICT
             }
         }
     }
 }
 
 /// One file as it is, and as it will be with the fault planted.
-struct Planned {
+struct FilePlan {
     shown: PathBuf,
     path: PathBuf,
     original: Vec<u8>,
     faulted: Vec<u8>,
 }
 
-/// How often `sought` occurs in `text`, as whole lines or as text that does not overlap.
-fn occurrences_of(text: &[u8], sought: &[u8], whole_line: bool) -> usize {
+/// The line, counted from 1, on which each occurrence of `sought` in `text` starts:
+/// whole lines, or text that does not overlap.
+fn lines_of(text: &[u8], sought: &[u8], whole_line: bool) -> Vec<usize> {
     if whole_line {
         return text
             .split(|byte| *byte == b'\n')
-            .filter(|line| *line == sought)
-            .count();
+            .enumerate()
+            .filter(|(_, line)| *line == sought)
+            .map(|(index, _)| index + 1)
+            .collect();
     }
+    let mut lines = Vec::new();
     if sought.is_empty() {
-        return 0;
+        return lines;
     }
-    let mut count = 0;
-    let mut at = 0;
+    let (mut at, mut line) = (0, 1);
     while at + sought.len() <= text.len() {
         if text[at..].starts_with(sought) {
-            count += 1;
+            lines.push(line);
+            line += sought.iter().filter(|byte| **byte == b'\n').count();
             at += sought.len();
         } else {
+            line += usize::from(text[at] == b'\n');
             at += 1;
         }
     }
-    count
+    lines
 }
 
 fn replaced(text: &[u8], edit: &Edit) -> Vec<u8> {
@@ -316,9 +329,9 @@ fn replaced(text: &[u8], edit: &Edit) -> Vec<u8> {
 
 /// Read every file and work out what each edit makes of it, writing nothing. The second
 /// value is the receipt's account of the edits.
-fn plan(edits: &[Edit]) -> Result<(Vec<Planned>, Vec<u8>)> {
+fn plan(edits: &[Edit]) -> Result<(Vec<FilePlan>, Vec<u8>)> {
     ensure!(!edits.is_empty(), "refused: no edit was given");
-    let mut planned: Vec<Planned> = Vec::new();
+    let mut planned: Vec<FilePlan> = Vec::new();
     let mut account = Vec::new();
     for (number, edit) in edits.iter().enumerate() {
         let number = number + 1;
@@ -348,12 +361,20 @@ fn plan(edits: &[Edit]) -> Result<(Vec<Planned>, Vec<u8>)> {
                     path.is_file(),
                     "refused: edit {number}: {shown} is not a file"
                 );
-                File::options().write(true).open(&path).with_context(|| {
-                    format!("refused: edit {number}: {shown} cannot be written")
-                })?;
+                // The restore sets a modification time, which only a file's owner may.
+                File::options()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.set_modified(file.metadata()?.modified()?))
+                    .with_context(|| {
+                        format!(
+                            "refused: edit {number}: {shown} cannot be written, or its \
+                             modification time cannot be set"
+                        )
+                    })?;
                 let original = fs::read(&path)
                     .with_context(|| format!("refused: edit {number}: {shown} cannot be read"))?;
-                planned.push(Planned {
+                planned.push(FilePlan {
                     shown: edit.file.clone(),
                     path,
                     faulted: original.clone(),
@@ -363,11 +384,9 @@ fn plan(edits: &[Edit]) -> Result<(Vec<Planned>, Vec<u8>)> {
             }
         };
         let file = &mut planned[place];
-        let count = |text: &[u8], sought: &[u8]| occurrences_of(text, sought, edit.whole_line);
-        let (found, new_before) = (
-            count(&file.faulted, &edit.old),
-            count(&file.faulted, &edit.new),
-        );
+        let count = |text: &[u8], sought: &[u8]| lines_of(text, sought, edit.whole_line).len();
+        let places = lines_of(&file.faulted, &edit.old, edit.whole_line);
+        let (found, new_before) = (places.len(), count(&file.faulted, &edit.new));
         let what = if edit.whole_line { "line" } else { "text" };
         ensure!(
             found == edit.times,
@@ -385,10 +404,13 @@ fn plan(edits: &[Edit]) -> Result<(Vec<Planned>, Vec<u8>)> {
              so its count cannot show that the edit applied"
         );
         let whole_line = if edit.whole_line { " (whole line)" } else { "" };
+        let places: Vec<String> = places.iter().map(usize::to_string).collect();
         account.extend_from_slice(
             format!(
-                "edit {number}{whole_line}: {}: OLD {found} -> {left}, NEW {new_before} -> {new_after}\n",
-                file.path.display()
+                "edit {number}{whole_line}: {}: OLD {found} -> {left}, NEW {new_before} -> \
+                 {new_after}, at line {}\n",
+                file.path.display(),
+                places.join(", ")
             )
             .as_bytes(),
         );
@@ -403,7 +425,10 @@ fn plan(edits: &[Edit]) -> Result<(Vec<Planned>, Vec<u8>)> {
     Ok((planned, account))
 }
 
-/// Whether `command` hands a shell a script that pipes without `pipefail`.
+/// Whether `command` hands a shell a script that may pipe without `pipefail`: `sh`,
+/// `bash`, `dash` or `zsh`, then its options, the last of them holding `c`, then a script
+/// with a `|` that is not half of `||` and without the word `pipefail`. A `|` inside a
+/// quoted text counts too: the script is not parsed.
 fn hides_a_status(command: &[OsString]) -> bool {
     let shell = |word: &OsStr| {
         let name = Path::new(word).file_name().map(OsStr::as_bytes);
@@ -411,12 +436,10 @@ fn hides_a_status(command: &[OsString]) -> bool {
             .iter()
             .any(|shell| name == Some(shell))
     };
-    let script_flag = |word: &OsStr| {
-        let word = word.as_bytes();
-        word.len() > 1
-            && word[0] == b'-'
-            && word[1..].iter().all(u8::is_ascii_lowercase)
-            && word.contains(&b'c')
+    let option = |word: &OsStr| word.as_bytes().len() > 1 && word.as_bytes()[0] == b'-';
+    let takes_a_script = |word: &OsStr| {
+        let letters = &word.as_bytes()[1..];
+        letters.iter().all(u8::is_ascii_lowercase) && letters.contains(&b'c')
     };
     let pipes = |script: &OsStr| {
         let script = script.as_bytes();
@@ -426,24 +449,28 @@ fn hides_a_status(command: &[OsString]) -> bool {
                 && script.get(at + 1) != Some(&b'|')
         }) && !script.windows(8).any(|window| window == b"pipefail")
     };
-    command
-        .windows(3)
-        .any(|words| shell(&words[0]) && script_flag(&words[1]) && pipes(&words[2]))
+    (0..command.len())
+        .filter(|at| shell(&command[*at]))
+        .any(|at| {
+            let options = command[at + 1..].iter().take_while(|word| option(word));
+            let count = options.clone().count();
+            options.last().is_some_and(|last| takes_a_script(last))
+                && command
+                    .get(at + 1 + count)
+                    .is_some_and(|script| pipes(script))
+        })
 }
 
-/// The files with the fault planted. Dropping it restores them if nothing else has.
-struct Planted {
-    files: Vec<Kept>,
+/// The files with the fault planted, and a copy of each one's original outside it.
+/// Dropping it restores them if nothing else has.
+struct Planted<'a> {
+    files: &'a [FilePlan],
+    /// One for each file planted so far, until that file is restored.
+    copies: Vec<Option<tempfile::NamedTempFile>>,
     restored: bool,
 }
 
-struct Kept {
-    shown: PathBuf,
-    path: PathBuf,
-    original: Vec<u8>,
-    copy: Option<tempfile::NamedTempFile>,
-}
-
+/// Write `bytes` to `path`, with a modification time later than `after`.
 fn write_now(path: &Path, bytes: &[u8], after: SystemTime) -> Result<()> {
     fs::write(path, bytes)?;
     // The kernel stamps a write from a coarse clock, which can read earlier than a time
@@ -453,13 +480,14 @@ fn write_now(path: &Path, bytes: &[u8], after: SystemTime) -> Result<()> {
     Ok(())
 }
 
-impl Planted {
-    fn plant(planned: &[Planned]) -> Result<Self> {
+impl<'a> Planted<'a> {
+    fn plant(files: &'a [FilePlan]) -> Result<Self> {
         let mut planted = Self {
-            files: Vec::new(),
+            files,
+            copies: Vec::new(),
             restored: false,
         };
-        for file in planned {
+        for file in files {
             let shown = file.shown.display();
             ensure!(
                 fs::read(&file.path).is_ok_and(|bytes| bytes == file.original),
@@ -472,12 +500,7 @@ impl Planted {
                 "{NAME}: the original of {shown} is kept in {} until it is restored",
                 copy.path().display()
             );
-            planted.files.push(Kept {
-                shown: file.shown.clone(),
-                path: file.path.clone(),
-                original: file.original.clone(),
-                copy: Some(copy),
-            });
+            planted.copies.push(Some(copy));
             write_now(&file.path, &file.faulted, SystemTime::UNIX_EPOCH)
                 .with_context(|| format!("the fault could not be planted in {shown}"))?;
             ensure!(
@@ -488,34 +511,46 @@ impl Planted {
         Ok(planted)
     }
 
-    /// Give every file its original bytes and a modification time later than `ended`.
-    fn restore(&mut self, ended: SystemTime) -> Result<()> {
+    /// Give every planted file its original bytes and a modification time later than
+    /// `ended`.
+    fn restore(&mut self, ended: SystemTime) -> std::result::Result<(), NotRestored> {
         self.restored = true;
         let mut failures = Vec::new();
-        for file in &mut self.files {
+        for (file, copy) in self.files.iter().zip(&mut self.copies) {
+            let shown = file.shown.display();
             let written = write_now(&file.path, &file.original, ended);
-            if written.is_ok() && fs::read(&file.path).is_ok_and(|bytes| bytes == file.original) {
-                continue;
+            let restored = fs::read(&file.path).is_ok_and(|bytes| bytes == file.original);
+            match (restored, written) {
+                (true, Ok(())) => {}
+                (true, Err(error)) => failures.push(format!(
+                    "{shown} has its original bytes, but its modification time could not be \
+                     set, so a build may reuse the faulted one: {error}"
+                )),
+                (false, _) => {
+                    let copy = match copy.take().map(tempfile::NamedTempFile::keep) {
+                        Some(Ok((_, path))) => format!("its original is in {}", path.display()),
+                        _ => "its original could not be kept".to_owned(),
+                    };
+                    failures.push(format!("{shown} was not restored; {copy}"));
+                }
             }
-            let kept = match file.copy.take().map(tempfile::NamedTempFile::keep) {
-                Some(Ok((_, path))) => format!("its original is in {}", path.display()),
-                _ => "its original could not be kept".to_owned(),
-            };
-            failures.push(format!("{} was not restored; {kept}", file.shown.display()));
         }
-        ensure!(failures.is_empty(), "{}", failures.join("; "));
-        Ok(())
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(NotRestored(failures.join("; ")))
+        }
     }
 }
 
-impl Drop for Planted {
+impl Drop for Planted<'_> {
     fn drop(&mut self) {
         if self.restored {
             return;
         }
         match self.restore(SystemTime::now()) {
             Ok(()) => eprintln!("{NAME}: every file is restored"),
-            Err(error) => eprintln!("{NAME}: {error:#}"),
+            Err(error) => eprintln!("{NAME}: {error}"),
         }
     }
 }
@@ -531,56 +566,73 @@ enum Output<'a> {
     /// Where this process writes its own.
     Inherited,
     /// To a new file, and nowhere else.
-    Kept(&'a Path),
-    /// To a file, and on to standard output as it comes.
-    Passed(&'a Path),
+    Logged(&'a Path),
+    /// To a file, and on to this process's standard output and standard error as they come.
+    LoggedAndPassedOn(&'a Path),
 }
 
-fn check(command: &[OsString], output: Output) -> Result<Ended> {
-    let mut check = Command::new(&command[0]);
-    check.args(&command[1..]).stdin(Stdio::null());
-    let mut copying = None;
+/// Copy what `from` gives to `log` and to `passed_on`, until every writer has closed it.
+fn copy_to_both(
+    mut from: PipeReader,
+    mut log: File,
+    mut passed_on: impl Write,
+) -> std::io::Result<()> {
+    let mut buffer = [0; 8192];
+    loop {
+        let count = match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        log.write_all(&buffer[..count])?;
+        // A reader that has gone away must not stop the log.
+        let _ = passed_on.write_all(&buffer[..count]);
+        let _ = passed_on.flush();
+    }
+}
+
+fn run_check(command: &[OsString], output: Output) -> Result<Ended> {
+    let mut child = Command::new(&command[0]);
+    // The check runs in a process group of its own, which may not read the terminal.
+    child.args(&command[1..]).stdin(Stdio::null());
+    let (copied, copying) = mpsc::channel();
+    let mut copies = 0;
     match output {
         Output::Inherited => {}
-        Output::Kept(path) => {
+        Output::Logged(path) => {
             let log = File::create_new(path)
                 .with_context(|| format!("cannot write {}", path.display()))?;
-            check.stdout(log.try_clone()?).stderr(log);
+            child.stdout(log.try_clone()?).stderr(log);
         }
-        Output::Passed(path) => {
-            let mut log =
+        Output::LoggedAndPassedOn(path) => {
+            // Both copies write through one open file, so each chunk lands after the last.
+            let log =
                 File::create(path).with_context(|| format!("cannot write {}", path.display()))?;
-            let (mut reader, writer) = std::io::pipe()?;
-            check.stdout(writer.try_clone()?).stderr(writer);
-            copying = Some(thread::spawn(move || -> std::io::Result<()> {
-                let mut buffer = [0; 8192];
-                let mut passed_on = std::io::stdout();
-                loop {
-                    let count = reader.read(&mut buffer)?;
-                    if count == 0 {
-                        return Ok(());
-                    }
-                    log.write_all(&buffer[..count])?;
-                    // A reader that has gone away must not stop the log.
-                    let _ = passed_on.write_all(&buffer[..count]);
-                    let _ = passed_on.flush();
-                }
-            }));
+            let (output, check_output) = std::io::pipe()?;
+            let (errors, check_errors) = std::io::pipe()?;
+            child.stdout(check_output).stderr(check_errors);
+            let (errors_log, errors_copied) = (log.try_clone()?, copied.clone());
+            thread::spawn(move || copied.send(copy_to_both(output, log, std::io::stdout())));
+            thread::spawn(move || {
+                errors_copied.send(copy_to_both(errors, errors_log, std::io::stderr()))
+            });
+            copies = 2;
         }
     }
-    let spawned = OwnedChild::spawn(&mut check);
-    // The command holds this process's writing ends of the pipe: the copy ends only once
-    // they are closed here and in the check's process group.
-    drop(check);
+    let spawned = OwnedChild::spawn(&mut child);
+    // The command holds this process's writing ends of the pipes: a copy ends only once
+    // they are closed here and in every process the check started.
+    drop(child);
     let ended = match spawned {
-        Ok(mut child) => {
+        Ok(mut running) => {
             let completion = loop {
-                match child.wait(Duration::from_secs(3600))? {
+                match running.wait(Duration::from_secs(3600))? {
                     Completion::TimedOut => continue,
                     completion => break completion,
                 }
             };
-            child.cleanup()?;
+            running.cleanup()?;
             match completion {
                 Completion::Exited(status) => Ok(Ended::Exited(status)),
                 _ => Err(anyhow::anyhow!("interrupted")),
@@ -591,27 +643,75 @@ fn check(command: &[OsString], output: Output) -> Result<Ended> {
             Err(error) => Err(error),
         },
     };
-    if let Some(copying) = copying {
-        match copying.join() {
+    for _ in 0..copies {
+        // A process that left the check's group can hold the pipe open after the check has
+        // ended. Its later output is not waited for.
+        match copying.recv_timeout(Duration::from_secs(2)) {
             Ok(copied) => copied.context("the check's output could not be kept")?,
-            Err(_) => bail!("the check's output could not be kept"),
+            Err(_) => eprintln!(
+                "{NAME}: a process the check started still holds its output; what it writes \
+                 from here on is not read"
+            ),
         }
     }
     process::check_interrupt()?;
     ended
 }
 
-/// The receipt, written as the probe goes, so that an interrupted one still shows its edits.
-struct Receipt {
-    file: File,
+/// A file that does not have its original bytes back. It outranks every other outcome,
+/// an interrupt included.
+#[derive(Debug)]
+struct NotRestored(String);
+
+impl std::fmt::Display for NotRestored {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
+
+impl std::error::Error for NotRestored {}
+
+/// The receipt, written as the probe goes, so that an interrupted one still shows its
+/// edits. Without a file it keeps nothing.
+struct Receipt(Option<File>);
 
 impl Receipt {
     fn line(&mut self, text: impl AsRef<[u8]>) -> Result<()> {
-        self.file.write_all(text.as_ref())?;
-        self.file.write_all(b"\n")?;
+        if let Some(file) = &mut self.0 {
+            file.write_all(text.as_ref())?;
+            file.write_all(b"\n")?;
+        }
         Ok(())
     }
+}
+
+/// `time` in UTC, to the second, as `2026-12-21T13:12:00Z`.
+fn utc(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let (days, second_of_day) = (seconds / 86_400, seconds % 86_400);
+    // The civil date of a day number, by Howard Hinnant's `civil_from_days`, for days
+    // after 1970.
+    let shifted = days + 719_468;
+    let (era, day_of_era) = (shifted / 146_097, shifted % 146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        second_of_day / 3_600,
+        second_of_day % 3_600 / 60,
+        second_of_day % 60
+    )
 }
 
 fn beside(receipt: &Path, suffix: &str) -> PathBuf {
@@ -620,7 +720,8 @@ fn beside(receipt: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The revision of the Git checkout this directory is in, and whether it had changes.
+/// The working directory's Git revision and whether its tracked files had changes, in
+/// the words `held-start` records them with.
 fn revision() -> String {
     let git = |args: &[&str]| {
         Command::new("git")
@@ -630,15 +731,17 @@ fn revision() -> String {
             .output()
             .ok()
             .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let Some(revision) = git(&["rev-parse", "HEAD"]) else {
-        return "none (not a Git checkout)".to_owned();
-    };
-    match git(&["status", "--porcelain"]) {
-        Some(changes) if changes.is_empty() => format!("{revision}, checkout clean"),
-        Some(_) => format!("{revision}, checkout with changes"),
-        None => format!("{revision}, checkout not read"),
+    match (
+        git(&["rev-parse", "HEAD"]),
+        git(&["status", "--porcelain", "--untracked-files=no"]),
+    ) {
+        (Some(head), Some(changes)) => match changes.lines().count() {
+            0 => format!("{} (clean)", head.trim()),
+            changed => format!("{} ({changed} changed tracked files)", head.trim()),
+        },
+        _ => "none: not a Git working tree".to_owned(),
     }
 }
 
@@ -657,7 +760,9 @@ fn quoted(command: &[OsString]) -> Vec<u8> {
     line
 }
 
-/// The tests a log marks as failed in Rust's test format, in order, each once.
+/// The tests a log marks as failed, in order, each once. Rust's test harness writes
+/// `test NAME ... FAILED`, and `NAME --- FAILED` in its terse format, which `cargo test -q`
+/// asks for.
 fn failed_tests(log: &str) -> Vec<&str> {
     let mut names = Vec::new();
     for line in log.lines() {
@@ -709,22 +814,30 @@ fn exit_words(status: ExitStatus) -> String {
     }
 }
 
-fn verdict(probe: &Probe) -> Result<u8> {
-    ensure!(!probe.command.is_empty(), "refused: no check was given");
-    ensure!(
-        !hides_a_status(&probe.command),
-        "refused: the check's script pipes without pipefail, so its status is its last \
-         command's: start the script with `set -o pipefail;`"
-    );
-    let (planned, account) = plan(&probe.edits)?;
-    let program = probe.command[0].to_string_lossy();
-    let logs = probe
-        .receipt
-        .as_ref()
-        .map(|receipt| (beside(receipt, ".log"), beside(receipt, ".first.log")));
-    let mut header = None;
-    if let (Some(receipt), Some((log, first_log))) = (&probe.receipt, &logs) {
-        for path in [receipt, log, first_log] {
+/// Where a probe with a receipt keeps what it learns.
+struct Records {
+    receipt: PathBuf,
+    log: PathBuf,
+    first_log: PathBuf,
+    /// The receipt's first lines, read before anything ran.
+    header: String,
+}
+
+impl Records {
+    /// Refuse a receipt that exists, and read what its first lines say.
+    fn prepare(receipt: &Path) -> Result<Self> {
+        let records = Self {
+            receipt: receipt.to_owned(),
+            log: beside(receipt, ".log"),
+            first_log: beside(receipt, ".first.log"),
+            header: format!(
+                "planted fault receipt\ndirectory: {}\nrevision: {}\nstarted: {}",
+                std::env::current_dir()?.display(),
+                revision(),
+                utc(SystemTime::now())
+            ),
+        };
+        for path in [&records.receipt, &records.log, &records.first_log] {
             ensure!(
                 path.symlink_metadata().is_err(),
                 "refused: {} exists; name a new receipt",
@@ -738,138 +851,106 @@ fn verdict(probe: &Probe) -> Result<u8> {
             fs::create_dir_all(parent)
                 .with_context(|| format!("refused: cannot make {}", parent.display()))?;
         }
-        header = Some((std::env::current_dir()?, revision()));
+        Ok(records)
     }
-    if !probe.skip_first_run {
-        let output = match &logs {
-            Some((_, first_log)) => Output::Kept(first_log),
-            None => Output::Inherited,
-        };
-        let kept = match &logs {
-            Some((_, first_log)) => format!("; its output is in {}", first_log.display()),
-            None => String::new(),
-        };
-        match check(&probe.command, output)? {
-            Ended::Exited(status) if status.success() => {}
-            Ended::Exited(status) => bail!(
-                "refused: the check {} on the unchanged code, so its failure with a fault \
-                 planted would show nothing; nothing was planted{kept}",
-                exit_words(status)
-            ),
-            Ended::NotStarted(error) => {
-                bail!("refused: the check could not be started: {program}: {error}")
-            }
+
+    /// Start the receipt, once every edit has applied.
+    fn begin(&self, account: &[u8], command: &[OsString]) -> Result<Receipt> {
+        let file = File::create_new(&self.receipt)
+            .with_context(|| format!("cannot write the receipt {}", self.receipt.display()))?;
+        let mut receipt = Receipt(Some(file));
+        receipt.line(&self.header)?;
+        receipt.line(account.strip_suffix(b"\n").unwrap_or(account))?;
+        receipt.line(quoted(command))?;
+        receipt.line("first run: passed")?;
+        Ok(receipt)
+    }
+}
+
+/// What the run with the fault planted showed: the receipt's remaining `lines`, what is
+/// said on standard error, and the exit status.
+fn conclude(
+    probe: &Probe,
+    ended: Result<Ended>,
+    restored: std::result::Result<(), NotRestored>,
+    log: &str,
+    records: Option<&Records>,
+    lines: &mut Vec<String>,
+) -> Result<u8> {
+    let could_not_run = match &ended {
+        Err(error) => {
+            lines.push(format!("exit: none (the run did not finish: {error:#})"));
+            None
+        }
+        Ok(Ended::NotStarted(error)) => {
+            lines.push(format!(
+                "exit: none (the command could not be started: {error})"
+            ));
+            Some(match error.kind() {
+                ErrorKind::NotFound => 127,
+                _ => 126,
+            })
+        }
+        Ok(Ended::Exited(status)) => {
+            lines.push(match (status.code(), status.signal()) {
+                (Some(code), _) => format!("exit: {code}"),
+                (None, signal) => format!("exit: none (signal {})", signal.unwrap_or(0)),
+            });
+            status.code().filter(|code| matches!(code, 126 | 127))
+        }
+    };
+    if let Some(records) = records {
+        lines.push(format!("last 40 lines of {}:", records.log.display()));
+        let all: Vec<&str> = log.lines().collect();
+        lines.extend(
+            all[all.len().saturating_sub(40)..]
+                .iter()
+                .map(|line| (*line).to_owned()),
+        );
+    }
+    match &restored {
+        Ok(()) => lines.push("restore: clean (every file has its original bytes)".to_owned()),
+        Err(error) => {
+            lines.push(format!("restore: {error}"));
+            lines.push("verdict: none (a file was not restored)".to_owned());
         }
     }
-    let mut planted = Planted::plant(&planned)?;
-    process::check_interrupt()?;
-    let mut receipt = match (&probe.receipt, header) {
-        (Some(path), Some((directory, revision))) => {
-            let file = File::create_new(path)
-                .with_context(|| format!("cannot write the receipt {}", path.display()))?;
-            let mut receipt = Receipt { file };
-            receipt.line("planted fault receipt")?;
-            receipt.line(format!("directory: {}", directory.display()))?;
-            receipt.line(format!("revision: {revision}"))?;
-            receipt.file.write_all(&account)?;
-            receipt.line(quoted(&probe.command))?;
-            receipt.line(if probe.skip_first_run {
-                "first run: skipped at the caller's word"
-            } else {
-                "first run: passed"
-            })?;
-            Some(receipt)
-        }
-        _ => None,
-    };
-    // Without a receipt the log lasts only until it has been read below.
-    let scratch = tempfile::NamedTempFile::new()?;
-    let (log, output) = match &logs {
-        Some((log, _)) => (log.as_path(), Output::Kept(log)),
-        None => (scratch.path(), Output::Passed(scratch.path())),
-    };
-    let ended = check(&probe.command, output);
-    let restored = planted.restore(SystemTime::now());
-    let mut note = |line: String| match &mut receipt {
-        Some(receipt) => receipt.line(line),
-        None => Ok(()),
+    restored?;
+    let receipt = match records {
+        Some(records) => format!("; receipt {}", records.receipt.display()),
+        None => String::new(),
     };
     let ended = match ended {
         Ok(ended) => ended,
         Err(error) => {
-            note("verdict: none (the run with the fault planted did not finish)".to_owned())?;
-            restored?;
-            return Err(error);
+            lines.push("verdict: none (the run with the fault planted did not finish)".to_owned());
+            return Err(error.context(format!("every file is restored{receipt}")));
         }
-    };
-    let could_not_run = match &ended {
-        Ended::NotStarted(error) => {
-            note(format!(
-                "exit: none (the command could not be started: {error})"
-            ))?;
-            Some(match error.kind() {
-                std::io::ErrorKind::NotFound => 127,
-                _ => 126,
-            })
-        }
-        Ended::Exited(status) => {
-            note(match (status.code(), status.signal()) {
-                (Some(code), _) => format!("exit: {code}"),
-                (None, signal) => format!("exit: none (signal {})", signal.unwrap_or(0)),
-            })?;
-            status.code().filter(|code| matches!(code, 126 | 127))
-        }
-    };
-    let text = fs::read(log).with_context(|| format!("cannot read {}", log.display()))?;
-    let text = String::from_utf8_lossy(&text);
-    if logs.is_some() {
-        note(format!("last 40 lines of {}:", log.display()))?;
-        let lines: Vec<&str> = text.lines().collect();
-        for line in &lines[lines.len().saturating_sub(40)..] {
-            note((*line).to_owned())?;
-        }
-    }
-    match &restored {
-        Ok(()) => note("restore: clean (every file has its original bytes)".to_owned())?,
-        Err(error) => {
-            note(format!("restore: {error:#}"))?;
-            note("verdict: none (a file was not restored)".to_owned())?;
-        }
-    }
-    restored?;
-    let skipped = if probe.skip_first_run {
-        " (the first run on the unchanged code was skipped)"
-    } else {
-        ""
-    };
-    let kept = match &probe.receipt {
-        Some(receipt) => format!("; receipt {}", receipt.display()),
-        None => String::new(),
     };
     if let Some(code) = could_not_run {
-        note(format!(
+        lines.push(format!(
             "verdict: none (the command could not run: exit {code})"
-        ))?;
-        bail!("the check could not run (exit {code}); every file is restored{kept}");
+        ));
+        bail!("the check could not run (exit {code}); every file is restored{receipt}");
     }
     let Ended::Exited(status) = ended else {
         unreachable!("a check that was not started could not run");
     };
     if status.success() {
-        note("verdict: missed (the check passed with the fault planted)".to_owned())?;
+        lines.push("verdict: missed (the check passed with the fault planted)".to_owned());
         eprintln!(
             "{NAME}: missed: the check passed with the fault planted, so it cannot see this \
-             change{skipped}; every file is restored{kept}"
+             change; every file is restored{receipt}"
         );
-        return Ok(1);
+        return Ok(MISSED);
     }
-    let failed = failed_tests(&text);
+    let failed = failed_tests(log);
     let tests = if failed.is_empty() {
         "failed tests: none named in the log".to_owned()
     } else {
         format!("failed tests: {}", failed.join(", "))
     };
-    let panic = first_panic(&text);
+    let panic = first_panic(log);
     let panicked: String = format!(
         "first panic: {}",
         panic.as_deref().unwrap_or("none in the log")
@@ -877,23 +958,22 @@ fn verdict(probe: &Probe) -> Result<u8> {
     .chars()
     .take(300)
     .collect();
-    note(tests.clone())?;
-    note(panicked.clone())?;
+    lines.push(tests.clone());
+    lines.push(panicked.clone());
     if probe.require_failed_test && failed.is_empty() {
-        note("verdict: none (the check failed, but its log names no failed test)".to_owned())?;
+        lines.push("verdict: none (the check failed, but its log names no failed test)".to_owned());
         bail!(
             "the check {}, but its log names no failed test: the faulted code may not have \
-             compiled; every file is restored{kept}",
+             compiled; every file is restored{receipt}",
             exit_words(status)
         );
     }
-    note(format!(
+    lines.push(format!(
         "verdict: caught (the check {} with the fault planted)",
         exit_words(status)
-    ))?;
+    ));
     eprintln!(
-        "{NAME}: caught: the check {} with the fault planted{skipped}; every file is \
-         restored{kept}",
+        "{NAME}: caught: the check {} with the fault planted; every file is restored{receipt}",
         exit_words(status)
     );
     eprintln!("{tests}\n{panicked}");
@@ -903,5 +983,74 @@ fn verdict(probe: &Probe) -> Result<u8> {
              compiled"
         );
     }
-    Ok(0)
+    Ok(CAUGHT)
+}
+
+fn verdict(probe: &Probe) -> Result<u8> {
+    ensure!(!probe.command.is_empty(), "refused: no command was given");
+    ensure!(
+        !hides_a_status(&probe.command),
+        "refused: the command's script pipes without pipefail, so its status is its last \
+         command's and a failing check would read as passing: start the script with \
+         `set -o pipefail;`"
+    );
+    let (planned, account) = plan(&probe.edits)?;
+    let records = probe.receipt.as_deref().map(Records::prepare).transpose()?;
+    // Without a receipt the log lasts only until it has been read below.
+    let scratch = tempfile::NamedTempFile::new()?;
+
+    let (output, first_log) = match &records {
+        Some(records) => (
+            Output::Logged(&records.first_log),
+            format!("; its output is in {}", records.first_log.display()),
+        ),
+        None => (Output::Inherited, String::new()),
+    };
+    match run_check(&probe.command, output)? {
+        Ended::Exited(status) if status.success() => {}
+        Ended::Exited(status) => bail!(
+            "refused: the check {} on the unchanged code, so its failure with a fault planted \
+             would show nothing; nothing was planted{first_log}",
+            exit_words(status)
+        ),
+        Ended::NotStarted(error) => bail!(
+            "refused: the check could not be started: {}: {error}",
+            probe.command[0].to_string_lossy()
+        ),
+    }
+
+    let mut planted = Planted::plant(&planned)?;
+    let mut receipt = match &records {
+        Some(records) => match records.begin(&account, &probe.command) {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                planted.restore(SystemTime::now())?;
+                return Err(error);
+            }
+        },
+        None => Receipt(None),
+    };
+    let (log, output) = match &records {
+        Some(records) => (records.log.as_path(), Output::Logged(&records.log)),
+        None => (scratch.path(), Output::LoggedAndPassedOn(scratch.path())),
+    };
+    let ended = run_check(&probe.command, output);
+    let restored = planted.restore(SystemTime::now());
+    let log = fs::read(log).unwrap_or_else(|error| {
+        eprintln!("{NAME}: the check's output could not be read back: {error}");
+        Vec::new()
+    });
+    let mut lines = Vec::new();
+    let concluded = conclude(
+        probe,
+        ended,
+        restored,
+        &String::from_utf8_lossy(&log),
+        records.as_ref(),
+        &mut lines,
+    );
+    let recorded = lines.iter().try_for_each(|line| receipt.line(line));
+    let code = concluded?;
+    recorded.context("the receipt could not be finished")?;
+    Ok(code)
 }

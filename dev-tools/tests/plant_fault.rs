@@ -1,11 +1,12 @@
 //! The `plant-fault` binary, run in directories each test builds. Every file, text and
 //! expected exit status is written out here: the edits and their verdicts are the cases of
-//! Cuba Libre's `scripts/check-breakage` at `2d9aa57` and the outcomes Campaign's
+//! Cuba Libre's `scripts/check-breakage` at `180931c` and the outcomes Campaign's
 //! `scripts/mutate` documented at `5ecb577`, and the output a check prints is Rust's test
 //! format, written by hand.
 
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -21,13 +22,22 @@ struct Run {
     stderr: String,
 }
 
+/// `plant-fault` in `directory`, seeing no Git checkout above it and no Git settings of
+/// the host's.
+fn tool(directory: &Path) -> Command {
+    let mut tool = Command::new(env!("CARGO_BIN_EXE_plant-fault"));
+    tool.current_dir(directory)
+        .env("GIT_CEILING_DIRECTORIES", directory.parent().unwrap())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(Stdio::null());
+    tool
+}
+
 fn plant(directory: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_plant-fault"))
-        .current_dir(directory)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    let output = tool(directory).args(args).output().unwrap();
     Run {
         code: output.status.code(),
         stdout: String::from_utf8(output.stdout).unwrap(),
@@ -310,12 +320,11 @@ fn a_file_the_first_run_changed_or_that_cannot_be_written_is_left_alone() {
 }
 
 #[test]
-fn the_first_run_is_skipped_only_when_asked_and_the_verdict_says_so() {
+fn the_checks_output_and_errors_are_passed_on_apart_and_it_reads_no_input() {
     let directory = files();
-    let run = plant(
-        directory.path(),
-        &[
-            "--skip-first-run",
+    // Both runs start with `cat`, which would print what `plant-fault` is given to read.
+    let mut child = tool(directory.path())
+        .args([
             "--edit",
             "code.rs",
             "== 17",
@@ -323,17 +332,48 @@ fn the_first_run_is_skipped_only_when_asked_and_the_verdict_says_so() {
             "--",
             "sh",
             "-c",
-            "cat code.rs >> seen; false",
+            "cat; grep -q '== 17' code.rs && exit 0; echo out; echo err >&2; exit 1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"typed\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "out\n");
+    assert!(lines(&stderr).contains(&"err"), "{stderr}");
+    assert!(!stderr.contains("typed"), "{stderr}");
+}
+
+#[test]
+fn a_check_whose_descendant_keeps_its_output_open_does_not_hold_the_restore() {
+    let directory = files();
+    // With the fault planted the check fails and leaves, outside its process group, a
+    // sleeper that still holds the check's standard output and standard error.
+    let script =
+        "grep -q '== 17' code.rs && exit 0; setsid sleep 30 & echo $! > descendant; exit 1";
+    let started = Instant::now();
+    let run = plant(
+        directory.path(),
+        &[
+            "--edit", "code.rs", "== 17", "== 18", "--", "sh", "-c", script,
         ],
     );
+    let descendant: i32 = read(&directory, "descendant").trim().parse().unwrap();
+    // SAFETY: the pid is the sleeper this test's check started; ending it early harms
+    // nothing if it has already gone.
+    unsafe { libc::kill(descendant, libc::SIGKILL) };
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(
-        read(&directory, "seen"),
-        "        if self.current_card == 18 {\n"
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{}",
+        run.stderr
     );
     assert!(
-        run.stderr
-            .contains("the first run on the unchanged code was skipped"),
+        run.stderr.contains("still holds its output"),
         "{}",
         run.stderr
     );
@@ -346,6 +386,9 @@ fn a_shell_script_that_pipes_without_pipefail_is_refused() {
         vec!["sh", "-c", "grep -q 17 code.rs | tail -1"],
         vec!["/bin/bash", "-euc", "grep -q 17 code.rs | tail -1"],
         vec!["env", "bash", "-c", "grep -q 17 code.rs |& cat"],
+        vec!["bash", "-e", "-c", "grep -q 17 code.rs | cat"],
+        // The script is not parsed, so a `|` inside a quoted text is refused too.
+        vec!["sh", "-c", "grep -qE '17|18' code.rs"],
     ] {
         let directory = files();
         let mut args = vec!["--edit", "code.rs", "== 17", "== 18", "--"];
@@ -370,6 +413,23 @@ fn a_shell_script_that_pipes_without_pipefail_is_refused() {
         );
         assert_eq!(run.code, Some(code), "{script}: {}", run.stderr);
     }
+    let directory = files();
+    let option = plant(
+        directory.path(),
+        &[
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--",
+            "bash",
+            "-o",
+            "pipefail",
+            "-c",
+            "grep -q 17 code.rs | cat",
+        ],
+    );
+    assert_eq!(option.code, Some(0), "{}", option.stderr);
 }
 
 #[test]
@@ -494,18 +554,28 @@ fn alive(pid: i32) -> bool {
     })
 }
 
+/// 130 is the status `unfolded-dev-tools` already ends with on any of the three signals
+/// its handler takes (`run_cli`), not either game's: Campaign's script exited 129 on a
+/// hang-up and both exited 143 on a termination signal.
 #[test]
 fn an_interrupt_restores_the_file_and_ends_the_checks_process_group() {
-    for signal in [libc::SIGINT, libc::SIGTERM] {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         let directory = files();
         // With the fault planted the check leaves a sleeping descendant and waits on it.
         let script = "grep -q '== 17' code.rs && exit 0; sleep 60 & echo $! > descendant; wait";
-        let child = Command::new(env!("CARGO_BIN_EXE_plant-fault"))
-            .current_dir(directory.path())
+        let child = tool(directory.path())
             .args([
-                "--edit", "code.rs", "== 17", "== 18", "--", "sh", "-c", script,
+                "--receipt",
+                "out/stopped",
+                "--edit",
+                "code.rs",
+                "== 17",
+                "== 18",
+                "--",
+                "sh",
+                "-c",
+                script,
             ])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -524,6 +594,18 @@ fn an_interrupt_restores_the_file_and_ends_the_checks_process_group() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(130), "{stderr}");
         assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
+        // The receipt of a stopped probe records the restore, and no verdict of caught
+        // or missed.
+        let receipt = read(&directory, "out/stopped");
+        let last: Vec<&str> = receipt.lines().rev().take(2).collect();
+        assert_eq!(
+            last,
+            [
+                "verdict: none (the run with the fault planted did not finish)",
+                "restore: clean (every file has its original bytes)"
+            ],
+            "{receipt}"
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         while alive(descendant) {
             assert!(
@@ -571,12 +653,30 @@ fn a_receipt_holds_the_edits_the_command_the_exit_the_restore_and_the_verdict() 
     assert_eq!(caught.code, Some(0), "{}", caught.stderr);
     let receipt = read(&directory, "out/caught");
     assert!(
-        has_line(&receipt, "edit 1: ", "code.rs: OLD 1 -> 0, NEW 0 -> 1"),
+        has_line(
+            &receipt,
+            "edit 1: ",
+            "code.rs: OLD 1 -> 0, NEW 0 -> 1, at line 1"
+        ),
         "{receipt}"
+    );
+    // The time it started, in UTC to the second.
+    let started = receipt
+        .lines()
+        .find_map(|line| line.strip_prefix("started: "))
+        .unwrap_or_else(|| panic!("{receipt}"));
+    let shape: String = started
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    assert_eq!(shape, "0000-00-00T00:00:00Z", "{started}");
+    assert!(
+        ("2026-12-21T00:00:00Z".."2100").contains(&started),
+        "{started}"
     );
     for line in [
         "planted fault receipt",
-        "revision: none (not a Git checkout)",
+        "revision: none: not a Git working tree",
         "-        if self.current_card == 17 {",
         "+        if true {",
         "command: 'grep' '-q' 'current_card == 17' 'code.rs'",
@@ -617,7 +717,11 @@ fn a_receipt_holds_the_edits_the_command_the_exit_the_restore_and_the_verdict() 
     assert_eq!(read(&directory, "out/missed.log"), "checked\n");
     let receipt = read(&directory, "out/missed");
     assert!(
-        has_line(&receipt, "edit 1: ", "code.rs: OLD 1 -> 0, NEW 0 -> 1"),
+        has_line(
+            &receipt,
+            "edit 1: ",
+            "code.rs: OLD 1 -> 0, NEW 0 -> 1, at line 1"
+        ),
         "{receipt}"
     );
     assert!(lines(&receipt).contains(&"exit: 0"), "{receipt}");
@@ -653,10 +757,52 @@ fn a_receipt_holds_the_edits_the_command_the_exit_the_restore_and_the_verdict() 
         has_line(
             &receipt,
             "edit 2 (whole line): ",
-            "test.rs: OLD 1 -> 0, NEW 0 -> 1"
+            "test.rs: OLD 1 -> 0, NEW 0 -> 1, at line 1"
         ),
         "{receipt}"
     );
+
+    // An edit in several places names the line each starts on, a text of two lines
+    // included, and the receipt ends the log's last 40 lines where the log ends.
+    fs::write(directory.path().join("many.rs"), "a\nb\nc\na\nb\nd\na\nb\n").unwrap();
+    let many = plant(
+        directory.path(),
+        &[
+            "--receipt",
+            "out/many",
+            "--edit-times",
+            "many.rs",
+            "3",
+            "a\nb",
+            "x",
+            "--",
+            "sh",
+            "-c",
+            "grep -q a many.rs && exit 0; seq 1 45; exit 1",
+        ],
+    );
+    assert_eq!(many.code, Some(0), "{}", many.stderr);
+    let receipt = read(&directory, "out/many");
+    assert!(
+        has_line(
+            &receipt,
+            "edit 1: ",
+            "many.rs: OLD 3 -> 0, NEW 0 -> 3, at line 1, 4, 7"
+        ),
+        "{receipt}"
+    );
+    let all = lines(&receipt);
+    let tail = all
+        .iter()
+        .position(|line| line.starts_with("last 40 lines of ") && line.ends_with("out/many.log:"))
+        .unwrap_or_else(|| panic!("{receipt}"));
+    let expected: Vec<String> = (6..=45).map(|number| number.to_string()).collect();
+    assert_eq!(all[tail + 1..tail + 41], expected, "{receipt}");
+    assert_eq!(
+        all[tail + 41],
+        "restore: clean (every file has its original bytes)"
+    );
+    assert_eq!(read(&directory, "many.rs"), "a\nb\nc\na\nb\nd\na\nb\n");
 }
 
 #[test]
@@ -700,10 +846,46 @@ fn a_refusal_writes_no_receipt_and_an_existing_one_is_kept() {
 #[test]
 fn a_check_that_could_not_run_with_the_fault_planted_gives_no_verdict() {
     let directory = files();
+    // A check that passes on the unchanged code and then cannot be started again: one
+    // that removes itself, and one that takes away its own permission to run.
+    use std::os::unix::fs::PermissionsExt;
+    for (name, body, exit) in [
+        ("gone", "#!/bin/sh\nrm -- \"$0\"\n", 127),
+        ("barred", "#!/bin/sh\nchmod a-x \"$0\"\n", 126),
+    ] {
+        let script = directory.path().join(name);
+        fs::write(&script, body).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let receipt = format!("out/{name}");
+        let command = format!("./{name}");
+        let run = plant(
+            directory.path(),
+            &[
+                "--receipt",
+                &receipt,
+                "--edit",
+                "code.rs",
+                "current_card",
+                "x",
+                "--",
+                &command,
+            ],
+        );
+        assert_eq!(run.code, Some(2), "{name}: {}", run.stderr);
+        assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
+        let receipt = read(&directory, &receipt);
+        let verdict = format!("verdict: none (the command could not run: exit {exit})");
+        assert_eq!(lines(&receipt).last(), Some(&verdict.as_str()), "{receipt}");
+        assert!(
+            lines(&receipt).contains(&"restore: clean (every file has its original bytes)"),
+            "{receipt}"
+        );
+    }
+
+    // A command that is not there on the unchanged code is refused, and leaves no receipt.
     let absent = plant(
         directory.path(),
         &[
-            "--skip-first-run",
             "--receipt",
             "out/absent",
             "--edit",
@@ -715,15 +897,30 @@ fn a_check_that_could_not_run_with_the_fault_planted_gives_no_verdict() {
         ],
     );
     assert_eq!(absent.code, Some(2), "{}", absent.stderr);
+    assert!(!directory.path().join("out/absent").exists());
     assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
-    let receipt = read(&directory, "out/absent");
-    assert!(
-        lines(&receipt).contains(&"verdict: none (the command could not run: exit 127)"),
-        "{receipt}"
+
+    // A check that a signal ends has failed, and the receipt names the signal.
+    let killed = plant(
+        directory.path(),
+        &[
+            "--receipt",
+            "out/killed",
+            "--edit",
+            "code.rs",
+            "current_card",
+            "x",
+            "--",
+            "sh",
+            "-c",
+            "grep -q current_card code.rs || kill -KILL $$",
+        ],
     );
+    assert_eq!(killed.code, Some(0), "{}", killed.stderr);
     assert!(
-        lines(&receipt).contains(&"first run: skipped at the caller's word"),
-        "{receipt}"
+        lines(&read(&directory, "out/killed")).contains(&"exit: none (signal 9)"),
+        "{}",
+        read(&directory, "out/killed")
     );
 
     let shell = plant(
@@ -860,6 +1057,36 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
     assert!(lines(&named.stderr).contains(&line), "{}", named.stderr);
     assert!(lines(&read(&directory, "out/named")).contains(&line));
 
+    // `cargo test -q` asks for the terse format, which puts a failed test's name on a
+    // line of its own (Rust 1.100's `library/test/src/formatters/terse.rs`).
+    fs::write(
+        directory.path().join("terse"),
+        "running 3 tests\n. 1/3\nfacts::short_blind --- FAILED\n. 3/3\n\nfailures:\n",
+    )
+    .unwrap();
+    let terse = plant(
+        directory.path(),
+        &[
+            "--require-failed-test",
+            "--edit",
+            "code.rs",
+            "current_card",
+            "x",
+            "--",
+            "sh",
+            "-c",
+            PRINTS,
+            "_",
+            "terse",
+        ],
+    );
+    assert_eq!(terse.code, Some(0), "{}", terse.stderr);
+    assert!(
+        lines(&terse.stderr).contains(&"failed tests: facts::short_blind"),
+        "{}",
+        terse.stderr
+    );
+
     // The check failed, but nothing in its output says that a test did.
     let unnamed = plant(
         directory.path(),
@@ -915,6 +1142,10 @@ fn a_receipt_names_the_revision_and_whether_the_checkout_had_changes() {
     let receipts = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
             .arg("-C")
             .arg(directory.path())
             .args([
@@ -922,6 +1153,10 @@ fn a_receipt_names_the_revision_and_whether_the_checkout_had_changes() {
                 "user.name=plant-fault",
                 "-c",
                 "user.email=plant-fault@example.invalid",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgSign=false",
             ])
             .args(args)
             .output()
@@ -955,15 +1190,99 @@ fn a_receipt_names_the_revision_and_whether_the_checkout_had_changes() {
         assert_eq!(run.code, Some(0), "{}", run.stderr);
         fs::read_to_string(path).unwrap()
     };
+    // An untracked file, as a receipt kept in the checkout would be, is no change.
+    fs::write(directory.path().join("untracked"), "new\n").unwrap();
     let clean = receipt("clean");
     assert!(
-        lines(&clean).contains(&format!("revision: {revision}, checkout clean").as_str()),
+        lines(&clean).contains(&format!("revision: {revision} (clean)").as_str()),
         "{clean}"
     );
     fs::write(directory.path().join("join.rs"), "changed\n").unwrap();
     let changed = receipt("changed");
     assert!(
-        lines(&changed).contains(&format!("revision: {revision}, checkout with changes").as_str()),
+        lines(&changed)
+            .contains(&format!("revision: {revision} (1 changed tracked files)").as_str()),
         "{changed}"
     );
+}
+
+/// With the fault planted, this check takes away the permission to write `code.rs`, so an
+/// ordinary user's restore fails. It then fails, or with `wait` as its argument waits to
+/// be interrupted.
+const BARS_THE_RESTORE: &str = "grep -q '== 17' code.rs && exit 0; chmod a-w code.rs; \
+     test \"$1\" = wait || exit 1; echo ready > ready; sleep 60";
+
+fn kept_copy(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .find(|line| line.contains("code.rs was not restored; its original is in "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let path = line.rsplit_once("its original is in ").unwrap().1;
+    let original = fs::read_to_string(path).unwrap();
+    fs::remove_file(path).unwrap();
+    original
+}
+
+#[test]
+fn a_file_that_is_not_restored_is_named_with_the_copy_of_its_original() {
+    let directory = files();
+    let run = plant(
+        directory.path(),
+        &[
+            "--receipt",
+            "out/barred",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--",
+            "sh",
+            "-c",
+            BARS_THE_RESTORE,
+            "_",
+            "fail",
+        ],
+    );
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(
+        read(&directory, "code.rs"),
+        "        if self.current_card == 18 {\n"
+    );
+    assert_eq!(kept_copy(&run.stderr), format!("{CARD_17}\n"));
+    let receipt = read(&directory, "out/barred");
+    assert_eq!(
+        lines(&receipt).last(),
+        Some(&"verdict: none (a file was not restored)"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("verdict: caught"), "{receipt}");
+}
+
+#[test]
+fn a_failed_restore_outranks_the_interrupt_that_stopped_the_check() {
+    let directory = files();
+    let child = tool(directory.path())
+        .args([
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--",
+            "sh",
+            "-c",
+            BARS_THE_RESTORE,
+            "_",
+            "wait",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for(&directory.path().join("ready"));
+    // SAFETY: the pid is this test's own child, which it has not yet waited on.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert_eq!(kept_copy(&stderr), format!("{CARD_17}\n"));
 }

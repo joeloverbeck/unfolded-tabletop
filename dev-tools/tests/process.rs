@@ -207,3 +207,10 @@ fn digest_is_the_sha256_of_the_file_bytes() {
             .contains(&format!("Cannot read {}", missing.display()))
     );
 }
+
+#[test]
+fn the_interrupt_handler_may_be_installed_more_than_once() {
+    process::install_interrupt_handler().unwrap();
+    process::install_interrupt_handler().unwrap();
+    assert!(!process::interrupted());
+}
