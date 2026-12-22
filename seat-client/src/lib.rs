@@ -127,7 +127,7 @@ impl fmt::Display for Ended {
 pub enum Unsent<E> {
     /// The caller's check ended the exchange, with its error.
     Stopped(E),
-    /// Reading an answer failed.
+    /// Reading an answer failed, other than by a reset connection.
     Unreadable(io::Error),
     /// Copying an answer to the caller's output failed.
     Unwritten(io::Error),
@@ -402,6 +402,13 @@ fn exchange_lines<E>(
                 Ok(true) => {}
                 Ok(false) => return Ok((answered, failed)),
                 Err(Waited::Stopped(error)) => return Err(Unsent::Stopped(error)),
+                // A seat that ends with requests unread resets the connection. That is an end
+                // like a close, so a last answer without its newline still counts.
+                Err(Waited::Unreadable(error)) if error.kind() == ErrorKind::ConnectionReset => {
+                    if line.is_empty() {
+                        return Ok((answered, failed));
+                    }
+                }
                 Err(Waited::Unreadable(error)) => return Err(Unsent::Unreadable(error)),
             }
             output
