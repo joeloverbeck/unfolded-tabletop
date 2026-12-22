@@ -22,6 +22,6 @@ The top recommendation is a Strong candidate. With none, that section says no ca
 6. **Count the callers and time the tests.** Count the callers the proposed module would have. Before calling tests costly, time them per test. One caller and fast tests is Speculative.
 7. **Tabulate the arguments.** Before proposing one value or one rule for something several call sites supply, list what each consumer passes at each call. A value that differs by use within one consumer cannot be stated once.
 8. **Count the adopters.** Count the consumers that would change a call and move a pin for the candidate, and the selected work already queued for the same consumers.
-9. **Count real instances of a defect's input.** When a defect needs a particular input, count that input in every consumer. With none, the case is hypothetical: `EVID-5` lets it test mechanics, not authorize work. Grade it Speculative and note the small fix in the card.
+9. **Count real instances of a defect's input.** When a defect needs a particular input, count that input in every consumer. With none, the case is hypothetical: `EVID-5` lets it test mechanics, not authorize the deepening. Grade the deepening Speculative and give the defect its own [bug ticket](SKILL.md#3-grilling-loop). To count in past sessions, whose logs run to gigabytes, list the files that hold the text first (`grep -rlF --include='*.jsonl' -- "$text" ~/.claude/projects`) and parse only those.
 
 Count a consumer's use on its main branch with [`scripts/consumers-grep`](../../../scripts/consumers-grep) (`--help`).

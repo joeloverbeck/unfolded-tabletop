@@ -53,7 +53,7 @@ Give each candidate one `<article>` with a stable, unique `id`. Its title and ba
 - **Solution**: one sentence. What changes.
 - **Wins**: bullets, ≤6 words each. e.g. "Tests hit one interface", "Pricing logic stops leaking", "Delete 4 shallow wrappers".
 - **ADR callout** (if applicable): one line in an amber-tinted box.
-- **Revision note** (once the card is explored): a dated box saying what the checks showed and the result, a linked ticket or "no ticket".
+- **Revision note** (once the card is explored): a dated box. With a ticket, its link and one sentence on the outcome: the ticket holds the evidence and whether the owner selected it. With "no ticket", what the checks showed.
 
 No paragraphs of explanation. If the diagram needs a paragraph to be understood, redraw the diagram.
 
