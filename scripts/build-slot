@@ -50,7 +50,7 @@ normalize_u64() {
   [[ $raw =~ ^[0-9]+$ ]] || return 1
   norm=${raw#"${raw%%[!0]*}"}
   norm=${norm:-0}
-  if ((${#norm} > 20)) || { ((${#norm} == 20)) && [[ $norm > 18446744073709551615 ]]; }; then
+  if dec_lt 18446744073709551615 "$norm"; then
     return 1
   fi
   printf '%s\n' "$norm"
