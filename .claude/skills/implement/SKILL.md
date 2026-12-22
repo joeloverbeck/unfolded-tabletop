@@ -39,7 +39,7 @@ Keep its command, tested revision, output and terminal exit status together in
 a fresh record. Before publishing, verify each required check against its own completed record. Point
 reviewers to the attempt that verifies the criterion.
 
-Before writing a pull request's Evidence section, confirm each test it cites: it shows as `ok`, not `ignored`, in the log it cites, and it constructs the component the change touches (grep the test for it). A test that passes without reaching the changed path is not evidence for it; name what does reach the path, or write a test that does.
+Before writing a pull request's Evidence section, confirm each test it cites: it shows as `ok`, not `ignored`, in the log it cites, and it constructs the component the change touches (grep the test for it). A test that passes without reaching the changed path is not evidence for it; name what does reach the path, or write a test that does. `scripts/check` runs its tests with `-q`, so its log, local or hosted, only counts the passing tests of Rust's own harness: cite a recorded focused run for a named test, and the full check for the whole.
 
 Commit your work to the current branch for review. Once the focused checks
 pass, call the Skill tool with "code-review". Reuse earlier review for the parts
@@ -52,10 +52,11 @@ After review, run the full repository check at the final local commit so its log
 names the tested revision. Read the exit status, then push or merge in a
 separate call.
 
-When this repository's check has queued behind `scripts/build-slot` for five minutes,
-stop it and let the hosted run be the full check: it runs the same `scripts/check`.
-Push, open the pull request, verify that run as below and add its result to the pull
-request's evidence.
+Look at `scripts/build-slot --status` when this repository's full check is ready to run.
+If the slot is busy, let the hosted run be the full check at once: it runs the same
+`scripts/check`. Do the same when another build takes the slot first, and stop the check
+that waits for it. Push, open the pull request, verify that run as below and add its
+result to the pull request's evidence.
 
 For GitHub Actions verification, start with
 `gh pr view <n> --json headRefOid,statusCheckRollup`. Read the required

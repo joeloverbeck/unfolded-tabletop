@@ -90,6 +90,39 @@ killed or could not save the result: treat that attempt as incomplete, whatever
 the exit status. For a retry, retain the earlier record and choose a fresh
 directory.
 
+### One test many times
+
+This recipe is for tests of Rust's own harness. A target with `harness = false` in its
+manifest, such as `held_start`, ignores the name and runs all its tests.
+
+Run the built test program directly. Take its path from the build that made it:
+Cargo 1.100 does not put it in `target/debug/deps`, and the same build also lists
+ordinary programs, so keep `.profile.test`. Build it at the revision under test,
+because the record names the checkout's revision and not the program's.
+
+```bash
+test_program=$(cargo test --locked -p unfolded-seat-client --test seat_client \
+  --no-run --message-format=json |
+  jq -r 'select(.executable != null and .profile.test) | .executable')
+```
+
+Then record the runs, with `test_name` set to the test's full name and
+`record_dir` to a fresh directory:
+
+```bash
+target/debug/unfolded-dev-tools record-check --output-dir "$record_dir" -- bash -c '
+  set -euo pipefail
+  git rev-parse HEAD
+  for _ in $(seq "$3"); do
+    "$1" -q --exact "$2" 2>&1 | awk "{print} / 1 passed/ {ok = 1} END {exit !ok}"
+  done
+  echo "$3 of $3 runs passed: $2"' repeat "$test_program" "$test_name" 1000
+```
+
+It stops at the first run that fails, with that run's output in `check.log`. The
+`awk` also fails a run that passed no test, which a mistyped name gives with
+status 0.
+
 ## Run a disposable probe with a game's dependencies
 
 Before queuing a heavy run, check any lightweight standalone probe in its temporary directory. Use `bash -n probe.sh` for Bash, `python3 -m py_compile probe.py` for Python or `rustc --edition 2024 --emit=metadata probe.rs` for a standalone Rust program. Fix any errors before queuing. These checks do not run the probe.
@@ -121,13 +154,6 @@ RS
 ```
 
 Replace the body with the operation under investigation. The example prints the executable that actually ran. Use `sha256sum` on that path when recording a binary comparison. For a warm build, set `CARGO_TARGET_DIR` to a suitable absolute cache path before the run. The temporary clone can be discarded after inspecting the result.
-
-To run a built test program directly, such as one test many times, take its path from the build that made it. Cargo 1.100 does not put it in `target/debug/deps`, and the same build also lists ordinary programs, so keep `.profile.test`:
-
-```bash
-cargo test --locked -p unfolded-seat-client --test seat_client --no-run --message-format=json |
-  jq -r 'select(.executable != null and .profile.test) | .executable'
-```
 
 Rebuild an ordinary program before relying on its answer: one left from an earlier revision answers for that revision.
 
