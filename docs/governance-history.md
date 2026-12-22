@@ -1,6 +1,6 @@
 # Governance history
 
-Dated adoption notes and prior readings for mechanisms whose active `EVID-6` boundaries are summarized in [docs/governance.md](governance.md#which-boundary-covers-each-mechanism). Append new dated adoption notes here when updating a mechanism's row in `docs/governance.md` so the active summary table stays scannable in one read.
+Dated adoption notes and prior readings for mechanisms whose active `EVID-6` boundaries are summarized in [docs/governance.md](governance.md#which-boundary-covers-each-mechanism). Append each new dated adoption note here, whether it concerns a mechanism's row, a waiver or an extension, so that `docs/governance.md` can say what is in force now and stay short.
 
 ## `card::face_with_corners` and `card::pile_with_corners`
 
