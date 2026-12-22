@@ -20,6 +20,7 @@ retrying.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`. For multiline Markdown, use `--body-file "$body_file"`.
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with the comment command above, then run `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Check PR base**: before opening or merging a pull request, run `scripts/check-pr-base` to verify `HEAD` contains live `origin/main` so local `scripts/check` runs against the same base as hosted CI.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

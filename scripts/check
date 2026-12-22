@@ -2,8 +2,16 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+head=$(git rev-parse HEAD)
 # Builds are bounded by `.cargo/config.toml`, which every Cargo command here reads.
 cargo fmt --all -- --check
+# Every file under scripts/ is a Bash script; lint them all before running checks.
+command -v shellcheck >/dev/null || {
+  echo "error: install shellcheck (see docs/testing.md)" >&2
+  exit 1
+}
+unset SHELLCHECK_OPTS
+git ls-files -z --deduplicate --cached --others --exclude-standard -- scripts | xargs -0 -r shellcheck --norc -x -S style --
 # Local Markdown links and heading anchors resolve (#174).
 scripts/check-docs
 # Offline source-link citation checker regressions (#224).
@@ -21,6 +29,7 @@ if grep -rnP --include='*.rs' "(?<![\[\w])\"($statuses)\"(?!\s*:)" src seat-clie
 fi
 # A deprecated item waits only for its removal issue (#68), so its note names it.
 # The vendored patch keeps upstream's own deprecations.
+# shellcheck disable=SC2016
 undated=$(git ls-files -z -- '*.rs' ':!:vendor' | xargs -0 perl -0777 -ne '
   while (/#\[deprecated\b(?:\s*\((.*?)\))?\s*\]/sg) {
     next if ($1 // "") =~ /removed in #\d+/;
@@ -33,6 +42,7 @@ if [[ -n "$undated" ]]; then
 fi
 # Any example documenting a standalone `[dependencies]` TOML snippet must list every
 # external crate the example imports, so copying it into a consumer crate builds as written.
+# shellcheck disable=SC2016
 example_drift=$(git ls-files -z -- '*/examples/*.rs' 'examples/*.rs' | xargs -0 -r perl -0777 -ne '
   next unless m{//!\s*```toml\s*\n((?://!.*\n)+?)//!\s*```}s;
   my $toml = $1;
@@ -70,9 +80,70 @@ if [[ -n "$example_drift" ]]; then
   printf '%s\n' "$example_drift" >&2
   exit 1
 fi
+# Every self-repository 40-hex commit SHA cited in README.md, CHANGELOG.md, or docs/
+# (URLs into this repo and provenance origins attributed to this repository) must
+# resolve to a real commit. Requires full Git history (non-shallow clone).
+if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+  echo "error: scripts/check requires full Git history (non-shallow clone) to verify documented commit SHAs" >&2
+  exit 1
+fi
+# shellcheck disable=SC2016
+bad_self_shas=$(perl -e '
+  use strict;
+  use warnings;
+  my @files;
+  {
+    open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+      "--", "README.md", "CHANGELOG.md", "docs/*.md", "docs/**/*.md", ":!:docs/principles"
+      or die "git ls-files failed: $!\n";
+    local $/ = "\0";
+    @files = <$gfh>;
+    chomp @files;
+    close $gfh or die "git ls-files exited with status $?\n";
+  }
+
+  my %checked;
+  for my $file (@files) {
+    next unless -f $file;
+    open my $fh, "<", $file or die "cannot open $file: $!\n";
+    my $lineno = 0;
+    while (my $line = <$fh>) {
+      $lineno++;
+      my @shas;
+      while ($line =~ m{https://github\.com/joeloverbeck/unfolded-tabletop/(?:blob|commit|tree)/([0-9a-f]{40})\b}gi) {
+        push @shas, $1;
+      }
+      if ($file eq "docs/provenance.md") {
+        while ($line =~ /\bfrom\s+(?:`?unfolded-tabletop`?|this\s+repository)(?:(?:(?:\x27|\xe2\x80\x99)s)?(?:\s+[^|;,\n]*?)?)?\s+at\s+`?([0-9a-f]{40})\b`?/gi) {
+          push @shas, $1;
+        }
+      }
+      for my $sha (@shas) {
+        if (!exists $checked{$sha}) {
+          open my $saved_err, ">&", \*STDERR or die "cannot dup stderr: $!\n";
+          open STDERR, ">", "/dev/null" or die "cannot redirect stderr: $!\n";
+          my $rc = system("git", "cat-file", "-e", "$sha^{commit}");
+          open STDERR, ">&", $saved_err or die "cannot restore stderr: $!\n";
+          close $saved_err;
+          $checked{$sha} = ($rc == 0 ? 1 : 0);
+        }
+        if (!$checked{$sha}) {
+          print "$file:$lineno: commit $sha does not exist in this repository\n";
+        }
+      }
+    }
+    close $fh or die "cannot close $file: $!\n";
+  }
+')
+if [[ -n "$bad_self_shas" ]]; then
+  printf '%s\n' "$bad_self_shas" >&2
+  exit 1
+fi
 # Every integration test under tests/ directly calling UnixListener::bind, a literal host
 # Command::new("..."), ptrace, or "/proc must name that test target in backticks under the
-# matching bullet of docs/testing.md ("What the host needs").
+# matching bullet of docs/testing.md ("What the host needs"), and every shell test script
+# under scripts/test-* must be named in backticks under that section.
+# shellcheck disable=SC2016
 host_req_drift=$(perl -e '
   use strict;
   use warnings;
@@ -154,6 +225,28 @@ host_req_drift=$(perl -e '
       }
     }
   }
+
+  open my $sfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+    "--", "scripts/test-*"
+    or die "git ls-files failed: $!\n";
+  local $/ = "\0";
+  my @script_tests = <$sfh>;
+  close $sfh or die "git ls-files exited with status $?\n";
+  for my $script (@script_tests) {
+    chomp $script;
+    next unless -f $script;
+    my $quoted = "`$script`";
+    my $found = 0;
+    for my $e (@entries) {
+      if (index($e->[1], $quoted) >= 0) {
+        $found = 1;
+        last;
+      }
+    }
+    if (!$found) {
+      print "$script: shell test script is not listed under \"What the host needs\" in docs/testing.md\n";
+    }
+  }
 ')
 if [[ -n "$host_req_drift" ]]; then
   printf '%s\n' "$host_req_drift" >&2
@@ -190,10 +283,17 @@ fi
 # its links must resolve. `seat` enables `render`, so these cover every module.
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p unfolded-tabletop --features seat
-cargo test --locked --workspace
-cargo test --locked -p unfolded-tabletop --features render
-cargo test --locked -p unfolded-tabletop --features seat
+cargo test --locked -q --workspace
+cargo test --locked -q -p unfolded-tabletop --features render
+cargo test --locked -q -p unfolded-tabletop --features seat
 # The vendored patch is excluded from the workspace; run its upload-memory
 # regression tests with its own lockfile, as vendor/wgpu-hal/ARKHAM_PATCH.md records.
-cargo test --locked --manifest-path vendor/wgpu-hal/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
+cargo test --locked -q --manifest-path vendor/wgpu-hal/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
   --lib --no-default-features --features vulkan vulkan::upload_memory::tests
+end_head=$(git rev-parse HEAD)
+if [[ $end_head != "$head" ]]; then
+  printf 'error: HEAD moved during scripts/check (%s -> %s)\n' "$head" "$end_head" >&2
+  exit 1
+fi
+uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
+printf 'check: passed on %s (%s uncommitted)\n' "$head" "$uncommitted"
