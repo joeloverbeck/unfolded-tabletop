@@ -2,7 +2,7 @@
 //! expected exit status is written out here: the edits and their verdicts are the cases of
 //! Cuba Libre's `scripts/check-breakage` at `180931c` and the outcomes Campaign's
 //! `scripts/mutate` documented at `5ecb577`, and the output a check prints is Rust's test
-//! format, written by hand.
+//! format or the error lines of a build or a shell check, written by hand.
 
 use std::{
     fs,
@@ -1166,7 +1166,7 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
         one_thread.stderr
     );
 
-    // The check failed, but nothing in its output says that a test did.
+    // The check failed, but nothing in its output says that a test did: its build failed.
     let unnamed = plant(
         directory.path(),
         &[
@@ -1183,10 +1183,15 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
         ],
     );
     assert_eq!(unnamed.code, Some(0), "{}", unnamed.stderr);
-    assert!(
-        unnamed.stderr.contains("names no failed test and no panic"),
-        "{}",
-        unnamed.stderr
+    assert_eq!(
+        closing(&unnamed.stderr),
+        [
+            "plant-fault: caught: the check exited 101 with the fault planted; every file is \
+             restored",
+            "failed tests: none named in the log",
+            "first panic: none in the log",
+            "error in the log: error[E0308]: mismatched types",
+        ]
     );
 
     let required = plant(
@@ -1213,6 +1218,214 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
             .contains(&"verdict: none (the check failed, but its log names no failed test)")
     );
     assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
+}
+
+/// What the command itself says once the check has ended, from its verdict on. The check's
+/// own output is passed on above it.
+fn closing(stderr: &str) -> Vec<&str> {
+    let all = lines(stderr);
+    let verdict = all
+        .iter()
+        .rposition(|line| {
+            line.starts_with("plant-fault: caught: ")
+                || line.starts_with("plant-fault: no verdict: ")
+        })
+        .unwrap_or_else(|| panic!("{stderr}"));
+    all[verdict..].to_vec()
+}
+
+/// `plant-fault` with a check that passes on the unchanged code and, with the fault
+/// planted, prints `log` and exits 101.
+fn failing_with(directory: &tempfile::TempDir, options: &[&str], log: &str) -> Run {
+    fs::write(directory.path().join("log"), log).unwrap();
+    let mut args = options.to_vec();
+    args.extend(["--edit", "code.rs", "current_card", "x", "--"]);
+    args.extend(["sh", "-c", PRINTS, "_", "log"]);
+    plant(directory.path(), &args)
+}
+
+/// The check of issue #232, a shell script that says in an `error` line why it fails.
+#[test]
+fn a_shell_check_that_fails_shows_its_own_error_below_the_verdict() {
+    let directory = files();
+    fs::write(directory.path().join("settings.sh"), "limit=3\n").unwrap();
+    fs::write(
+        directory.path().join("check"),
+        "source ./settings.sh\n\
+         if [[ $limit != 3 ]]; then echo \"error: the limit is $limit, not 3\" >&2; exit 1; fi\n",
+    )
+    .unwrap();
+    let run = plant(
+        directory.path(),
+        &[
+            "--edit",
+            "settings.sh",
+            "limit=3",
+            "limit=4",
+            "--",
+            "bash",
+            "check",
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        closing(&run.stderr),
+        [
+            "plant-fault: caught: the check exited 1 with the fault planted; every file is restored",
+            "failed tests: none named in the log",
+            "first panic: none in the log",
+            "error in the log: error: the limit is 4, not 3",
+        ]
+    );
+}
+
+#[test]
+fn the_first_three_errors_are_shown_each_cut_to_300_characters() {
+    let run = failing_with(
+        &files(),
+        &[],
+        &format!(
+            "error: first\r\nnoted\nerror[E0425]: {}\nerror: third\nerror: fourth\n",
+            "é".repeat(400)
+        ),
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    // `error[E0425]: ` is 14 characters, so 286 of the 400 are left.
+    let second = format!("error in the log: error[E0425]: {}", "é".repeat(286));
+    assert_eq!(
+        closing(&run.stderr)[3..],
+        [
+            "error in the log: error: first",
+            &second,
+            "error in the log: error: third",
+        ]
+    );
+    // `lines` would hide the carriage return of the log's first line.
+    assert!(!run.stderr.contains('\r'), "{:?}", run.stderr);
+}
+
+#[test]
+fn a_failure_whose_log_says_nothing_known_is_left_to_the_reader() {
+    // None of these lines begins as an error does.
+    let run = failing_with(
+        &files(),
+        &[],
+        "check: the limit is 4, not 3\nFAIL limit\n  error: quoted\nerrors: 0\nError: capital\n",
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        closing(&run.stderr),
+        [
+            "plant-fault: caught: the check exited 101 with the fault planted; every file is \
+             restored",
+            "failed tests: none named in the log",
+            "first panic: none in the log",
+            "plant-fault: the log names no failed test, no panic and no error: read it to see \
+             why the check failed",
+        ]
+    );
+}
+
+#[test]
+fn an_error_in_the_log_is_not_shown_beside_a_failed_test_or_a_panic() {
+    // Cargo ends the output of a failed test program with an error of its own.
+    let test = failing_with(
+        &files(),
+        &[],
+        "test facts::short_blind ... FAILED\nerror: test failed, to rerun pass `--lib`\n",
+    );
+    assert_eq!(test.code, Some(0), "{}", test.stderr);
+    assert_eq!(
+        closing(&test.stderr)[1..],
+        [
+            "failed tests: facts::short_blind",
+            "first panic: none in the log",
+        ]
+    );
+    let panic = failing_with(
+        &files(),
+        &[],
+        "error: before\nthread 'main' (1) panicked at src/main.rs:3:5:\nno table\n",
+    );
+    assert_eq!(panic.code, Some(0), "{}", panic.stderr);
+    assert_eq!(
+        closing(&panic.stderr)[1..],
+        [
+            "failed tests: none named in the log",
+            "first panic: src/main.rs:3:5: no table",
+        ]
+    );
+}
+
+#[test]
+fn a_required_failed_test_that_is_not_named_gives_no_verdict_and_shows_why_the_check_failed() {
+    let no_verdict = "plant-fault: no verdict: the check exited 101, but its log names no \
+                      failed test; every file is restored";
+    let cases: [(&str, &[&str]); 3] = [
+        (
+            "error[E0308]: mismatched types\n",
+            &[
+                no_verdict,
+                "error in the log: error[E0308]: mismatched types",
+            ],
+        ),
+        (
+            "check: the limit is 4, not 3\n",
+            &[
+                no_verdict,
+                "plant-fault: the log names no failed test, no panic and no error: read it to \
+                 see why the check failed",
+            ],
+        ),
+        (
+            "error: before\nthread 'main' (1) panicked at src/main.rs:3:5:\nno table\n",
+            &[no_verdict],
+        ),
+    ];
+    for (log, expected) in cases {
+        let run = failing_with(&files(), &["--require-failed-test"], log);
+        assert_eq!(run.code, Some(2), "{}", run.stderr);
+        assert_eq!(closing(&run.stderr), expected, "{log}");
+    }
+}
+
+#[test]
+fn a_receipt_records_the_errors_shown_and_still_ends_with_the_verdict() {
+    let cases: [(&[&str], i32, &str); 2] = [
+        (
+            &["--receipt", "out/receipt"],
+            0,
+            "verdict: caught (the check exited 101 with the fault planted)",
+        ),
+        (
+            &["--require-failed-test", "--receipt", "out/receipt"],
+            2,
+            "verdict: none (the check failed, but its log names no failed test)",
+        ),
+    ];
+    for (options, code, verdict) in cases {
+        let directory = files();
+        let run = failing_with(
+            &directory,
+            options,
+            "error: 1\nerror: 2\nerror: 3\nerror: 4\n",
+        );
+        assert_eq!(run.code, Some(code), "{}", run.stderr);
+        let receipt = read(&directory, "out/receipt");
+        let (_, end) = receipt.split_once("\nrestore: ").unwrap();
+        assert_eq!(
+            lines(end),
+            [
+                "clean (every file has its original bytes)",
+                "failed tests: none named in the log",
+                "first panic: none in the log",
+                "error in the log: error: 1",
+                "error in the log: error: 2",
+                "error in the log: error: 3",
+                verdict,
+            ]
+        );
+    }
 }
 
 #[test]

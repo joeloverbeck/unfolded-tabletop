@@ -43,6 +43,11 @@ const MISSED: u8 = 1;
 const NO_VERDICT: u8 = 2;
 const INTERRUPTED: u8 = 130;
 
+/// How many characters of a log's line are shown beside a verdict, and how many of its error
+/// lines. `ABOUT` gives both for the error lines.
+const LINE_SHOWN: usize = 300;
+const ERRORS_SHOWN: usize = 3;
+
 /// What `--help` prints above the options.
 const ABOUT: &str = "\
 Plant a fault, run a check and put the code back.
@@ -76,10 +81,12 @@ COMMAND runs in a process group of its own, which is ended with it.
 The verdict is COMMAND's exit status and nothing else. Beside a caught fault the command
 names each test that COMMAND's output marks FAILED as Rust's tests do, in their usual
 format or their terse one, and the first panic with its place and the start of its
-message. When the output names neither, it
-says so: the faulted code may not have compiled. Read the output to see that the check
-failed at the assertion it claims. With --require-failed-test, a failed COMMAND whose
-output names no failed test gives no verdict.
+message. When the output names neither, it shows the output's first three lines that begin
+with error: or error[, each cut to 300 characters: a build that fails says why in such a
+line, and a shell check can. When there is none, it says so. Read the output to see that
+the check failed at the assertion it claims. With --require-failed-test, a failed COMMAND
+whose output names no failed test gives no verdict; when it names no panic either, the
+command shows those lines or says that there is none, as beside a caught fault.
 
 Without --receipt, COMMAND's standard output and standard error are passed on to this
 command's own. With it, they go together to PATH.first.log for the run on the unchanged
@@ -87,7 +94,8 @@ code and to PATH.log for the run with the fault planted, and PATH records the di
 the Git revision there, and whether the checkout had changes; when the probe started;
 each edit, with how often its old and new text occurred before and after, the lines the
 old text started on, and both texts; the command; the first run; the exit status and the
-log's last 40 lines; the restore; the failed tests and the first panic; and the verdict.
+log's last 40 lines; the restore; the failed tests, the first panic and any error lines
+shown for want of both; and the verdict.
 A receipt is written once every edit has applied, so a refusal before that leaves none;
 a first run that fails leaves PATH.first.log, which shows why. A PATH, PATH.log or
 PATH.first.log that exists is refused.
@@ -852,6 +860,20 @@ fn first_panic(log: &str) -> Option<String> {
     None
 }
 
+/// A log's first error lines, in order, each as it is shown: those that begin as Rust's
+/// compiler and Cargo begin theirs, `error:` or `error[E0308]:`. A shell check can begin the
+/// line that says why it fails the same way.
+fn first_errors(log: &str) -> Vec<String> {
+    log.lines()
+        .filter(|line| line.starts_with("error:") || line.starts_with("error["))
+        .take(ERRORS_SHOWN)
+        .map(|line| {
+            let line: String = line.chars().take(LINE_SHOWN).collect();
+            format!("error in the log: {line}")
+        })
+        .collect()
+}
+
 fn exit_words(status: ExitStatus) -> String {
     match (status.code(), status.signal()) {
         (Some(code), _) => format!("exited {code}"),
@@ -1003,15 +1025,29 @@ fn conclude(
         panic.as_deref().unwrap_or("none in the log")
     )
     .chars()
-    .take(300)
+    .take(LINE_SHOWN)
     .collect();
+    let named = !failed.is_empty() || panic.is_some();
+    let errors = if named { Vec::new() } else { first_errors(log) };
+    // What standard error gives as the reason when the log names neither, on lines of its own.
+    let reason = if named {
+        String::new()
+    } else if errors.is_empty() {
+        format!(
+            "\n{NAME}: the log names no failed test, no panic and no error: read it to see why \
+             the check failed"
+        )
+    } else {
+        format!("\n{}", errors.join("\n"))
+    };
     lines.push(tests.clone());
     lines.push(panicked.clone());
+    lines.extend(errors);
     if probe.require_failed_test && failed.is_empty() {
         lines.push("verdict: none (the check failed, but its log names no failed test)".to_owned());
         bail!(
-            "the check {}, but its log names no failed test: the faulted code may not have \
-             compiled; every file is restored{receipt}",
+            "the check {}, but its log names no failed test; every file is \
+             restored{receipt}{reason}",
             exit_words(status)
         );
     }
@@ -1023,13 +1059,7 @@ fn conclude(
         "{NAME}: caught: the check {} with the fault planted; every file is restored{receipt}",
         exit_words(status)
     );
-    eprintln!("{tests}\n{panicked}");
-    if failed.is_empty() && panic.is_none() {
-        eprintln!(
-            "{NAME}: the log names no failed test and no panic: the faulted code may not have \
-             compiled"
-        );
-    }
+    eprintln!("{tests}\n{panicked}{reason}");
     Ok(CAUGHT)
 }
 
