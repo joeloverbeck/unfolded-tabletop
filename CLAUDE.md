@@ -1,8 +1,9 @@
 # Shared tabletop candidate
 
-Read `README.md` and `GLOSSARY.md` before work. Then read what the work touches:
-the mechanism's rustdoc; `docs/governance.md` before extracting a mechanism or
-adding a consumer; `docs/testing.md` before running or changing tests;
+Read `GLOSSARY.md` before work. Then read what the work touches: `README.md` and
+the mechanism's rustdoc before work on a mechanism or a tool that games run;
+`docs/governance.md` before extracting a mechanism or adding a consumer;
+`docs/testing.md` before running or changing tests, or publishing any change;
 `docs/agents/consumers.md` before work in a consumer; `docs/agents/clients.md` before
 setting up Claude Code or Codex for an agent player. Issues in this repository own
 current work. Preserve consumer rules, layout, asset policy and native-operation
