@@ -59,7 +59,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue both sub-agent calls in one message, and wait for both reports before aggregating them. Tell each sub-agent to leave the checkout unchanged: an edit there invalidates a recorded check that is running against it.
 
 **Standards sub-agent prompt** should include:
 

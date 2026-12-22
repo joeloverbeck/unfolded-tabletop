@@ -75,7 +75,7 @@ Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/a
 
 Jon's standing choice for `/code-review` in Antigravity (2026-12-03): both the Standards reviewer and the Spec reviewer run on `inherit`.
 
-Jon's standing choice for `/code-review` in Claude Code (2026-12-13): both reviewers run on Opus 5.5 at their usual effort.
+Jon's standing choice for `/code-review` in Claude Code (2026-12-13, naming the alias since 2026-12-22): both reviewers run on the `opus` alias at their usual effort.
 
 ## Constitution rules
 

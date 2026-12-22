@@ -8,11 +8,10 @@ Implement the work described by the user in the spec or tickets.
 
 If the user passes a ticket reference, read [`docs/agents/issue-tracker.md`](../../../docs/agents/issue-tracker.md), fetch the issue, and state its title before starting. If the reference is ambiguous, ask.
 
-Before activating the work, read the activation rules (`PURP-3`, `WORK-1`,
-`WORK-2`, `WORK-3`, `WORK-5`, `EVID-5`, `OPS-1`, `OPS-4`, `AGENT-5`) with
-`rule` in batches of 3–4 IDs (3 when a batch includes long rules such as
-`EVID-*` or `AGENT-*`). Before the first merge, read the merge rules
-(`AUTH-1`, `AUTH-2`, `AUTH-3`, `OPS-6`, `OPS-7`, `PUB-1`) the same way.
+Read the rules that "Mandatory reading" in `CLAUDE.md` names for each of these
+steps before you take it: activating the work, starting review, using evidence
+for completion, and the first merge. Run `rule` in batches of 3–4 IDs (3 when a
+batch includes long rules such as `EVID-*` or `AGENT-*`).
 If `rule` is unavailable, follow [the constitution reader setup](../../../docs/testing.md#constitution-reader).
 A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
 
