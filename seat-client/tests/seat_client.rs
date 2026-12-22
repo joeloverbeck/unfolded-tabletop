@@ -1,7 +1,10 @@
 use std::{
     convert::Infallible,
-    io::{Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
+    io::{ErrorKind, Read, Write},
+    os::{
+        fd::OwnedFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     thread,
 };
 use unfolded_seat_client as seat_client;
@@ -138,6 +141,50 @@ fn a_whole_exchange_says_how_many_were_answered_when_the_session_ends_early() {
             "{answers:?}"
         );
         seat.join().unwrap();
+    }
+}
+
+#[test]
+fn a_whole_exchange_says_how_many_were_answered_when_the_session_ends_with_requests_unread() {
+    // The last answer counts and is copied without its newline too, as at an ordinary close.
+    for answer in ["{\"status\":\"exited\"}\n", "{\"status\":\"exited\"}"] {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let seat = thread::spawn(move || {
+            // The first request and one byte of the second: the rest of it is unread at the close.
+            let mut read = [0; 4];
+            server.read_exact(&mut read).unwrap();
+            server.write_all(answer.as_bytes()).unwrap();
+        });
+        let mut output = Vec::new();
+        let outcome = seat_client::Connection::from(client).send(
+            &["{}".into(), "{}".into(), "{}".into()],
+            &mut output,
+            || Ok::<(), Infallible>(()),
+        );
+        seat.join().unwrap();
+        assert_eq!(output, answer.as_bytes());
+        assert_eq!(
+            outcome.unwrap(),
+            seat_client::Outcome::Short { answered: 1 },
+            "{answer:?}"
+        );
+    }
+}
+
+#[test]
+fn a_whole_exchange_reports_a_read_that_fails_without_a_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    // A listening socket is no connection, so reading it fails, and not by a reset.
+    let listener = UnixListener::bind(directory.path().join("seat.sock")).unwrap();
+    let unconnected = UnixStream::from(OwnedFd::from(listener));
+    let outcome =
+        seat_client::Connection::from(unconnected)
+            .send(&["{}".into()], &mut Vec::new(), || Ok::<(), Infallible>(()));
+    match outcome {
+        Err(seat_client::Unsent::Unreadable(error)) => {
+            assert_ne!(error.kind(), ErrorKind::ConnectionReset);
+        }
+        other => panic!("{other:?}"),
     }
 }
 
