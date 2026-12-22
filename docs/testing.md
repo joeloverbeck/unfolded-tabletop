@@ -92,8 +92,8 @@ directory.
 
 ### One test many times
 
-This recipe is for tests of Rust's own harness. A target with `harness = false` in its
-manifest, such as `held_start`, ignores the name and runs all its tests.
+This recipe is for tests of Rust's own harness. Some targets with `harness = false` in
+their manifest, such as `held_start`, ignore the name and run all their tests.
 
 Run the built test program directly. Take its path from the build that made it:
 Cargo 1.100 does not put it in `target/debug/deps`, and the same build also lists
