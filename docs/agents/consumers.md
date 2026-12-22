@@ -1,8 +1,8 @@
 # Consumers
 
-What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Read a game's row before opening an issue or a branch in its repository. Checked against each game's main on 2026-11-16, Campaign Unfolded's at `080e779` on 2026-12-16, and Poker Unfolded's at `78226e0` on 2026-12-21; each repository's own instructions win where they differ.
+What each game needs from work that changes it: how it renders at the seat, how to verify it, how its pull requests merge, and its limits. Checked against each game's main on 2026-11-16, Campaign Unfolded's at `080e779` on 2026-12-16, and Poker Unfolded's at `78226e0` on 2026-12-21; each repository's own instructions win where they differ.
 
-Read each affected game's section separately under its `##` heading. For a comparison, see [Public evidence](#public-evidence). For a change, check the [mechanism's boundary](../governance.md#which-boundary-covers-each-mechanism), [compatibility checks](#compatibility-checks) and, for adoption, [the merged pin](#adopting-the-merged-pin).
+Before opening an issue or a branch in a game's repository, read this opening, each affected game's section and the section for the kind of change (`grep '^##' docs/agents/consumers.md` lists them). When a shared mechanism changes, check also [its boundary](../governance.md#which-boundary-covers-each-mechanism), [compatibility checks](#compatibility-checks) and, for adoption, [the merged pin](#adopting-the-merged-pin). For a comparison, see [Public evidence](#public-evidence).
 
 **Setting up Claude Code or Codex for an agent player.** Start from what the games have already found of each client version, in [`clients.md`](clients.md).
 
@@ -10,21 +10,37 @@ To find the consumers' use of an item here, run `scripts/consumers-grep '<regex>
 
 Put `For #N.` on its own line in commit messages and pull requests in a game (checked on 2026-12-14 at `5b1d952a`: Cuba Libre's `.githooks/commit-msg` required `For #N` or `Part of #N` at the start of a line). Closing an issue is the owner's acceptance, so leave closing keywords out, unless the game's **Closing** bullet below says otherwise. GitHub reads a closing word before an issue number as a closing reference in a pull request body's prose too: on 2026-12-21, in the body of Poker's [#35](https://github.com/joeloverbeck/poker-unfolded/pull/35), "This body closed #34 while…" listed its #34 until the sentence was reworded. After each `gh pr create` or `gh pr edit`, read `gh pr view <n> --json closingIssuesReferences`; for a few seconds after a create it lists nothing. Each game deletes a branch on GitHub when its pull request merges.
 
-**Changing shared text.** For each sentence a change rewords, search every game's main for its first three words and its last three words (`scripts/consumers-grep --fixed --lines '<words>'`), since a test may read either end. A changed error type changes text too where a game prints its `Debug`: search for `fn main() -> ` returning a `Result`, whose error Rust prints as `Debug`. Name each match in the pull request.
+## Changing shared text
 
-**Changing a game's test.** Search that game's Markdown for the test's name (`scripts/consumers-grep --lines --in '*.md' '<name>'`): its README and art notes describe what some tests check, numbers included. Update each match with the test.
+For each sentence a change rewords, search every game's main for its first three words and its last three words (`scripts/consumers-grep --fixed --lines '<words>'`), since a test may read either end. A changed error type changes text too where a game prints its `Debug`: search for `fn main() -> ` returning a `Result`, whose error Rust prints as `Debug`. Name each match in the pull request.
 
-**Adding a protocol request or status.** A new `unfolded_seat_protocol::Request` or `Status` variant breaks a game that matches either type exhaustively. List each game's files that name the crate, `scripts/consumers-grep --files unfolded_seat_protocol`, and read each `match` on `Request` or `Status` in them for a `_` arm. Record the search in the CHANGELOG entry.
+## Changing a game's test
 
-**Changing a public item's signature.** A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. Run `scripts/consumers-grep --lines '\.<item>\('`, and read each match: a game's own method of the same name is no call. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
+Search that game's Markdown for the test's name (`scripts/consumers-grep --lines --in '*.md' '<name>'`): its README and art notes describe what some tests check, numbers included. Update each match with the test.
 
-**Rewriting an adapter.** List the old file's user-facing strings (`git show main:<file> | grep -oE '"[A-Z][^"]+ [^"]+"'`) and account for each one in the pull request: kept, moved, or changed and why.
+## Adding a protocol request or status
 
-**Moving a pin.** Run `cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- <game checkout> <full commit hash>` (`-- --help`): it moves every manifest's pin together, Arkham's two included, and refreshes the lockfiles that the game's `--locked` checks read. Run it again with the same hash to refresh a lockfile that drifted. When a manifest was left behind at an earlier move, it refuses and names each pin; `--align` moves them all.
+A new `unfolded_seat_protocol::Request` or `Status` variant breaks a game that matches either type exhaustively. List each game's files that name the crate, `scripts/consumers-grep --files unfolded_seat_protocol`, and read each `match` on `Request` or `Status` in them for a `_` arm. Record the search in the CHANGELOG entry.
 
-**Native inspection.** The seat presses keys (`key`), drags a mouse button (`drag`) and turns the wheel (`scroll`) through Bevy's own input messages, so a seat test can drive a game's table camera through its real table: pan and Home by keys, orbit by a right drag and zoom by the wheel (#63). Cuba Libre's `native_right_drag_orbits_and_the_wheel_zooms_the_table_camera` drives a right drag, the wheel and Home through its real table. The seat cannot show that a real window delivers that input. That stays a person's inspection at a window: name it the owner's in a game's issue, and record in its pull request whether it was done.
+## Changing a public item's signature
 
-**Held capture and comparison.** Each game's "Held capture" below is run from that game's checkout through `held-start` (`held-start --help`), so the picture sits beside a record of the game's revision, whether its tree is clean, and the SHA-256 of the executable that ran. `compare-captures` reads both records and says when the two captures came from one executable, which cannot show a change:
+A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. Run `scripts/consumers-grep --lines '\.<item>\('`, and read each match: a game's own method of the same name is no call. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
+
+## Rewriting an adapter
+
+List the old file's user-facing strings (`git show main:<file> | grep -oE '"[A-Z][^"]+ [^"]+"'`) and account for each one in the pull request: kept, moved, or changed and why.
+
+## Moving a pin
+
+Run `cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- <game checkout> <full commit hash>` (`-- --help`): it moves every manifest's pin together, Arkham's two included, and refreshes the lockfiles that the game's `--locked` checks read. Run it again with the same hash to refresh a lockfile that drifted. When a manifest was left behind at an earlier move, it refuses and names each pin; `--align` moves them all.
+
+## Native inspection
+
+The seat presses keys (`key`), drags a mouse button (`drag`) and turns the wheel (`scroll`) through Bevy's own input messages, so a seat test can drive a game's table camera through its real table: pan and Home by keys, orbit by a right drag and zoom by the wheel (#63). Cuba Libre's `native_right_drag_orbits_and_the_wheel_zooms_the_table_camera` drives a right drag, the wheel and Home through its real table. The seat cannot show that a real window delivers that input. That stays a person's inspection at a window: name it the owner's in a game's issue, and record in its pull request whether it was done.
+
+## Held capture and comparison
+
+Each game's "Held capture" below is run from that game's checkout through `held-start` (`held-start --help`), so the picture sits beside a record of the game's revision, whether its tree is clean, and the SHA-256 of the executable that ran. `compare-captures` reads both records and says when the two captures came from one executable, which cannot show a change:
 
 ```sh
 cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-seat-client --bin held-start -- \

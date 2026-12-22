@@ -2,8 +2,9 @@
 
 ## Setup and worktrees
 
-When work spans repositories, read every affected game's row in
-[`docs/agents/consumers.md`](../../../docs/agents/consumers.md).
+When work spans repositories, read the opening of
+[`docs/agents/consumers.md`](../../../docs/agents/consumers.md), every affected
+game's section and the section for the kind of change.
 Before opening a consumer issue, creating a worktree or queuing a build,
 resolve `WORK-3` for every affected game from its constitution and current
 owner rulings. Record the allocations in the work record and ask for any
@@ -13,7 +14,7 @@ just before recording a ruling there and again afterward to catch concurrent cha
 
 Open the game's issue before its first commit and format commit references per
 `docs/agents/consumers.md`. Work in a worktree of its `origin/main` at the path
-its row in `docs/agents/consumers.md` names (or under `~/.cache/agent-tmp/` when
+its section in `docs/agents/consumers.md` names (or under `~/.cache/agent-tmp/` when
 it names none), with a private `CARGO_TARGET_DIR` (outside the worktree when a
 consumer's runner checks for a clean tree or sets `CARGO_BUILD_BUILD_DIR`, as
 noted in `docs/agents/consumers.md`). This keeps the owner's checkout and other
