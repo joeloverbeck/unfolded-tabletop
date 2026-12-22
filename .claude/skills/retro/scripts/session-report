@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Survey one Claude Code transcript: its size, largest results, slowest calls and errors.
+
+Each call counts once, by its ID. A transcript also holds copies of earlier messages, most
+of them without a time, before or after the original; the record with a time is used.
+
+The time of a call runs from its record to its result's, with any wait for a permission or
+a queue in it. A call sent to the background ends at once. An image in a result counts no
+characters, so the results that hold one are counted apart.
+"""
+
+import argparse
+import collections
+import datetime
+import json
+import sys
+from typing import NamedTuple
+
+
+class Call(NamedTuple):
+    tool: str
+    purpose: str
+    at: str | None
+
+
+class Result(NamedTuple):
+    text: str
+    has_image: bool
+    failed: bool
+    at: str | None
+
+
+class Answered(NamedTuple):
+    call: Call
+    result: Result
+
+    def seconds(self):
+        if not self.call.at or not self.result.at:
+            return 0.0
+        start, end = (datetime.datetime.fromisoformat(part.at.replace("Z", "+00:00"))
+                      for part in self)
+        return (end - start).total_seconds()
+
+    def refused(self):
+        return self.result.failed and "hook error:" in self.result.text[:80]
+
+
+def keep(store, ident, entry):
+    if ident not in store or (entry.at and not store[ident].at):
+        store[ident] = entry
+
+
+def blocks(content):
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def one_line(text, limit):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def purpose(given):
+    keys = ("description", "file_path", "skill", "path", "command")
+    return one_line(next((given[k] for k in keys if given.get(k)), ""), 80)
+
+
+def result_of(block, at):
+    content = block.get("content")
+    parts = blocks(content)
+    text = content if isinstance(content, str) else "".join(b.get("text", "") for b in parts)
+    has_image = any(b.get("type") == "image" for b in parts)
+    return Result(text, has_image, bool(block.get("is_error")), at)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("transcript")
+    parser.add_argument("--top", type=int, default=12, help="lines in each ranking (12)")
+    args = parser.parse_args()
+
+    calls, results, times, compactions, unreadable = {}, {}, [], 0, 0
+    try:
+        transcript = open(args.transcript, encoding="utf-8", errors="replace")
+    except OSError as error:
+        parser.error(str(error))
+    with transcript:
+        for line in transcript:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                unreadable += 1
+                continue
+            at = record.get("timestamp")
+            if at:
+                times.append(at)
+            compactions += record.get("subtype") == "compact_boundary"
+            for block in blocks((record.get("message") or {}).get("content")):
+                if block.get("type") == "tool_use":
+                    keep(calls, block["id"], Call(block["name"], purpose(block["input"]), at))
+                elif block.get("type") == "tool_result":
+                    keep(results, block["tool_use_id"], result_of(block, at))
+
+    answered = [Answered(call, results[i]) for i, call in calls.items() if i in results]
+    print(f"{min(times, default='?')} to {max(times, default='?')}")
+    print(f"{len(calls)} calls, {compactions} compactions, "
+          f"{sum(len(a.result.text) for a in answered)} characters of results")
+    print(f"calls without a result: {len(calls) - len(answered)}; "
+          f"results with an image: {sum(a.result.has_image for a in answered)}; "
+          f"unreadable lines: {unreadable}")
+
+    by_tool = collections.defaultdict(list)
+    for a in answered:
+        by_tool[a.call.tool].append(len(a.result.text))
+    print("\ncalls and characters by tool")
+    for tool, sizes in sorted(by_tool.items(), key=lambda item: -sum(item[1])):
+        print(f"  {len(sizes):5} {sum(sizes):8}  {tool}")
+    print("\nlargest results, in characters")
+    for a in sorted(answered, key=lambda a: -len(a.result.text))[: args.top]:
+        print(f"  {len(a.result.text):8}  {a.call.tool:6}  {a.call.purpose}")
+    print("\nslowest calls, in seconds")
+    for a in sorted(answered, key=lambda a: -a.seconds())[: args.top]:
+        print(f"  {a.seconds():8.1f}  {a.call.tool:6}  {a.call.purpose}")
+    failures = [a for a in answered if a.result.failed]
+    print(f"\nerrors: {len(failures)}, of which a hook refused {sum(a.refused() for a in failures)}")
+    for a in failures:
+        print(f"  {(a.call.at or '')[11:19]}  {a.call.tool:6}  {a.call.purpose} | "
+              f"{one_line(a.result.text, 120)}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

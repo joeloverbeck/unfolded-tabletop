@@ -1,0 +1,98 @@
+"""Regression cases for the session report command, run by scripts/check."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+def call(ident, name="Bash", at="2026-01-01T10:00:00.000Z", **given):
+    block = {"type": "tool_use", "id": ident, "name": name, "input": given}
+    return {"type": "assistant", "timestamp": at, "message": {"content": [block]}}
+
+
+def result(ident, content, at="2026-01-01T10:00:01.000Z", error=False):
+    block = {"type": "tool_result", "tool_use_id": ident, "content": content, "is_error": error}
+    return {"type": "user", "timestamp": at, "message": {"content": [block]}}
+
+
+class SessionReportTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.transcript = Path(work.name) / "session.jsonl"
+
+    def report(self, *records, options=(), tail="", status=0):
+        if records:
+            self.transcript.write_text("".join(json.dumps(r) + "\n" for r in records) + tail)
+        done = subprocess.run(
+            [Path(__file__).with_name("session-report"), self.transcript, *options],
+            capture_output=True, text=True,
+        )
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(done.returncode, status, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_a_call_and_its_untimed_copies_count_once_with_the_time(self):
+        timed = [call("a", description="Read it"), result("a", "x" * 40, error=True)]
+        copies = [{**r, "type": "api-request-blob", "timestamp": None} for r in timed]
+        for name, records in (("copy last", timed + copies), ("copy first", copies + timed)):
+            with self.subTest(name):
+                text = self.report(*records)
+                self.assertIn("1 calls, 0 compactions, 40 characters of results", text)
+                self.assertRegex(text, r"1\.0 +Bash +Read it")
+                self.assertRegex(text, r"errors: 1, .*\n +10:00:00 +Bash +Read it")
+
+    def test_compactions_are_counted(self):
+        boundary = {"type": "system", "subtype": "compact_boundary"}
+        self.assertIn("0 calls, 2 compactions", self.report(boundary, boundary))
+
+    def test_results_are_ranked_by_size_and_by_time(self):
+        text = self.report(
+            call("small", description="Slow and small"),
+            result("small", "x", at="2026-01-01T10:01:30.000Z"),
+            call("large", description="Fast and large"),
+            result("large", [{"type": "text", "text": "y" * 500}]),
+            options=["--top", "1"],
+        )
+        largest, slowest = text.split("largest results")[1].split("slowest calls")
+        self.assertRegex(largest, r"500 +Bash +Fast and large")
+        self.assertNotIn("Slow and small", largest)
+        self.assertRegex(slowest, r"90\.0 +Bash +Slow and small")
+        self.assertNotIn("Fast and large", slowest)
+
+    def test_an_error_shows_one_short_line(self):
+        text = self.report(
+            call("a", name="Read", file_path="/some/file"),
+            result("a", "first line\nsecond line " + "z" * 900, error=True),
+        )
+        line = next(l for l in text.splitlines() if "first line" in l)
+        self.assertIn("/some/file", line)
+        self.assertIn("second line", line)
+        self.assertLess(len(line), 260)
+
+    def test_what_the_report_leaves_out_is_named(self):
+        text = self.report(
+            call("a", command="sleep 9"),
+            call("b", name="Read", file_path="/some/picture"),
+            result("b", [{"type": "image"}]),
+            tail='{"type": "assis',
+        )
+        self.assertIn("calls without a result: 1", text)
+        self.assertIn("results with an image: 1", text)
+        self.assertIn("unreadable lines: 1", text)
+
+    def test_calls_that_a_hook_refused_are_counted_among_the_errors(self):
+        text = self.report(
+            call("a"), result("a", "PreToolUse:Bash hook error: Use another way.", error=True),
+            call("b"), result("b", "Exit code 1", error=True),
+        )
+        self.assertIn("errors: 2, of which a hook refused 1", text)
+
+    def test_a_missing_transcript_is_an_error(self):
+        self.assertIn("session.jsonl", self.report(status=2))
+
+
+if __name__ == "__main__":
+    unittest.main()

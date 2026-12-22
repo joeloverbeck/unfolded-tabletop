@@ -174,7 +174,7 @@ xvfb-run -a -s '-screen 0 640x480x24 -screen 1 640x480x24 -nolisten tcp' \
 Rustup selects the compiler and components in `rust-toolchain.toml`, and the committed lockfile fixes the dependencies. Beyond that:
 
 - **Network** on a cold Cargo cache, to fetch the locked dependencies.
-- **Python 3** with its standard library runs the architecture report fixtures. No browser is needed for `scripts/check`.
+- **Python 3** with its standard library runs the fixtures of the architecture report and the session report. No browser is needed for `scripts/check`.
 - **ShellCheck** on `PATH`, for `scripts/check` (preinstalled on GitHub's Ubuntu runners).
 - **Lychee 0.24.2** on `PATH`, for `scripts/check-docs`: `cargo install lychee --locked --version 0.24.2`. CI installs the same release, checked against its SHA-256. The check runs offline.
 - **Bounded builds.** `.cargo/config.toml` sets four jobs and no debug info for every Cargo command run here, since unbounded parallel links of the Bevy test executables can exhaust a session's memory. The environment may override them. CI sets two jobs. Where several sessions share a machine, use `scripts/build-slot -- <command>` for heavy commands. It waits for a quiet window and reports queue and command durations separately. In the same execution context, `scripts/build-slot --status` reports the holder and threshold from one sample.

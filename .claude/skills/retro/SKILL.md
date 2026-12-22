@@ -12,6 +12,14 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
 
+   For a Claude Code session, start with [`scripts/session-report`](scripts/session-report). It lists the largest results, the slowest calls and the errors, and counts each call once although a transcript holds copies of earlier messages:
+
+   ```bash
+   .claude/skills/retro/scripts/session-report ~/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl
+   ```
+
+   That variable names the current session; put another session's ID in its place. When you then query the transcript for one question, print chosen fields: a single record can hold 100,000 characters.
+
 3. Look for candidates for improvement in these categories.
 
 - **Navigation**: how easy was it for the agent to find the right files? Are there hidden dependencies between files? Would a **navigation pointer** make it easier? _Use when_ the session took a long time to find a piece of information.
