@@ -14,9 +14,10 @@ Cargo invocations. Choose an existing evidence directory outside the worktree
 and a fresh name for each attempt. Keep it where it outlives the session, such
 as `~/.cache/<repository>-<issue>/`: a client's session scratch folder can be
 cleared before a reviewer or the owner reads the record. The recorder refuses a
-directory whose parent is missing and says so on its standard error: keep the
-launcher's own output, where that refusal appears. For example,
-with `evidence_dir` set to that directory, record a full check as follows.
+directory whose parent is missing and says so on its standard error: in a
+foreground run, keep the launcher's own output, where that refusal appears. For
+example, with `evidence_dir` set to that directory, record a full check as
+follows.
 
 ```sh
 cargo build --locked -p unfolded-dev-tools --bin unfolded-dev-tools
@@ -45,8 +46,8 @@ path and choose a fresh service name `unit` and absolute record path
 `~/.cargo/bin` where `Xvfb` or `xvfb-run` are user-installed).
 
 ```bash
-systemd-run --user --collect --property=Type=exec --expand-environment=no \
-  --unit="$unit" --working-directory="$PWD" \
+systemd-run --user --wait --collect --property=Type=exec \
+  --expand-environment=no --unit="$unit" --working-directory="$PWD" \
   --setenv="PATH=$PATH" --setenv="CARGO_TARGET_DIR=$CARGO_TARGET_DIR" -- \
   "$recorder" record-check --output-dir "$record_dir" -- \
   "$shared_checkout/scripts/build-slot" -- \
@@ -60,12 +61,32 @@ its memory after Cargo exits, and the scope must set
 `-p "BindsTo=$unit.service" -p "After=$unit.service"` so stopping the service
 also stops its process-group grandchildren, such as `timeout` and `Xvfb`.
 
-A successful launch means the service started. Follow `check.log` and read
-`run.json` for the terminal result. If the shell is interrupted, check
-`systemctl --user is-active "$unit.service"` and resume observing the same
-record while it is active. If the service has ended without a terminal result,
-treat that attempt as incomplete. For a retry, retain the earlier record and
-choose a fresh directory.
+The command waits until the service ends, its time in the build slot's queue
+included. Run it as a background task where your client has them, so it does not
+hold the shell. Follow `check.log` for progress.
+
+Its exit status is the recorder's own: 0 only when the recorded command passed on
+unchanged source. Otherwise it is that command's exit code, 130 after a stop,
+128 plus the number of the signal that ended the command, or 1 for another
+failure. The build slot is part of the recorded command and can refuse to start
+the check: `check.log` says so. Read `run.json` for the terminal result, and cite
+it rather than the status. With no `run.json`, nothing ran: the command's output
+says why the service did not start, and `journalctl --user -u "$unit.service"`
+shows a record directory the recorder refused.
+
+At the end `systemd-run` prints `Finished with result` and the service's own
+figures. `Service runtime` includes the queue, and `Memory peak` leaves out the
+nested scope, so neither measures the check.
+
+If the command started the service and ended without that line, only the waiting
+was cut off. Its exit status then says nothing about the check, which goes on.
+Check `systemctl --user is-active "$unit.service"` and resume observing the same
+record while it is active.
+
+If the service has ended and `run.json` still says `running`, the recorder was
+killed or could not save the result: treat that attempt as incomplete, whatever
+the exit status. For a retry, retain the earlier record and choose a fresh
+directory.
 
 ## Run a disposable probe with a game's dependencies
 
