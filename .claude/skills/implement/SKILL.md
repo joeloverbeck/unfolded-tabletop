@@ -60,6 +60,10 @@ If the watcher stops before reporting a terminal result, query that run again
 and verify its head and event. Resume watching the same run if it is active.
 Record GitHub's terminal conclusion.
 
+Merge only when the owner has said to merge this work (`AUTH-1`, `PUB-1`). A request
+to implement it does not say so; without such words, ask once review and the checks
+have passed.
+
 Before merging, recheck the live base, the exact reviewed head and the
 repository's delivery gates. An owner decision to proceed without a hosted
 result leaves GitHub-enforced rules in effect. For this repository, merge with

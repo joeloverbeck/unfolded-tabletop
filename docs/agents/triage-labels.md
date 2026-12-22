@@ -10,7 +10,7 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
-Labels route work; they do not authorize it. Before applying `ready-for-agent` (or any AFK or execution-ready status), read `PURP`, `WORK`, `OPS`, and `AGENT-5` (`WORK-1`, `OPS-1`). A label or detailed issue body cannot stand in for selection or feasibility.
+Labels route work; they do not authorize it. Before applying `ready-for-agent` (or any AFK or execution-ready status), read the rules that "Mandatory reading" in `CLAUDE.md` names for accepting or activating work, and for any other case there that the issue meets. A label or detailed issue body cannot stand in for selection or feasibility.
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
