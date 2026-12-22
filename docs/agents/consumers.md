@@ -22,9 +22,11 @@ Search that game's Markdown for the test's name (`scripts/consumers-grep --lines
 
 A new `unfolded_seat_protocol::Request` or `Status` variant breaks a game that matches either type exhaustively. List each game's files that name the crate, `scripts/consumers-grep --files unfolded_seat_protocol`, and read each `match` on `Request` or `Status` in them for a `_` arm. Record the search in the CHANGELOG entry.
 
-## Changing a public item's signature
+## Changing a public item's signature or behaviour
 
-A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. Run `scripts/consumers-grep --lines '\.<item>\('`, and read each match: a game's own method of the same name is no call. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
+A change to a public item's parameters or return type, such as `Seat::respond`'s (#79), breaks each game that calls it. Run `scripts/consumers-grep --lines '\.<item>\('`, and read each match: a game's own method of the same name is no call. For a common name, such as `send`, list the files that name the item's package instead (`scripts/consumers-grep --files unfolded_seat_client`) and read each for calls. Record the callers in the CHANGELOG entry. Each caller's adoption is part of the work, checked against the branch before the change merges.
+
+An item that does something else under the same signature, as `Connection::send` did after #233, reaches the same callers without breaking their build. Find them the same way: a search for the outcome or error that changed leaves out a caller that only unwraps the result. Name them in the pull request, a private game's only as [Public evidence](#public-evidence) allows.
 
 ## Rewriting an adapter
 
