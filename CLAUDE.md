@@ -60,7 +60,7 @@ If required text cannot be located or read, substantive work is unauthorized. Pr
 
 ### Issue tracker
 
-Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before any `gh` read, multiline body, source-link citation, or issue close.
+Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before any `gh` read, multiline body, source-link citation, pull-request open or merge, or issue close.
 
 ### Triage labels
 

@@ -3,11 +3,14 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 head=$(git rev-parse HEAD)
-uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
 # Builds are bounded by `.cargo/config.toml`, which every Cargo command here reads.
 cargo fmt --all -- --check
 # Every file under scripts/ is a Bash script; lint them all before running checks.
-git ls-files -z --cached --others --exclude-standard -- scripts | xargs -0 shellcheck -x -S style
+command -v shellcheck >/dev/null || {
+  echo "error: install shellcheck (see docs/testing.md)" >&2
+  exit 1
+}
+git ls-files -z --cached --others --exclude-standard -- scripts | xargs -0 -r shellcheck -x -S style --
 # Local Markdown links and heading anchors resolve (#174).
 scripts/check-docs
 # Offline source-link citation checker regressions (#224).
@@ -78,38 +81,49 @@ if [[ -n "$example_drift" ]]; then
 fi
 # Every self-repository 40-hex commit SHA cited in README.md, CHANGELOG.md, or docs/
 # (URLs into this repo and provenance origins attributed to this repository) must
-# resolve to a real commit.
+# resolve to a real commit. Requires full Git history (non-shallow clone).
+if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
+  echo "error: scripts/check requires full Git history (non-shallow clone) to verify documented commit SHAs" >&2
+  exit 1
+fi
 # shellcheck disable=SC2016
 bad_self_shas=$(perl -e '
   use strict;
   use warnings;
-  open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-    "--", "README.md", "CHANGELOG.md", "docs/*.md", "docs/**/*.md", ":!:docs/principles"
-    or die "git ls-files failed: $!\n";
-  local $/ = "\0";
-  my @files = <$gfh>;
-  close $gfh or die "git ls-files exited with status $?\n";
+  my @files;
+  {
+    open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+      "--", "README.md", "CHANGELOG.md", "docs/*.md", "docs/**/*.md", ":!:docs/principles"
+      or die "git ls-files failed: $!\n";
+    local $/ = "\0";
+    @files = <$gfh>;
+    chomp @files;
+    close $gfh or die "git ls-files exited with status $?\n";
+  }
 
   my %checked;
   for my $file (@files) {
-    chomp $file;
     next unless -f $file;
     open my $fh, "<", $file or die "cannot open $file: $!\n";
     my $lineno = 0;
     while (my $line = <$fh>) {
       $lineno++;
       my @shas;
-      while ($line =~ m{https://github\.com/joeloverbeck/unfolded-tabletop/(?:blob|commit|tree)/([0-9a-f]{40})\b}g) {
+      while ($line =~ m{https://github\.com/joeloverbeck/unfolded-tabletop/(?:blob|commit|tree)/([0-9a-f]{40})\b}gi) {
         push @shas, $1;
       }
       if ($file eq "docs/provenance.md") {
-        while ($line =~ /\b(?:from\s+`?unfolded-tabletop`?|from\s+this\s+repository(?:(?:\x27|\xe2\x80\x99)s)?\s+[^|\n]*?)\s+at\s+`?([0-9a-f]{40})`?\b/gi) {
+        while ($line =~ /\bfrom\s+(?:`?unfolded-tabletop`?|this\s+repository)(?:(?:(?:\x27|\xe2\x80\x99)s)?(?:\s+[^|;,\n]*?)?)?\s+at\s+`?([0-9a-f]{40})\b`?/gi) {
           push @shas, $1;
         }
       }
       for my $sha (@shas) {
         if (!exists $checked{$sha}) {
+          open my $saved_err, ">&", \*STDERR or die "cannot dup stderr: $!\n";
+          open STDERR, ">", "/dev/null" or die "cannot redirect stderr: $!\n";
           my $rc = system("git", "cat-file", "-e", "$sha^{commit}");
+          open STDERR, ">&", $saved_err or die "cannot restore stderr: $!\n";
+          close $saved_err;
           $checked{$sha} = ($rc == 0 ? 1 : 0);
         }
         if (!$checked{$sha}) {
@@ -275,4 +289,10 @@ cargo test --locked -q -p unfolded-tabletop --features seat
 # regression tests with its own lockfile, as vendor/wgpu-hal/ARKHAM_PATCH.md records.
 cargo test --locked -q --manifest-path vendor/wgpu-hal/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
   --lib --no-default-features --features vulkan vulkan::upload_memory::tests
+end_head=$(git rev-parse HEAD)
+if [[ $end_head != "$head" ]]; then
+  printf 'error: HEAD moved during scripts/check (%s -> %s)\n' "$head" "$end_head" >&2
+  exit 1
+fi
+uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
 printf 'check: passed on %s (%s uncommitted)\n' "$head" "$uncommitted"
