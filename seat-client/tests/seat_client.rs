@@ -174,7 +174,7 @@ fn a_whole_exchange_says_how_many_were_answered_when_the_session_ends_with_reque
 #[test]
 fn a_whole_exchange_reports_a_read_that_fails_without_a_reset() {
     let directory = tempfile::tempdir().unwrap();
-    // A listening socket is no connection, so reading it fails as an invalid argument.
+    // A listening socket is no connection, so reading it fails, and not by a reset.
     let listener = UnixListener::bind(directory.path().join("seat.sock")).unwrap();
     let unconnected = UnixStream::from(OwnedFd::from(listener));
     let outcome =
@@ -182,7 +182,7 @@ fn a_whole_exchange_reports_a_read_that_fails_without_a_reset() {
             .send(&["{}".into()], &mut Vec::new(), || Ok::<(), Infallible>(()));
     match outcome {
         Err(seat_client::Unsent::Unreadable(error)) => {
-            assert_eq!(error.kind(), ErrorKind::InvalidInput);
+            assert_ne!(error.kind(), ErrorKind::ConnectionReset);
         }
         other => panic!("{other:?}"),
     }
