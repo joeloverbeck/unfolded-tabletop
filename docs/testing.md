@@ -99,6 +99,15 @@ RS
 
 Replace the body with the operation under investigation. The example prints the executable that actually ran. Use `sha256sum` on that path when recording a binary comparison. For a warm build, set `CARGO_TARGET_DIR` to a suitable absolute cache path before the run. The temporary clone can be discarded after inspecting the result.
 
+To run a built test program directly, such as one test many times, take its path from the build that made it. Cargo 1.100 does not put it in `target/debug/deps`, and the same build also lists ordinary programs, so keep `.profile.test`:
+
+```bash
+cargo test --locked -p unfolded-seat-client --test seat_client --no-run --message-format=json |
+  jq -r 'select(.executable != null and .profile.test) | .executable'
+```
+
+Rebuild an ordinary program before relying on its answer: one left from an earlier revision answers for that revision.
+
 For repeated disposable probes of **this** repository (`unfolded-tabletop`), its root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`). Cloning into a new `mktemp -d` path on every probe changes that resolved path and recompiles `wgpu-hal` through `bevy` each time; sharing the main checkout's `target/` also invalidates the main checkout's cache. Instead, reuse one fixed probe clone path (fetching from the source checkout with `git fetch --quiet`, then resetting with `git switch --quiet --detach "$revision"` and `git clean -fdx` between probes) and set `CARGO_TARGET_DIR` to a dedicated probe target directory outside the main checkout's `target/`.
 
 ## What the host needs
