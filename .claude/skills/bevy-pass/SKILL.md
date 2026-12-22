@@ -49,7 +49,7 @@ This repository is ready for the games when its pull request has been reviewed, 
 
 ## 3. Each game, against the pushed head
 
-Launch one agent per game, and let only one build at a time: Bevy builds and GPU runs never overlap. Each brief carries ADR 0001, the game's row, the pushed head, the game's row in `consumers.md` and the lessons below.
+Launch one agent per game, and let only one build at a time: Bevy builds and GPU runs never overlap. Each brief carries ADR 0001, the game's row, the pushed head, the game's section in `consumers.md` and the lessons below.
 
 The agent works from a fresh `origin/main`, in the worktree and target that the game's instructions name:
 1. Follow the CHANGELOG entry's **Moving your pin**, to the pushed head.
