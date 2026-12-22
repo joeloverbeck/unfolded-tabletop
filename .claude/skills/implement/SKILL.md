@@ -45,9 +45,17 @@ Commit your work to the current branch for review. Once the focused checks
 pass, call the Skill tool with "code-review". Reuse earlier review for the parts
 of the final diff it still covers.
 
+Record planted faults, demonstrations and consumer checks after the review's fixes are
+committed, so that one run of each covers the final head.
+
 After review, run the full repository check at the final local commit so its log
 names the tested revision. Read the exit status, then push or merge in a
 separate call.
+
+When this repository's check has queued behind `scripts/build-slot` for five minutes,
+stop it and let the hosted run be the full check: it runs the same `scripts/check`.
+Push, open the pull request, verify that run as below and add its result to the pull
+request's evidence.
 
 For GitHub Actions verification, start with
 `gh pr view <n> --json headRefOid,statusCheckRollup`. Read the required
