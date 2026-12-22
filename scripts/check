@@ -10,7 +10,8 @@ command -v shellcheck >/dev/null || {
   echo "error: install shellcheck (see docs/testing.md)" >&2
   exit 1
 }
-git ls-files -z --cached --others --exclude-standard -- scripts | xargs -0 -r shellcheck -x -S style --
+unset SHELLCHECK_OPTS
+git ls-files -z --deduplicate --cached --others --exclude-standard -- scripts | xargs -0 -r shellcheck --norc -x -S style --
 # Local Markdown links and heading anchors resolve (#174).
 scripts/check-docs
 # Offline source-link citation checker regressions (#224).

@@ -38,7 +38,9 @@ case ${1:-} in
 esac
 [ $# -eq 3 ] || { usage >&2; exit 2; }
 kind=$1 ref=$2 file=$3
-[ -r "$file" ] && [ ! -d "$file" ] || fail "cannot read $file"
+if [ ! -r "$file" ] || [ -d "$file" ]; then
+  fail "cannot read $file"
+fi
 
 # `gh api` fills in {owner} and {repo} from this checkout.
 place='{owner}/{repo}'
