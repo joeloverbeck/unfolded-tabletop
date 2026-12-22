@@ -1,6 +1,6 @@
 # Coding standards
 
-These are the review rules for this repository. They are judgement calls that no automated check holds; `scripts/check` enforces what `docs/testing.md` lists.
+These are the review rules for this repository. They are judgement calls that no automated check holds; read `scripts/check` for what it enforces.
 
 ## Tests
 
