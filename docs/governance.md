@@ -191,7 +191,7 @@ On 2026-12-22 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2`, by wh
 | Appetite | One active hour for both games and this record, plus the checks' own running time |
 | Ends | A ninth game adopting the check, its publication to crates.io, a promise of general reuse, or loss of its second real consumer |
 
-The issue named no end of its own. The agent that wrote the decision's record carried over the four general ends of the [Poker Unfolded window waiver](#poker-unfolded-window-waiver), and read the decision as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for this check only. The record marks both as the agent's readings, for the owner to correct.
+The issue named no end of its own. The agent that wrote the decision's record carried over the four general ends of the [Poker Unfolded window waiver](#poker-unfolded-window-waiver), and read the decision as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for this check only. The record marks both as the agent's readings. The owner [confirmed both](https://github.com/joeloverbeck/unfolded-tabletop/issues/234#issuecomment-7963180059) on 2026-12-22.
 
 Both games adopted the check on 2026-12-22 ([history](governance-history.md#unfolded_dev_toolsshared_pins)).
 
