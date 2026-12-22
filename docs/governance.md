@@ -186,12 +186,14 @@ On 2026-12-22 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2`, by wh
 | --- | --- |
 | Exact rule | `EVID-6`: three materially different real design cases and a further holdout unused in design |
 | Scope | `unfolded_dev_tools::shared_pins`, as Netrunner and Cuba Libre run it on their own Cargo manifests. No other mechanism and no other game |
-| Reason | Both games stated that their pins must agree and neither checked it. Three merges left Netrunner's main with two revisions while its hosted check passed |
+| Reason | On 2026-12-22, at Netrunner `39a2cd2` and Cuba Libre `47eae32`, both games stated that their pins must agree and neither checked it. Three merges, on 2026-11-15 and 2026-11-16, had left Netrunner's main with two revisions while its hosted check passed |
 | Accepted risk | The games may share a mistaken assumption about manifest coverage, and the check may miss drift |
 | Appetite | One active hour for both games and this record, plus the checks' own running time |
 | Ends | A ninth game adopting the check, its publication to crates.io, a promise of general reuse, or loss of its second real consumer |
 
-The issue named no end of its own. The agent that wrote the decision's record carried over the ends of the [Poker Unfolded window waiver](#poker-unfolded-window-waiver), and read the decision as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for this check only. The record marks both as the agent's readings, for the owner to correct.
+The issue named no end of its own. The agent that wrote the decision's record carried over the four general ends of the [Poker Unfolded window waiver](#poker-unfolded-window-waiver), and read the decision as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for this check only. The record marks both as the agent's readings, for the owner to correct.
+
+Both games adopted the check on 2026-12-22 ([history](governance-history.md#unfolded_dev_toolsshared_pins)).
 
 ## Which boundary covers each mechanism
 
