@@ -1076,11 +1076,7 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
          test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out\n",
     )
     .unwrap();
-    fs::write(
-        directory.path().join("build"),
-        "error[E0308]: mismatched types\n",
-    )
-    .unwrap();
+    let build = "error[E0308]: mismatched types\n";
 
     let named = plant(
         directory.path(),
@@ -1167,21 +1163,7 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
     );
 
     // The check failed, but nothing in its output says that a test did: its build failed.
-    let unnamed = plant(
-        directory.path(),
-        &[
-            "--edit",
-            "code.rs",
-            "current_card",
-            "x",
-            "--",
-            "sh",
-            "-c",
-            PRINTS,
-            "_",
-            "build",
-        ],
-    );
+    let unnamed = failing_with(&directory, &[], build);
     assert_eq!(unnamed.code, Some(0), "{}", unnamed.stderr);
     assert_eq!(
         closing(&unnamed.stderr),
@@ -1194,23 +1176,10 @@ fn a_caught_fault_names_the_tests_that_failed_or_says_that_none_is_named() {
         ]
     );
 
-    let required = plant(
-        directory.path(),
-        &[
-            "--require-failed-test",
-            "--receipt",
-            "out/required",
-            "--edit",
-            "code.rs",
-            "current_card",
-            "x",
-            "--",
-            "sh",
-            "-c",
-            PRINTS,
-            "_",
-            "build",
-        ],
+    let required = failing_with(
+        &directory,
+        &["--require-failed-test", "--receipt", "out/required"],
+        build,
     );
     assert_eq!(required.code, Some(2), "{}", required.stderr);
     assert!(
@@ -1302,6 +1271,18 @@ fn the_first_three_errors_are_shown_each_cut_to_300_characters() {
     );
     // `lines` would hide the carriage return of the log's first line.
     assert!(!run.stderr.contains('\r'), "{:?}", run.stderr);
+
+    // Nor is one shown that no newline follows, or that another follows.
+    let bare = failing_with(&files(), &[], "error: first\r\r\nerror: last\r");
+    assert_eq!(bare.code, Some(0), "{}", bare.stderr);
+    assert_eq!(
+        closing(&bare.stderr)[3..],
+        [
+            "error in the log: error: first",
+            "error in the log: error: last",
+        ]
+    );
+    assert!(!bare.stderr.contains('\r'), "{:?}", bare.stderr);
 }
 
 #[test]

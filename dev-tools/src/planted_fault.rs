@@ -43,8 +43,8 @@ const MISSED: u8 = 1;
 const NO_VERDICT: u8 = 2;
 const INTERRUPTED: u8 = 130;
 
-/// How many characters of a log's line are shown beside a verdict, and how many of its error
-/// lines. `ABOUT` gives both for the error lines.
+/// How many characters are shown of a log's error line, and of the `first panic: ` line with
+/// that label included; and how many error lines are shown.
 const LINE_SHOWN: usize = 300;
 const ERRORS_SHOWN: usize = 3;
 
@@ -865,6 +865,7 @@ fn first_panic(log: &str) -> Option<String> {
 /// line that says why it fails the same way.
 fn first_errors(log: &str) -> Vec<String> {
     log.lines()
+        .map(|line| line.trim_end_matches('\r'))
         .filter(|line| line.starts_with("error:") || line.starts_with("error["))
         .take(ERRORS_SHOWN)
         .map(|line| {
@@ -1027,22 +1028,20 @@ fn conclude(
     .chars()
     .take(LINE_SHOWN)
     .collect();
-    let named = !failed.is_empty() || panic.is_some();
-    let errors = if named { Vec::new() } else { first_errors(log) };
-    // What standard error gives as the reason when the log names neither, on lines of its own.
-    let reason = if named {
-        String::new()
-    } else if errors.is_empty() {
-        format!(
+    // `None` when the log names a failed test or a panic, which are then shown alone.
+    let errors = (failed.is_empty() && panic.is_none()).then(|| first_errors(log));
+    // What standard error gives as the reason below the rest, on lines of its own.
+    let reason = match errors.as_deref() {
+        None => String::new(),
+        Some([]) => format!(
             "\n{NAME}: the log names no failed test, no panic and no error: read it to see why \
              the check failed"
-        )
-    } else {
-        format!("\n{}", errors.join("\n"))
+        ),
+        Some(errors) => format!("\n{}", errors.join("\n")),
     };
     lines.push(tests.clone());
     lines.push(panicked.clone());
-    lines.extend(errors);
+    lines.extend(errors.into_iter().flatten());
     if probe.require_failed_test && failed.is_empty() {
         lines.push("verdict: none (the check failed, but its log names no failed test)".to_owned());
         bail!(
