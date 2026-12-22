@@ -45,8 +45,8 @@ path and choose a fresh service name `unit` and absolute record path
 `~/.cargo/bin` where `Xvfb` or `xvfb-run` are user-installed).
 
 ```bash
-systemd-run --user --collect --property=Type=exec --expand-environment=no \
-  --unit="$unit" --working-directory="$PWD" \
+systemd-run --user --wait --collect --property=Type=exec \
+  --expand-environment=no --unit="$unit" --working-directory="$PWD" \
   --setenv="PATH=$PATH" --setenv="CARGO_TARGET_DIR=$CARGO_TARGET_DIR" -- \
   "$recorder" record-check --output-dir "$record_dir" -- \
   "$shared_checkout/scripts/build-slot" -- \
@@ -60,9 +60,25 @@ its memory after Cargo exits, and the scope must set
 `-p "BindsTo=$unit.service" -p "After=$unit.service"` so stopping the service
 also stops its process-group grandchildren, such as `timeout` and `Xvfb`.
 
-A successful launch means the service started. Follow `check.log` and read
-`run.json` for the terminal result. If the shell is interrupted, check
-`systemctl --user is-active "$unit.service"` and resume observing the same
+The command waits until the service ends, its time in the build slot's queue
+included. Run it as a background task where your client has them, so it does not
+hold the shell. Follow `check.log` for progress.
+
+Its exit status is the recorder's own: 0 only when the check passed on unchanged
+source. Otherwise it is the check's exit code, 130 after a stop, 128 plus the
+number of the signal that ended the check, or 1 for any other failure. Read
+`run.json` for the terminal result, and cite that record. With no `run.json`,
+the check never ran: the command's output says why the service did not start,
+and `journalctl --user -u "$unit.service"` shows a record directory the recorder
+refused.
+
+At the end `systemd-run` prints `Finished with result` and the service's own
+figures. `Service runtime` includes the queue, and `Memory peak` leaves out the
+nested scope, so neither measures the check.
+
+If the command started the service and ended without that line, only the waiting
+was cut off. Its exit status then says nothing about the check, which goes on.
+Check `systemctl --user is-active "$unit.service"` and resume observing the same
 record while it is active. If the service has ended without a terminal result,
 treat that attempt as incomplete. For a retry, retain the earlier record and
 choose a fresh directory.
