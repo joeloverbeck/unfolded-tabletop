@@ -1,8 +1,8 @@
 # Governance records
 
-The evidence boundaries under which mechanisms are shared here, and which one covers each mechanism. Read this before extracting a mechanism, adopting a consumer, or anything that could end a boundary below. The constitution is `docs/principles/principles-for-repos.md`; `CLAUDE.md` names its revision and adopted modules.
+The evidence boundaries under which mechanisms are shared here, and which one covers each mechanism. The constitution is `docs/principles/principles-for-repos.md`; `CLAUDE.md` names its revision and adopted modules.
 
-Start with the [mechanism table](#which-boundary-covers-each-mechanism). Read each boundary named in the row separately, including its scope and end conditions, then check the [affected consumers](agents/consumers.md#compatibility-checks).
+Before extracting a mechanism, adding a consumer, or anything that could end a boundary below, read this opening, the row of the mechanism, or of its module or package, in the [mechanism table](#which-boundary-covers-each-mechanism), and each boundary that row names, with its scope and end conditions. A new mechanism has no row: read the boundaries of the games that are to use it. Then check the [affected consumers](agents/consumers.md#compatibility-checks). The [history](governance-history.md) says which game adopted what, and when.
 
 None of these boundaries establishes general library fitness or accepts an untested migration. Each requires every affected consumer's own checks through its actual changed path, the game's policy kept in its adapter, and a coordinated rollback (`docs/provenance.md`).
 
@@ -178,7 +178,7 @@ Baseball Highlights Unfolded adopted `build_slot` on 2026-12-22 ([history](gover
 
 ## Which boundary covers each mechanism
 
-Each row names the boundary and links to [docs/governance-history.md](governance-history.md) where its longer dated adoption history and prior readings were moved so this table stays readable in one read. For which consumers call a mechanism today, run `scripts/consumers-grep` ([consumers.md](agents/consumers.md)).
+Each row names the mechanism's boundary, and links to its section of [docs/governance-history.md](governance-history.md) where it has one. For which consumers call a mechanism today, run `scripts/consumers-grep` ([consumers.md](agents/consumers.md)).
 
 | Mechanism | Boundary | Record |
 | --- | --- | --- |

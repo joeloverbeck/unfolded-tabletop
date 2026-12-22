@@ -1,6 +1,6 @@
 # Governance history
 
-Dated adoption notes and prior readings for mechanisms whose active `EVID-6` boundaries are summarized in [docs/governance.md](governance.md#which-boundary-covers-each-mechanism). Append each new dated adoption note here, whether it concerns a mechanism's row, a waiver or an extension, so that `docs/governance.md` can say what is in force now and stay short.
+Dated adoption notes and prior readings for mechanisms whose active `EVID-6` boundaries are summarized in [docs/governance.md](governance.md#which-boundary-covers-each-mechanism). Append each new dated adoption note here, whether it concerns a mechanism's row, a waiver or an extension, so that `docs/governance.md` can say what is in force now and stay short. A note on several mechanisms of one waiver goes under that waiver's name, at the end. Read the section that a row or a boundary links to.
 
 ## `card::face_with_corners` and `card::pile_with_corners`
 

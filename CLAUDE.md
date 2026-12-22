@@ -1,13 +1,23 @@
 # Shared tabletop candidate
 
-Read `GLOSSARY.md` before work. Then read what the work touches: `README.md` and
-the mechanism's rustdoc before work on a mechanism or a tool that games run;
-`docs/governance.md` before extracting a mechanism or adding a consumer;
-`docs/testing.md` before running or changing tests, or publishing any change;
-`docs/agents/consumers.md` before work in a consumer; `docs/agents/clients.md` before
-setting up Claude Code or Codex for an agent player. Issues in this repository own
-current work. Preserve consumer rules, layout, asset policy and native-operation
-policy in their repositories.
+Read `GLOSSARY.md` before work. Then read what the work touches, and of a file only
+the parts named here. A file's opening is what stands before its first `##`.
+
+- Before work on a mechanism or a tool that games run: `README.md` and the
+  mechanism's rustdoc.
+- Before extracting a mechanism or adding a consumer: the opening of
+  `docs/governance.md`, the row of the mechanism, or of its module or package
+  (`grep '^| [^|]*<name>' docs/governance.md`), and each boundary that row names.
+  A new mechanism has no row: read the boundaries of the games that are to use it.
+- Before work in a consumer: the opening of `docs/agents/consumers.md`, that game's
+  section and the section for the kind of change.
+- Before running or changing tests, or publishing any change: the opening of
+  `docs/testing.md`, then its section for recording a check, a check that can outlast
+  the shell, a probe with a game's dependencies, or a new host or test requirement.
+- Before setting up Claude Code or Codex for an agent player: `docs/agents/clients.md`.
+
+Issues in this repository own current work. Preserve consumer rules, layout, asset
+policy and native-operation policy in their repositories.
 
 This repository adopts `docs/principles/principles-for-repos.md`, revision
 2026-11-15.1, with the modules named in its agent bootstrap below. Active
