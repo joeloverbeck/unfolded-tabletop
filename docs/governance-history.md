@@ -127,3 +127,9 @@ Poker adopted all four mechanisms under this waiver on 2026-12-21, when [Poker #
 ## Poker Unfolded window waiver
 
 **Under the [waiver of 2026-12-21](governance.md#poker-unfolded-window-waiver).** It was recorded before any adoption under it. On 2026-12-21 Poker's main, at `cf35505`, pinned `unfolded-random` and, for `plant-fault` alone, `unfolded-dev-tools`, and its lockfile held no Bevy, wgpu or `wgpu-hal`. The consumer of the mechanisms in this scope is ticket [Poker #37](https://github.com/joeloverbeck/poker-unfolded/issues/37), open on that day.
+
+Poker adopted all five mechanisms under this waiver on 2026-12-22, when [Poker #43](https://github.com/joeloverbeck/poker-unfolded/pull/43) merged at `e05499e` after the owner had played its window and accepted it. Poker #43 delivered tickets #37, #38, #39, #29 and #40 of Poker spec #36. The adoption needed no change in this repository. At `e05499e`:
+
+- Poker's two manifests that name this repository, `Cargo.toml` and `window/Cargo.toml`, pinned it at `46c4a54`. `Cargo.toml` also took the `wgpu-hal` patch at that revision. The lockfile held one Bevy, 0.20.1, and one wgpu, 30.0.2.
+- `tests/shared_tools.rs` ran `shared_pins::check_files` over those two manifests and `bevy_version::check_file` over the lockfile, inside `scripts/check` and its hosted run.
+- The window's native test, through `window/tests/native/desk.rs`, read each real X11 window's bounds with `geometry` and its pixels with `capture`. `scripts/check-window` ran it on Xvfb on a developer's machine, outside hosted CI.
