@@ -178,6 +178,21 @@ On 2026-12-21 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2` for `u
 
 Baseball Highlights Unfolded adopted `build_slot` on 2026-12-22 ([history](governance-history.md#unfolded_dev_toolsbuild_slot-and-unfolded-dev-tools-build-slot)). Both repositories adopted cleanly and no change was needed here after #225 merged, so the waiver's last end did not occur; its other ends stand.
 
+## Shared-pins waiver
+
+On 2026-12-22 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2`, by which Netrunner Unfolded and Cuba Libre Unfolded may run `unfolded_dev_tools::shared_pins` (#234). It does not edit the constitution. Its authoritative text is the [owner's decision](https://github.com/joeloverbeck/unfolded-tabletop/issues/234#issuecomment-7945686079) on #234; this is its record here.
+
+| Field | Accepted boundary |
+| --- | --- |
+| Exact rule | `EVID-6`: three materially different real design cases and a further holdout unused in design |
+| Scope | `unfolded_dev_tools::shared_pins`, as Netrunner and Cuba Libre run it on their own Cargo manifests. No other mechanism and no other game |
+| Reason | Both games stated that their pins must agree and neither checked it. Three merges left Netrunner's main with two revisions while its hosted check passed |
+| Accepted risk | The games may share a mistaken assumption about manifest coverage, and the check may miss drift |
+| Appetite | One active hour for both games and this record, plus the checks' own running time |
+| Ends | A ninth game adopting the check, its publication to crates.io, a promise of general reuse, or loss of its second real consumer |
+
+The issue named no end of its own. The agent that wrote the decision's record carried over the ends of the [Poker Unfolded window waiver](#poker-unfolded-window-waiver), and read the decision as the reassessment that the Baseball Highlights extension calls for when another game adopts a mechanism, for this check only. The record marks both as the agent's readings, for the owner to correct.
+
 ## Which boundary covers each mechanism
 
 Each row names the mechanism's boundary, and links to its section of [docs/governance-history.md](governance-history.md) where it has one. For which consumers call a mechanism today, run `scripts/consumers-grep` ([consumers.md](agents/consumers.md)).
@@ -200,7 +215,7 @@ Each row names the mechanism's boundary, and links to its section of [docs/gover
 | `unfolded_dev_tools::copy_verified` | Baseball Highlights extension for native executable retention in Arkham and Baseball Highlights | #152 |
 | `unfolded_dev_tools::window_capture::geometry` | Baseball Highlights extension for the real X11 client bounds read by Arkham's native capture and session and by Baseball Highlights' native harness and Start Game report; [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Poker Unfolded window waiver](#poker-unfolded-window-waiver) | #153 |
 | `drawable_text` | Baseball Highlights extension for normalizing externally authored UTF-8 talk text to printable ASCII for Bevy's built-in default typeface in Arkham Unfolded's table talk and Baseball Highlights' Combined Press Box | [Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264) |
-| `unfolded_dev_tools::shared_pins` | Baseball Highlights extension; [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Poker Unfolded window waiver](#poker-unfolded-window-waiver) ([history](governance-history.md#unfolded_dev_toolsshared_pins)) | [Baseball Highlights #273](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/273) |
+| `unfolded_dev_tools::shared_pins` | Baseball Highlights extension; [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Poker Unfolded window waiver](#poker-unfolded-window-waiver); [Shared-pins waiver](#shared-pins-waiver), for Netrunner Unfolded and Cuba Libre Unfolded ([history](governance-history.md#unfolded_dev_toolsshared_pins)) | [Baseball Highlights #273](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/273), #234 |
 | `unfolded_dev_tools::bevy_version` | Written here for #197 under [ADR 0001](adr/0001-keep-every-game-on-the-newest-bevy.md): third-consumer waiver, Cuba Libre, Baseball Highlights and Between Tides extensions; [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Poker Unfolded window waiver](#poker-unfolded-window-waiver) ([history](governance-history.md#unfolded_dev_toolsbevy_version)) | #197 |
 | `unfolded_dev_tools::planted_fault` and the `plant-fault` tool | [Planted-fault waiver](#planted-fault-waiver), for Campaign Unfolded, Cuba Libre Unfolded, Between Tides and Poker Unfolded, which all adopted it on 2026-12-21 ([history](governance-history.md#unfolded_dev_toolsplanted_fault-and-the-plant-fault-tool)) | #213 |
 | `unfolded_dev_tools::build_slot` and `unfolded-dev-tools build-slot` | [Build-slot waiver](#build-slot-waiver), for `unfolded-tabletop` and Baseball Highlights Unfolded, which adopted it on 2026-12-22 in [Baseball Highlights #355](https://github.com/joeloverbeck/baseball-highlights-unfolded/pull/355) (`ec428b3`) ([history](governance-history.md#unfolded_dev_toolsbuild_slot-and-unfolded-dev-tools-build-slot)) | #217, #219, #223 |
