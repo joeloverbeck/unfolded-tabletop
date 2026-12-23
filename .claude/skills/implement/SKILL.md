@@ -75,6 +75,6 @@ Record GitHub's terminal conclusion.
 
 Before merging, recheck the live base, the exact reviewed head and the
 repository's delivery gates. An owner decision to proceed without a hosted
-result leaves GitHub-enforced rules in effect. For this repository, merge without
-asking, as [its tracker conventions](../../../docs/agents/issue-tracker.md#conventions)
-say.
+result leaves GitHub-enforced rules in effect. For this repository,
+[its tracker conventions](../../../docs/agents/issue-tracker.md#conventions) say
+when to merge without asking.

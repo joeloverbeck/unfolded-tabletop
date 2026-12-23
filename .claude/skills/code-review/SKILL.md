@@ -59,7 +59,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Issue both sub-agent calls in one message, and wait for both reports before aggregating them. Tell each sub-agent to leave the checkout unchanged: an edit there invalidates a recorded check that is running against it. Tell it also that whatever it tries out goes in a copy under one `mktemp -d` folder, which it deletes before it reports. If Cargo has to build the copy, it uses the one fixed clone instead, under its lock, as [the probe section](../../../docs/testing.md#probe-this-repository) describes, and leaves it there.
+If a prompt will name a built program, first build it at `HEAD`. Issue both sub-agent calls in one message, and wait for both reports before aggregating them. Tell each sub-agent to leave the checkout unchanged: an edit there invalidates a recorded check that is running against it. Tell it also that whatever it tries out goes in a copy under one `mktemp -d` folder, which it deletes before it reports. If Cargo has to build the copy, it uses the one fixed clone instead, under its lock, as [the probe section](../../../docs/testing.md#probe-this-repository) describes, and leaves it there.
 
 **Standards sub-agent prompt** should include:
 

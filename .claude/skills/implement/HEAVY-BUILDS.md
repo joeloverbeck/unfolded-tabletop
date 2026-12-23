@@ -2,8 +2,9 @@
 
 Run the first cold build and every test in a fresh scope with
 `systemd-run --user --scope --collect -q -p MemoryHigh=6G -p MemoryMax=8G -p MemorySwapMax=1G -- <command>`
-unless a consumer game's entry point creates its own scope. Before you name a
-scope with `--unit`, read the naming rule under the
+unless a consumer game's entry point creates its own scope.
+Only `unfolded-dev-tools` is exempt, which builds in seconds without Bevy: run its
+builds and tests under `timeout`, without a scope or the slot. Before you name a scope with `--unit`, read the naming rule under the
 [detached check recipe](../../../docs/testing.md#checks-that-can-outlast-the-shell).
 From a consumer worktree (or when sessions share a machine), run each heavy
 command through this checkout's `scripts/build-slot -- <command>`. Start long or
