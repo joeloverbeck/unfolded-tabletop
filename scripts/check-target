@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Refuse to build into a target inside another Git checkout of this repository.
+#
+# Cargo 1.100 tells the copies' files apart by age alone. After one copy has built into
+# the other's target, a program that it left there runs for the other too, and its tests
+# pass or fail on the wrong code. A target that copies share outside any checkout, or in
+# a copy without Git, is not seen here (docs/testing.md, "Run a disposable probe").
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# Git sets these for what it starts, and they would answer for every folder below.
+unset GIT_DIR GIT_WORK_TREE
+
+command -v jq >/dev/null || {
+  echo "error: install jq (see docs/testing.md)" >&2
+  exit 1
+}
+# Cargo names the folders itself, whichever variable or configuration chose them.
+folders=$(cargo metadata --no-deps --offline --format-version 1 |
+  jq -r '.target_directory, .build_directory // empty')
+while IFS= read -r folder; do
+  # A folder that is not made yet belongs to the checkout it would be made in.
+  near=$folder
+  until [[ -d $near ]]; do near=$(dirname -- "$near"); done
+  owner=$(git -C "$near" rev-parse --show-toplevel 2>/dev/null) || continue
+  if [[ ! $owner -ef . ]] && grep -qxs 'name = "unfolded-tabletop"' "$owner/Cargo.toml"; then
+    echo "error: the target $folder belongs to another copy of this repository, $owner" >&2
+    echo "Unset CARGO_TARGET_DIR, or set it to a folder outside every other copy." >&2
+    exit 1
+  fi
+done <<<"$folders"

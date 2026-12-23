@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Regression cases for scripts/check-target: two throwaway copies of a one-file crate
+# named as this repository is. Nothing is compiled.
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "${scratch:?}"' EXIT
+# Git prints a checkout's resolved path.
+scratch=$(cd -- "$scratch" && pwd -P)
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_BUILD_DIR
+export GIT_CEILING_DIRECTORIES=$scratch
+
+make_checkout() {
+  mkdir -p "$scratch/$1/src" "$scratch/$1/scripts"
+  cp -- "$script_dir/check-target" "$scratch/$1/scripts/check-target"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2024"\n' "$2" >"$scratch/$1/Cargo.toml"
+  : >"$scratch/$1/src/lib.rs"
+  cp -- "$script_dir/../rust-toolchain.toml" "$scratch/$1/"
+  git -C "$scratch/$1" init -q
+}
+make_checkout main unfolded-tabletop
+make_checkout copy unfolded-tabletop
+make_checkout other some-other-crate
+mkdir "$scratch/main/target"
+ln -s "$scratch/main/target" "$scratch/link"
+
+failures=0
+# expect STATUS TEXT LABEL [NAME=VALUE...]: run the copy's check-target in that environment.
+expect() {
+  local status=$1 text=$2 label=$3 got=0 out
+  shift 3
+  out=$(env "$@" bash "$scratch/copy/scripts/check-target" 2>&1) || got=$?
+  if [[ $got != "$status" || $out != *"$text"* ]]; then
+    printf 'FAILED %s: exit %s, wanted %s with "%s"\n%s\n' "$label" "$got" "$status" "$text" "$out" >&2
+    failures=$((failures + 1))
+  fi
+}
+refusal="belongs to another copy of this repository, $scratch/main"
+expect 1 "$refusal" "another copy's target" CARGO_TARGET_DIR="$scratch/main/target"
+expect 1 "$refusal" "a folder not made yet in another copy" CARGO_TARGET_DIR="$scratch/main/new/target"
+expect 1 "$refusal" "another copy's target through a link" CARGO_TARGET_DIR="$scratch/link"
+expect 1 "$refusal" "another copy's target as the build folder" CARGO_BUILD_BUILD_DIR="$scratch/main/target"
+expect 1 "$refusal" "a run with Git's folder set" CARGO_TARGET_DIR="$scratch/main/target" GIT_DIR="$scratch/copy/.git"
+expect 1 "$refusal" "a run with Git's work tree set" CARGO_TARGET_DIR="$scratch/main/target" GIT_WORK_TREE="$scratch/copy"
+expect 0 "" "its own target by default"
+expect 0 "" "its own target, named" CARGO_TARGET_DIR="$scratch/copy/target"
+expect 0 "" "a folder in no checkout" CARGO_TARGET_DIR="$scratch/cache/new/target"
+expect 0 "" "a folder in some other repository" CARGO_TARGET_DIR="$scratch/other/target"
+
+if ((failures)); then
+  echo "test-check-target: $failures failed" >&2
+  exit 1
+fi
+echo "test-check-target: passed"

@@ -17,6 +17,14 @@ def result(ident, content, at="2026-01-01T10:00:01.000Z", error=False):
     return {"type": "user", "timestamp": at, "message": {"content": [block]}}
 
 
+def notice(task, ident, status, summary, operation="enqueue"):
+    named = f"<tool-use-id>{ident}</tool-use-id>\n" if ident else ""
+    content = (f"<task-notification>\n<task-id>{task}</task-id>\n{named}"
+               f"<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>")
+    return {"type": "queue-operation", "operation": operation, "content": content,
+            "timestamp": "2026-01-01T10:05:00.000Z"}
+
+
 class SessionReportTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -112,6 +120,39 @@ class SessionReportTests(unittest.TestCase):
             call("b"), result("b", "Exit code 1", error=True),
         )
         self.assertIn("errors: 2, of which a hook refused 1", text)
+
+    def test_a_call_that_failed_in_the_background_is_listed_once_among_the_errors(self):
+        text = self.report(
+            call("a", description="Run the full check"),
+            result("a", "Command running in background with ID: one."),
+            call("b", description="Watch the run", at="2026-01-01T10:00:02.000Z"),
+            result("b", "Command running in background with ID: two."),
+            call("c", description="Read a file", at="2026-01-01T10:00:03.000Z"),
+            result("c", "Exit code 1", error=True),
+            notice("one", "a", "failed", 'Background command "Run the full check" failed with exit code 101'),
+            notice("one", "a", "failed", 'Background command "Run the full check" failed with exit code 101',
+                   operation="remove"),
+            notice("two", "b", "completed", 'Background command "Watch the run" completed (exit code 0)'),
+        )
+        self.assertIn("errors: 2, of which a hook refused 0 and 1 failed in the background\n", text)
+        errors = text.split("errors: ")[1]
+        self.assertRegex(errors, r"\n +10:00:00 +Bash +Run the full check \| .*exit code 101\n"
+                                 r" +10:00:03 +Bash +Read a file \| Exit code 1\n$")
+        self.assertNotIn("Watch the run", errors)
+
+    def test_a_background_failure_of_a_call_outside_the_transcript_is_listed(self):
+        for name, ident in (("unknown call", "gone"), ("no call named", None)):
+            with self.subTest(name):
+                text = self.report(notice("one", ident, "failed", "Something failed"))
+                self.assertRegex(text, r"errors: 1, .*\n +10:05:00 +\? +\| Something failed\n")
+
+    def test_a_notice_quoted_in_a_message_or_a_result_is_no_failure(self):
+        quoted = notice("one", "a", "failed", "Something failed")["content"]
+        text = self.report(
+            call("a"), result("a", quoted),
+            {"type": "queue-operation", "operation": "enqueue", "content": "Look at this: " + quoted},
+        )
+        self.assertIn("errors: 0,", text)
 
     def test_a_missing_transcript_is_an_error(self):
         self.assertIn("session.jsonl", self.report(status=2))
