@@ -17,6 +17,7 @@
 
 use std::{
     fmt::{self, Write as _},
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -81,11 +82,48 @@ impl Failure {
     }
 }
 
-#[derive(Debug)]
-struct Declaration {
-    location: String,
-    name: String,
-    revision: String,
+/// A package from this repository, declared as a one-line inline table with a `rev`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    /// The line it stands on, counted from 1.
+    pub line: usize,
+    /// The declared package's key, such as `unfolded-random`.
+    pub name: String,
+    /// What `rev` names, whether or not it is a full commit hash.
+    pub revision: String,
+    /// The bytes of the manifest between the quotes of `rev`'s value.
+    pub revision_at: Range<usize>,
+}
+
+/// A line that names this repository but cannot be read as a [`Declaration`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    /// The line, counted from 1.
+    pub line: usize,
+    /// What is wrong with it.
+    pub problem: String,
+    /// Whether [`check`] passes over it (#268).
+    unchecked: bool,
+}
+
+/// A string value of an inline table.
+struct Text {
+    content: String,
+    /// How many bytes of the line follow its opening quote.
+    left_at_start: usize,
+    /// How many bytes of the line are left from its closing quote on.
+    left_at_end: usize,
+}
+
+/// What one `key = value` line says of the repository.
+enum Line {
+    /// It declares this package, with this `rev`.
+    Pin(String, Text),
+    /// It declares nothing from it itself, and the repository's URL stands in its key, or in
+    /// an inline table or an array, as in a declaration inside another.
+    Elsewhere,
+    /// It declares nothing from it.
+    Other,
 }
 
 /// A recursive reader for the one-line TOML values a dependency declaration uses.
@@ -180,8 +218,8 @@ impl Cursor<'_> {
         }
     }
 
-    fn table(&mut self) -> Result<Vec<(String, Option<String>)>, String> {
-        let mut pairs: Vec<(String, Option<String>)> = Vec::new();
+    fn table(&mut self) -> Result<Vec<(String, Option<Text>)>, String> {
+        let mut pairs: Vec<(String, Option<Text>)> = Vec::new();
         self.eat('{');
         self.skip_space();
         if self.eat('}') {
@@ -202,7 +240,12 @@ impl Cursor<'_> {
                 return Err("ends inside an inline table".into());
             }
             self.skip_space();
-            let value = self.value()?;
+            let before = self.0.len();
+            let value = self.value()?.map(|content| Text {
+                content,
+                left_at_start: before - 1,
+                left_at_end: self.0.len() + 1,
+            });
             if pairs.iter().any(|(existing, _)| *existing == key) {
                 return Err(format!("repeats `{key}`"));
             }
@@ -223,20 +266,31 @@ impl Cursor<'_> {
 }
 
 /// Whether text spells the repository's URL, in any letter case as Cargo compares GitHub URLs.
+/// The URL of a repository whose name begins with this one's counts too.
 fn names_repository(text: &str) -> bool {
     text.to_ascii_lowercase().contains(REPOSITORY)
 }
 
-/// Whether a table header spells the repository's URL directly or inside a quoted/escaped key.
-fn header_names_repository(line: &str) -> bool {
-    if names_repository(line) {
+/// As [`names_repository`], without the repositories whose names only begin with this one's.
+fn names_only_this_repository(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.match_indices(REPOSITORY).any(|(at, url)| {
+        !text[at + url.len()..]
+            .starts_with(|next: char| next.is_ascii_alphanumeric() || matches!(next, '-' | '_'))
+    })
+}
+
+/// Whether `names` holds for text as it is written, or for a string in it once its escapes
+/// are read, such as a table header's quoted key.
+fn as_written_or_read(line: &str, names: fn(&str) -> bool) -> bool {
+    if names(line) {
         return true;
     }
     let mut rest = line;
     while let Some(pos) = rest.find(['"', '\'']) {
         let mut cursor = Cursor(&rest[pos..]);
         if let Ok(decoded) = cursor.string() {
-            if names_repository(&decoded) {
+            if names(&decoded) {
                 return true;
             }
             rest = cursor.0;
@@ -270,24 +324,35 @@ fn is_full_revision(revision: &str) -> bool {
     revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Whether an inline table has the repository as its `git` source.
+fn is_from_repository(pairs: &[(String, Option<Text>)]) -> bool {
+    pairs.iter().any(|(key, value)| {
+        key == "git"
+            && value
+                .as_ref()
+                .is_some_and(|git| is_repository(&git.content))
+    })
+}
+
 /// Reads one `key = value` line. A line that spells the repository's URL must be readable: a
 /// one-line inline table, or a plain value that is not a `git` key. Other unreadable lines are
 /// left to Cargo, but any line whose `git` source is the repository is a declaration of it.
-fn declaration(line: &str, spells_repository: bool) -> Result<Option<(String, String)>, String> {
+fn declaration(line: &str, spells_repository: bool) -> Result<Line, String> {
     let unreadable = |problem: &str| {
         if spells_repository {
             Err(format!(
                 "{problem}; write the declaration as a one-line inline table"
             ))
         } else {
-            Ok(None)
+            Ok(Line::Other)
         }
     };
-    let Some((name, value)) = line.split_once('=') else {
+    let Some((key_text, value)) = line.split_once('=') else {
         return unreadable("is not a `key = value` line");
     };
-    let name = key(name);
-    let mut cursor = Cursor(value.trim_start());
+    let name = key(key_text);
+    let value = value.trim_start();
+    let mut cursor = Cursor(value);
     let pairs = if cursor.0.starts_with('{') {
         match cursor.table() {
             Ok(pairs) => Some(pairs),
@@ -302,26 +367,84 @@ fn declaration(line: &str, spells_repository: bool) -> Result<Option<(String, St
             Err(problem) => return unreadable(&problem),
         }
     };
+    let read = &line[..line.len() - cursor.0.len()];
     cursor.skip_space();
     if !(cursor.0.is_empty() || cursor.0.starts_with('#')) {
         return unreadable("has text after its value");
     }
-    let Some(pairs) = pairs else {
-        return Ok(None);
+    let Some(pairs) = pairs.filter(|pairs| is_from_repository(pairs)) else {
+        let searched = if value.starts_with(['{', '[']) {
+            read
+        } else {
+            key_text
+        };
+        return Ok(
+            if as_written_or_read(searched, names_only_this_repository) {
+                Line::Elsewhere
+            } else {
+                Line::Other
+            },
+        );
     };
-    let field = |wanted: &str| pairs.iter().find(|(key, _)| key == wanted).map(|(_, v)| v);
-    match (field("git"), field("rev")) {
-        (Some(Some(git)), revision) if is_repository(git) => match revision {
-            Some(Some(revision)) if is_full_revision(revision) => {
-                Ok(Some((name, revision.clone())))
-            }
-            Some(Some(revision)) => Err(format!(
-                "`{name}` pins `{revision}`, which is not a full 40-character hexadecimal commit hash"
-            )),
-            _ => Err(format!("`{name}` names no `rev`; pin the shared revision")),
-        },
-        _ => Ok(None),
+    match pairs.into_iter().find(|(key, _)| key == "rev") {
+        Some((_, Some(revision))) => Ok(Line::Pin(name, revision)),
+        _ => Err(format!("`{name}` names no `rev`; pin the shared revision")),
     }
+}
+
+/// Reads each line of a manifest that declares a package from this repository, in any
+/// spelling of its URL, and reports each that spells the URL and cannot be read as a
+/// declaration. [`check`] and the `move-pin` program both read manifests through this. A
+/// line that starts with `#`, or whose value is a one-line string and whose key is not `git`,
+/// declares nothing.
+///
+/// It differs from [`check`] in two ways. It leaves a `rev` that is no full commit hash to
+/// the caller. It also reports a line that is no declaration itself and holds the URL in its
+/// key, or anywhere in an inline table or an array, such as in a declaration inside it.
+/// [`check`] passes over those (#268).
+///
+/// It reads a manifest line by line, not as TOML, so it misses the few forms that #268 lists.
+pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    let lines = manifest.split_inclusive('\n').zip(manifest.lines());
+    for (index, (whole, line)) in lines.enumerate() {
+        let trimmed = line.trim_start();
+        let read = if trimmed.starts_with('#') {
+            Ok(Line::Other)
+        } else if !trimmed.starts_with('[') {
+            declaration(line, names_repository(line))
+        } else if as_written_or_read(trimmed, names_repository) {
+            Err("names the repository in a table header, which this check cannot compare".into())
+        } else {
+            Ok(Line::Other)
+        };
+        let unreadable = |problem, unchecked| {
+            Err(Unreadable {
+                line: index + 1,
+                problem,
+                unchecked,
+            })
+        };
+        let line_end = start + line.len();
+        match read {
+            Ok(Line::Pin(name, revision)) => found.push(Ok(Declaration {
+                line: index + 1,
+                name,
+                revision: revision.content,
+                revision_at: line_end - revision.left_at_start..line_end - revision.left_at_end,
+            })),
+            Ok(Line::Elsewhere) => found.push(unreadable(
+                "names the repository in a key, a table or an array; give a declaration a line of its own"
+                    .into(),
+                true,
+            )),
+            Ok(Line::Other) => {}
+            Err(problem) => found.push(unreadable(problem, false)),
+        }
+        start += whole.len();
+    }
+    found
 }
 
 /// Returns a summary when every declaration across the manifests names one 40-character
@@ -335,39 +458,29 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
     if manifests.is_empty() {
         return Err("expected at least one manifest\n".into());
     }
-    let mut found = Vec::new();
+    let mut found: Vec<(String, Declaration)> = Vec::new();
     let mut counts = Vec::new();
     let mut problems = String::new();
     for (manifest, text) in manifests {
         let before = found.len();
         let problems_before = problems.len();
-        for (index, line) in text.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with('#') {
-                continue;
-            }
-            let spells_repository = names_repository(line);
-            let location = format!("{manifest}:{}", index + 1);
-            let result = if trimmed.starts_with('[') {
-                if !header_names_repository(trimmed) {
+        for read in declarations(text) {
+            let (line, problem) = match read {
+                Ok(pin) if is_full_revision(&pin.revision) => {
+                    found.push((format!("{manifest}:{}", pin.line), pin));
                     continue;
                 }
-                Err(
-                    "names the repository in a table header, which this check cannot compare"
-                        .into(),
-                )
-            } else {
-                declaration(line, spells_repository)
+                Ok(pin) => (
+                    pin.line,
+                    format!(
+                        "`{}` pins `{}`, which is not a full 40-character hexadecimal commit hash",
+                        pin.name, pin.revision
+                    ),
+                ),
+                Err(unreadable) if unreadable.unchecked => continue,
+                Err(unreadable) => (unreadable.line, unreadable.problem),
             };
-            match result {
-                Ok(Some((name, revision))) => found.push(Declaration {
-                    location,
-                    name,
-                    revision,
-                }),
-                Ok(None) => {}
-                Err(problem) => writeln!(problems, "  {location}: {problem}").unwrap(),
-            }
+            writeln!(problems, "  {manifest}:{line}: {problem}").unwrap();
         }
         let count = found.len() - before;
         if count == 0 && problems.len() == problems_before {
@@ -384,14 +497,15 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
             "Every declaration of {REPOSITORY} must be a readable 40-character pin:\n{problems}"
         ));
     }
-    let mut revisions: Vec<(&str, Vec<&Declaration>)> = Vec::new();
-    for pin in &found {
+    let mut revisions: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    for (location, pin) in &found {
+        let place = (location.as_str(), pin.name.as_str());
         match revisions
             .iter_mut()
             .find(|(revision, _)| *revision == pin.revision)
         {
-            Some((_, group)) => group.push(pin),
-            None => revisions.push((&pin.revision, vec![pin])),
+            Some((_, group)) => group.push(place),
+            None => revisions.push((&pin.revision, vec![place])),
         }
     }
     if let [(revision, _)] = revisions[..] {
@@ -407,8 +521,8 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
     );
     for (revision, group) in revisions {
         writeln!(report, "  {revision}").unwrap();
-        for declaration in group {
-            writeln!(report, "    {} {}", declaration.location, declaration.name).unwrap();
+        for (location, name) in group {
+            writeln!(report, "    {location} {name}").unwrap();
         }
     }
     report.push_str(REMEDY);

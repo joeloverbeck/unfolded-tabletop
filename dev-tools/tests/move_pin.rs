@@ -161,6 +161,227 @@ fn pins_that_disagree_move_together_with_align() {
     assert_eq!(read(&directory, "tools/Cargo.toml"), tools(NEW));
 }
 
+/// Each spelling of a pin that `shared_pins` accepts, with `REV` where its revision stands.
+/// The last three have another line that names the repository, or one like it, and pins nothing.
+const SPELLINGS: [(&str, &str); 13] = [
+    (
+        "as the README has it",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }"#,
+    ),
+    (
+        "after a two-byte letter, with Windows line ends",
+        "# caf\u{e9}\r\np = { git = \"https://github.com/joeloverbeck/unfolded-tabletop\", rev = \"REV\" }\r",
+    ),
+    (
+        "a .git ending",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop.git", rev = "REV" }"#,
+    ),
+    (
+        "a trailing slash",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop/", rev = "REV" }"#,
+    ),
+    (
+        "another letter case",
+        r#"p = { git = "https://github.com/JoelOverbeck/unfolded-tabletop", rev = "REV" }"#,
+    ),
+    (
+        "another scheme",
+        r#"p = { git = "ssh://git@github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }"#,
+    ),
+    (
+        "single quotes",
+        "p = { git = 'https://github.com/joeloverbeck/unfolded-tabletop', rev = 'REV' }",
+    ),
+    (
+        "single quotes around rev alone",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = 'REV' }"#,
+    ),
+    (
+        "an escape in the URL",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded\u002dtabletop", rev = "REV" }"#,
+    ),
+    (
+        "quoted keys",
+        r#"p = { "git" = "https://github.com/joeloverbeck/unfolded-tabletop", "rev" = "REV" }"#,
+    ),
+    (
+        "beside a comment",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }
+# from "https://github.com/joeloverbeck/unfolded-tabletop""#,
+    ),
+    (
+        "beside a plain value",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }
+[package.metadata]
+engine = "https://github.com/joeloverbeck/unfolded-tabletop""#,
+    ),
+    (
+        "beside a repository whose name begins with this one's",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }
+q = { git = "https://github.com/joeloverbeck/unfolded-tabletop-assets", rev = "0123" }"#,
+    ),
+];
+
+/// Every run is made before any is judged, so a failure lists each spelling it holds for.
+#[test]
+fn a_pin_moves_in_every_spelling_shared_pins_accepts() {
+    let mut wrong = Vec::new();
+    for (spelling, lines) in SPELLINGS {
+        let spelled = |rev: &str| format!("[dependencies]\n{}\n", lines.replace("REV", rev));
+        for (root_at, options) in [(OLD, &[][..]), (NEW, &["--align"][..])] {
+            let directory = checkout(
+                &[
+                    ("Cargo.toml", &root(root_at)),
+                    ("tools/Cargo.toml", &spelled(OLD)),
+                ],
+                &[],
+            );
+
+            let run = run_with(directory.path(), NEW, options);
+
+            let moved = (
+                read(&directory, "Cargo.toml"),
+                read(&directory, "tools/Cargo.toml"),
+            );
+            let checked = unfolded_dev_tools::shared_pins::check(&[
+                ("Cargo.toml", &moved.0),
+                ("tools/Cargo.toml", &moved.1),
+            ]);
+            let printed = format!(
+                "Cargo.toml: 2 pin(s) {root_at} -> {NEW}\ntools/Cargo.toml: 1 pin(s) {OLD} -> {NEW}\n"
+            );
+            if run.code != Some(0)
+                || run.stdout != printed
+                || moved != (root(NEW), spelled(NEW))
+                || checked.is_err()
+            {
+                wrong.push(format!(
+                    "{spelling} {options:?}: exit {:?}\n{}{}{}",
+                    run.code,
+                    run.stdout,
+                    run.stderr,
+                    checked.err().unwrap_or_default()
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} runs:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn a_pin_that_disagrees_in_another_spelling_is_named_and_nothing_moves() {
+    let ahead = format!(
+        "[dependencies]\n\
+         p = {{ git = 'ssh://git@github.com/JoelOverbeck/unfolded-tabletop.git', rev = '{NEW}' }}\n"
+    );
+    let directory = checkout(
+        &[("Cargo.toml", &tools(OLD)), ("tools/Cargo.toml", &ahead)],
+        &[],
+    );
+
+    let run = run(directory.path(), NEW);
+
+    assert_eq!(run.code, Some(1));
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        format!(
+            "move-pin: the pins disagree, so nothing moved:\n  \
+             Cargo.toml:2: {OLD}\n  tools/Cargo.toml:2: {NEW}\n\
+             To move every one of them to {NEW} anyway, run again with --align.\n"
+        )
+    );
+    assert_eq!(read(&directory, "Cargo.toml"), tools(OLD));
+    assert_eq!(read(&directory, "tools/Cargo.toml"), ahead);
+}
+
+/// The root manifest's pins could move, so a line that was skipped would show there.
+#[test]
+fn a_line_that_names_the_repository_without_pinning_it_stops_every_move() {
+    for (tools, problems) in [
+        (
+            "[dependencies]\n\
+             p = { git = \"https://github.com/joeloverbeck/unfolded-tabletop.git\" }\n",
+            "  tools/Cargo.toml:2: `p` names no `rev`; pin the shared revision\n",
+        ),
+        (
+            "[dependencies.p]\n\
+             git = \"https://github.com/JoelOverbeck/unfolded-tabletop\"\n\
+             rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\"\n",
+            "  tools/Cargo.toml:2: declares the repository outside a one-line inline table\n",
+        ),
+        (
+            "[dependencies]\n\
+             p = { git = 'https://github.com/joeloverbeck/unfolded-tabletop', features = [\n\
+             ], rev = '9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8' }\n\
+             \n\
+             [patch.\"ssh://git@github.com/joeloverbeck/unfolded-tabletop\"]\n\
+             q = { path = \"q\" }\n",
+            "  tools/Cargo.toml:2: has a missing value; write the declaration as a one-line inline table\n  \
+             tools/Cargo.toml:5: names the repository in a table header, which this check cannot compare\n",
+        ),
+        // `shared_pins` passes over these (#268).
+        (
+            "dependencies = { p = { git = \"https://github.com/joeloverbeck/unfolded-tabletop\", rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\" } }\n\
+             patch = { crates-io = { q = { path = \"q\" }, wgpu-hal = { git = 'https://github.com/joeloverbeck/unfolded-tabletop.git' } } } # one\n\
+             x = { p.git = \"https://github.com/joeloverbeck/unfolded\\u002dtabletop\", p.rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\" }\n\
+             y = [\"https://github.com/joeloverbeck/unfolded-tabletop\"]\n\
+             patch.\"https://github.com/joeloverbeck/unfolded-tabletop\".q = { path = \"q\" }\n",
+            "  tools/Cargo.toml:1: names the repository in a key, a table or an array; give a declaration a line of its own\n  \
+             tools/Cargo.toml:2: names the repository in a key, a table or an array; give a declaration a line of its own\n  \
+             tools/Cargo.toml:3: names the repository in a key, a table or an array; give a declaration a line of its own\n  \
+             tools/Cargo.toml:4: names the repository in a key, a table or an array; give a declaration a line of its own\n  \
+             tools/Cargo.toml:5: names the repository in a key, a table or an array; give a declaration a line of its own\n",
+        ),
+    ] {
+        let directory = checkout(
+            &[("Cargo.toml", &root(OLD)), ("tools/Cargo.toml", tools)],
+            &[],
+        );
+
+        let run = run(directory.path(), NEW);
+
+        assert_eq!(run.code, Some(1), "{problems}");
+        assert_eq!(run.stdout, "");
+        assert_eq!(
+            run.stderr,
+            format!(
+                "move-pin: cannot move every line that names github.com/joeloverbeck/unfolded-tabletop, so nothing moved:\n{problems}"
+            )
+        );
+        assert_eq!(read(&directory, "Cargo.toml"), root(OLD));
+        assert_eq!(read(&directory, "tools/Cargo.toml"), tools);
+    }
+}
+
+/// `shared_pins` reports the first of these. Moving it is what mends it.
+#[test]
+fn a_shortened_rev_and_one_written_with_escapes_become_the_full_revision() {
+    for (written, named) in [
+        ("9ab6f1e", "9ab6f1e"),
+        (
+            r"\u0039ab6f1ebc3c4162a09681d5d215f26c04cd93cd8",
+            "9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8",
+        ),
+    ] {
+        let directory = checkout(&[("Cargo.toml", &tools(written))], &[]);
+
+        let run = run(directory.path(), NEW);
+
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        assert_eq!(
+            run.stdout,
+            format!("Cargo.toml: 1 pin(s) {named} -> {NEW}\n")
+        );
+        assert_eq!(read(&directory, "Cargo.toml"), tools(NEW));
+    }
+}
+
 /// `shared_pins` holds this command as text. After a rename of the option, the binary or the
 /// package that the other tests here follow, only this one shows that the report is stale.
 #[test]
@@ -205,7 +426,8 @@ fn every_refusal_changes_nothing() {
         (
             split,
             NEW,
-            "move-pin: Cargo.toml:2 names https://github.com/joeloverbeck/unfolded-tabletop without a rev on the same line\n",
+            "move-pin: cannot move every line that names github.com/joeloverbeck/unfolded-tabletop, so nothing moved:\n  \
+             Cargo.toml:2: ends inside an inline table; write the declaration as a one-line inline table\n",
         ),
         (
             unpinned,
