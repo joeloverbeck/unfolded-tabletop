@@ -10,7 +10,8 @@ Run this repository's checks.
   --docs  For a change to Markdown alone: run only the steps before the first that
           compiles (scripts/check-text), which need no build slot. It refuses when any
           other file differs from the commit where the branch left origin/main, committed
-          or not. The pull request's hosted check still has to run the other steps.
+          or not. Untracked files that Git ignores do not count. The pull request's hosted
+          check still has to run the other steps.
 EOF
 }
 
@@ -61,7 +62,7 @@ if "$docs"; then
   scripts/check-text
   passed 'check --docs'
   printf 'check --docs: compared with %s, where the branch left origin/main\n' "$base"
-  echo "check --docs: left out Clippy, the packages' dependency checks, rustdoc and the tests. The pull request's hosted check still has to run them."
+  echo "check --docs: left out Clippy, the packages' dependency checks, rustdoc and the Rust tests. The pull request's hosted check still has to run them."
   exit
 fi
 

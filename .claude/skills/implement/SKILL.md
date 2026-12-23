@@ -53,7 +53,7 @@ names the tested revision. Read the exit status, then push or merge in a
 separate call. In this repository:
 
 - **Only Markdown changed:** run `scripts/check --docs`, without the build slot. The
-  hosted run is the full check.
+  hosted run is the full check, and must pass on the pull request's head before the merge.
 - **Anything else changed:** look at `scripts/build-slot --status` when the full check is
   ready to run. If the slot is busy, let the hosted run be the full check at once: it runs
   the same `scripts/check`. Do the same when another build takes the slot first, and stop

@@ -33,7 +33,7 @@ EOF
 chmod +x "$template/scripts/check-text" "$scratch/bin/cargo"
 export PATH=$scratch/bin:$PATH
 echo 'pub fn one() {}' >"$template/src/lib.rs"
-for name in committed staged unstaged deleted; do echo "# $name" >"$template/$name.md"; done
+for name in committed staged unstaged deleted renamed; do echo "# $name" >"$template/$name.md"; done
 echo ignored.log >"$template/.gitignore"
 git -C "$template" init -q -b main
 git -C "$template" add .
@@ -51,7 +51,8 @@ begin() {
   cd -- "$repo"
 }
 # expect STATUS STEPS TEXT... [-- ARGUMENT...]: run the case's check with the arguments.
-# STEPS is what ran, `none`, `text` or `all`, and each TEXT stands in the output.
+# STEPS is what ran: `none`, the `text` steps alone, or `cargo` after them. Each TEXT
+# stands in the output.
 expect() {
   local status=$1 steps=$2 got=0 did=none text
   shift 2
@@ -63,7 +64,7 @@ expect() {
   (($#)) && shift
   bash scripts/check "$@" >"$out" 2>&1 || got=$?
   if grep -q '^cargo ' "$ran"; then
-    did=all
+    did=cargo
   elif [[ -s $ran ]]; then
     did=text
   fi
@@ -73,8 +74,8 @@ expect() {
   for text in "${texts[@]}"; do
     grep -qF -- "$text" "$out" || wrong+=("no \"$text\"")
   done
-  # Only a run of every step may print a full pass's line.
-  if [[ $steps != all ]] && grep -q '^check: passed on' "$out"; then
+  # Only a full check may print a full pass's line.
+  if [[ $steps != cargo ]] && grep -q '^check: passed on' "$out"; then
     wrong+=("a full pass's line")
   fi
   if ((${#wrong[@]})); then
@@ -91,9 +92,10 @@ echo more >>staged.md
 git add staged.md
 echo more >>unstaged.md
 rm deleted.md
+git mv renamed.md moved.md
 echo '# new' >untracked.md
 echo noise >ignored.log
-expect 0 text "passed on $(git rev-parse HEAD) (4 uncommitted)" "$base" "Clippy" "hosted check" -- --docs
+expect 0 text "passed on $(git rev-parse HEAD) (5 uncommitted)" "$base" "Clippy" "hosted check" -- --docs
 
 refusal="these changed files are not Markdown"
 begin "another file committed"
@@ -124,6 +126,11 @@ expect 1 none "$refusal" "src/a new one.rs" -- --docs
 begin "another file deleted"
 rm src/lib.rs
 expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file renamed"
+git mv src/lib.rs src/moved.rs
+git commit -qm rename
+expect 1 none "$refusal" "src/lib.rs" "src/moved.rs" -- --docs
 
 begin "another file renamed to end in .md"
 git mv src/lib.rs src/lib.md
@@ -167,7 +174,7 @@ expect 2 none "$usage" -- ''
 
 begin "no argument"
 echo '// more' >>src/lib.rs
-expect 0 all "check: passed on $base (1 uncommitted)"
+expect 0 cargo "check: passed on $base (1 uncommitted)"
 [[ $(head -n 1 "$ran") == text ]] || {
   echo "FAILED $label: a step that compiles ran before the text steps" >&2
   failures=$((failures + 1))
