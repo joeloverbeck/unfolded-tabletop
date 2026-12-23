@@ -349,6 +349,11 @@ const PASSED_OVER: &[(&str, &str, &str)] = &[
         "    Cargo.toml:2 b",
     ),
     (
+        "a URL with a tab in it",
+        r#"b = { git = "URL\t.git", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
         "a URL with a dot segment after it",
         r#"b = { git = "URL/.", rev = "B" }"#,
         "    Cargo.toml:2 b",

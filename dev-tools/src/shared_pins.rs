@@ -117,29 +117,28 @@ pub struct Unreadable {
     pub problem: String,
 }
 
-/// Whether a character continues a repository's name. A dot does too, before another of these.
-fn continues_name(next: char) -> bool {
-    next.is_ascii_alphanumeric() || matches!(next, '-' | '_')
-}
-
-/// Whether a `git` source is the repository. It is unless what follows the repository's name
-/// holds more of a name or a path: a `.git` ending, a query, a fragment and stray slashes,
-/// dots or white space do not make it another.
+/// Whether a `git` source is the repository: nothing after the repository's name leads
+/// elsewhere. The end of the URL is read as a URL parser reads it. Tabs and line ends count
+/// for nothing, white space at the end is cut off, and an empty or `.` segment adds no path.
 pub(crate) fn is_repository(git: &str) -> bool {
-    let git = git.to_ascii_lowercase();
+    let git = git.to_ascii_lowercase().replace(['\t', '\n', '\r'], "");
+    let git = git.trim_end_matches(|end: char| end <= ' ');
     let Some((_, after)) = git.rsplit_once(REPOSITORY) else {
         return false;
     };
     let after = after.strip_prefix(".git").unwrap_or(after);
     let path = after.split(['?', '#']).next().unwrap_or(after);
-    !path.contains(continues_name)
+    let mut segments = path.split(['/', '\\']);
+    segments.next() == Some("") && segments.all(|segment| matches!(segment, "" | "."))
 }
 
-/// Whether the text of a manifest that is not valid TOML spells the repository's URL.
+/// Whether the text of a manifest that is not valid TOML spells the repository's URL, and not
+/// only that of a repository whose name begins with this one's.
 fn spells_repository(manifest: &str) -> bool {
     let manifest = manifest.to_ascii_lowercase();
-    let mut after = manifest.split(REPOSITORY).skip(1);
-    after.any(|after| !after.starts_with(continues_name))
+    manifest.split(REPOSITORY).skip(1).any(|after| {
+        !after.starts_with(|next: char| next.is_ascii_alphanumeric() || matches!(next, '-' | '_'))
+    })
 }
 
 /// Whether a `rev` value is a full 40-character hexadecimal Git commit hash.
