@@ -163,7 +163,35 @@ Rebuild an ordinary program before relying on its answer: one left from an earli
 
 Give each copy a target of its own: a worktree, a new clone and a `git archive` alike. Cargo 1.100 tells the copies' files apart by age: a copy whose files are older than the other's build finished without an error and ran the other copy's program. So a clone made after this checkout's last build gets its own answers from this checkout's target, and then this checkout gets the clone's. `scripts/check` refuses a target inside another Git checkout of this repository, through `scripts/check-target`; a plain Cargo command does not. One clone, in a target only it uses, can be switched between builds.
 
-For repeated disposable probes of **this** repository (`unfolded-tabletop`), its root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`). Cloning into a new `mktemp -d` path on every probe changes that resolved path and recompiles `wgpu-hal` through `bevy` each time; sharing the main checkout's `target/` also invalidates the main checkout's cache. Instead, reuse one fixed probe clone path (fetching from the source checkout with `git fetch --quiet`, then resetting with `git switch --quiet --detach "$revision"` and `git clean -fdx` between probes) and set `CARGO_TARGET_DIR` to a dedicated probe target directory outside the main checkout's `target/`.
+### Probe this repository
+
+Probe `unfolded-tabletop` itself in the one fixed clone, `~/.cache/unfolded-tabletop-probe/clone`, and build into the `target` beside it. The root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`), so a clone at a new path recompiles `wgpu-hal` through `bevy` each time, and building into the main checkout's `target/` invalidates the main checkout's cache.
+
+Write the whole probe as one script, `probe.sh` here, that starts by making or resetting the clone:
+
+```bash
+set -euo pipefail
+checkout=$(git rev-parse --show-toplevel)
+revision=$(git rev-parse --verify "$1^{commit}")
+probe=~/.cache/unfolded-tabletop-probe
+[[ -d $probe/clone ]] || git clone --quiet --no-checkout "$checkout" "$probe/clone"
+cd "$probe/clone"
+git fetch --quiet "$checkout" "$revision"
+git switch --quiet --detach --discard-changes "$revision"
+git clean -fdxq
+export CARGO_TARGET_DIR=$probe/target
+git apply /absolute/path/to/fault.patch
+cargo test --locked -p unfolded-agent-players --test client
+```
+
+Run it from the checkout that holds the revision, under the clone's lock, so that probes started at the same time take turns:
+
+```bash
+mkdir -p ~/.cache/unfolded-tabletop-probe
+flock -o ~/.cache/unfolded-tabletop-probe/lock bash probe.sh HEAD
+```
+
+`--discard-changes` takes out the fault that the last probe planted, and `-o` frees the lock although a program that the probe started still runs.
 
 ## What the host needs
 

@@ -15,7 +15,7 @@ batch includes long rules such as `EVID-*` or `AGENT-*`).
 If `rule` is unavailable, follow [the constitution reader setup](../../../docs/testing.md#constitution-reader).
 A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
 
-Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
+Note the start time from `date` before the first substantive step. The appetite is measured from it. When the ticket names an appetite, the work record states the start time beside it.
 
 When the work spans repositories or affects a consumer (consumer changes, compatibility checks, pin moves, or adoption PRs), read [`CONSUMERS.md`](CONSUMERS.md).
 
@@ -23,7 +23,7 @@ When running a cold build, a heavy build or test (including in a consumer worktr
 
 Choose evidence before editing or starting a cold build. Name the production entry point each probe exercises.
 
-Use the [consumer's capture route](../../../docs/agents/consumers.md#held-capture-and-comparison) for changes to rendering or to input, admission or behavior at the held seat. Otherwise use focused tests at the normal entry point alongside the full repository checks. For checks that need Unix sockets or child tracing, follow the [host requirements](../../../docs/testing.md#what-the-host-needs).
+Use the [consumer's capture route](../../../docs/agents/consumers.md#held-capture-and-comparison) for changes to rendering or to input, admission or behavior at the held seat. Otherwise use focused tests at the normal entry point alongside the full repository checks. On an unfamiliar host or in a new sandbox, or when a check is refused a socket or child tracing, follow the [host requirements](../../../docs/testing.md#what-the-host-needs).
 
 When the work edits render scheduling or readiness, read [`RENDER-READINESS.md`](RENDER-READINESS.md).
 
