@@ -215,7 +215,7 @@ It does not edit the constitution. Its authoritative text is the [owner's decisi
 
 A newer game's boundary for a mechanism also counts as the reassessment that the [Baseball Highlights extension](#baseball-highlights-extension) calls for when another game adopts it.
 
-The decision's record marks four readings as the agent's, for the owner to correct. When this section was written, on 2026-12-23, the owner had not ruled on them:
+The decision's record marks four readings as the agent's. The owner [accepted all four](https://github.com/joeloverbeck/unfolded-tabletop/issues/240#issuecomment-7986057263) on 2026-12-23:
 
 - "Already used it" covers the uses that existed on 2026-12-23 and, later, those that exist when a newer game takes the mechanism up.
 - When one of the eight games takes a mechanism up under a new boundary, and that ends the older one, the cover passes to the new boundary without a gap.
