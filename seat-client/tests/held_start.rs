@@ -5,8 +5,11 @@
 //! prints on standard output, so this executable has no test harness of its own.
 
 use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
+    io::{BufRead, BufReader, ErrorKind, Write},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixListener,
+    },
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
     time::{Duration, Instant},
@@ -15,6 +18,8 @@ use std::{
 const READY: &str = r#"{"ok":true,"mode":"seat","status":"ready"}"#;
 const REFUSED: &str =
     r#"{"ok":false,"mode":"seat","status":"refused","error":"The stand-in table refuses."}"#;
+/// How long a stand-in seat waits for its client.
+const UNREACHED: Duration = Duration::from_secs(60);
 
 fn log_of(socket: &Path) -> PathBuf {
     let mut log = socket.as_os_str().to_owned();
@@ -45,23 +50,18 @@ fn game(arguments: &[String]) -> ExitCode {
         | "ready-with-directory"
         | "unsettled" => {
             let log = std::fs::File::create(log_of(socket)).unwrap();
+            // The socket listens before `ready` is printed, so that no client is refused.
+            // The seat is handed it, as a launched seat is.
+            let listener = UnixListener::bind(socket).unwrap();
             // The seat outlives this launching command, as a launched seat does.
             #[expect(clippy::zombie_processes, reason = "the seat outlives its launcher")]
             Command::new(std::env::current_exe().unwrap())
                 .args(["serve", socket.to_str().unwrap(), case])
-                .stdin(Stdio::null())
+                .stdin(OwnedFd::from(listener))
                 .stdout(Stdio::null())
                 .stderr(log)
                 .spawn()
                 .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !socket.exists() {
-                assert!(
-                    Instant::now() < deadline,
-                    "the stand-in seat never listened"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
             println!("{READY}");
             ExitCode::SUCCESS
         }
@@ -85,16 +85,29 @@ fn game(arguments: &[String]) -> ExitCode {
     }
 }
 
-/// The stand-in seat: one connection, `observed` for `observe`, `settled` for
-/// `settle`, `captured` for `capture` after writing a small file at its path, and `bye`
-/// for `quit`. A `key` request ends the session unanswered, as a seat that fails would.
+/// The stand-in seat, handed the listener at `socket` as its standard input: one
+/// connection, `observed` for `observe`, `settled` for `settle`, `captured` for
+/// `capture` after writing a small file at its path, and `bye` for `quit`. A `key`
+/// request ends the session unanswered, as a seat that fails would. A seat that no
+/// client reaches ends after [`UNREACHED`], so that a failed run leaves none behind.
 fn serve(socket: &Path, case: &str) -> ExitCode {
-    let listener = UnixListener::bind(socket).unwrap();
+    let listener = UnixListener::from(std::io::stdin().as_fd().try_clone_to_owned().unwrap());
     if case == "late-log" {
         std::io::stderr().write_all(b"raw byte: \xff\n").unwrap();
     }
     eprintln!("listening");
-    let (mut stream, _) = listener.accept().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + UNREACHED;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) => assert!(
+                error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline,
+                "no client reached the stand-in seat: {error}"
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     for line in BufReader::new(stream.try_clone().unwrap()).lines() {
         let request: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
         let status = match request["op"].as_str() {
