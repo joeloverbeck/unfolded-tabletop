@@ -48,15 +48,19 @@ of the final diff it still covers.
 Record planted faults, demonstrations and consumer checks after the review's fixes are
 committed, so that one run of each covers the final head.
 
-After review, run the full repository check at the final local commit so its log
+After review, run the repository's check at the final local commit so its log
 names the tested revision. Read the exit status, then push or merge in a
-separate call.
+separate call. In this repository:
 
-Look at `scripts/build-slot --status` when this repository's full check is ready to run.
-If the slot is busy, let the hosted run be the full check at once: it runs the same
-`scripts/check`. Do the same when another build takes the slot first, and stop the check
-that waits for it. Push, open the pull request, verify that run as below and add its
-result to the pull request's evidence.
+- **Only Markdown changed:** run `scripts/check --docs`, without the build slot. The
+  hosted run is the full check, and must pass on the pull request's head before the merge.
+- **Anything else changed:** look at `scripts/build-slot --status` when the full check is
+  ready to run. If the slot is busy, let the hosted run be the full check at once: it runs
+  the same `scripts/check`. Do the same when another build takes the slot first, and stop
+  the check that waits for it.
+
+When the hosted run is the full check, push, open the pull request, verify that run as
+below and add its result to the pull request's evidence.
 
 For GitHub Actions verification, start with
 `gh pr view <n> --json headRefOid,statusCheckRollup`. Read the required
