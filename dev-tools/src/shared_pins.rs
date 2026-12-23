@@ -2,18 +2,26 @@
 //! consumer's Cargo manifests pins the same full 40-character hexadecimal revision: shared
 //! packages and the `[patch.crates-io]` `wgpu-hal` patch move together.
 //!
-//! Reads the manifests as text without invoking Cargo. Each declaration referencing this
-//! repository must be written as a one-line inline table with a 40-character hexadecimal
-//! `rev`. Refusals:
+//! Reads the manifests as TOML without invoking Cargo. Each declaration referencing this
+//! repository, wherever it stands, must be written as a one-line inline table with a
+//! 40-character hexadecimal `rev`. Refusals:
 //! - an empty manifest list;
 //! - any manifest declaring zero packages from this repository;
 //! - missing `rev`, `branch`/`tag`-only pins, or `rev` values other than 40 ASCII hex digits;
-//! - unreadable or multi-line declarations, repeated inline-table keys, dotted `git` keys,
-//!   or table headers naming this repository.
+//! - declarations in another layout: over several lines, with a dotted `git` key, or in a
+//!   table of their own;
+//! - a key or a table header that names this repository, and a `git` URL with more after the
+//!   repository's name, such as `#` and a fragment;
+//! - a manifest that names this repository and is not valid TOML.
 //!
 //! What stays in the consumer: choosing which manifests to pass, CLI command naming, and
 //! local/CI wiring. What no test here holds: consumer Cargo lockfile consistency or CI
 //! workflow wiring, which stay in each consumer's own checks.
+
+use toml::{
+    Spanned,
+    de::{DeTable, DeValue},
+};
 
 use std::{
     fmt::{self, Write as _},
@@ -102,203 +110,22 @@ pub struct Unreadable {
     pub line: usize,
     /// What is wrong with it.
     pub problem: String,
-    /// Whether [`check`] passes over it (#268).
-    unchecked: bool,
 }
 
-/// A string value of an inline table.
-struct Text {
-    content: String,
-    /// How many bytes of the line follow its opening quote.
-    left_at_start: usize,
-    /// How many bytes of the line are left from its closing quote on.
-    left_at_end: usize,
-}
-
-/// What one `key = value` line says of the repository.
-enum Line {
-    /// It declares this package, with this `rev`.
-    Pin(String, Text),
-    /// It declares nothing from it itself, and the repository's URL stands in its key, or in
-    /// an inline table or an array, as in a declaration inside another.
-    Elsewhere,
-    /// It declares nothing from it.
-    Other,
-}
-
-/// A recursive reader for the one-line TOML values a dependency declaration uses.
-struct Cursor<'a>(&'a str);
-
-impl Cursor<'_> {
-    fn skip_space(&mut self) {
-        self.0 = self.0.trim_start_matches([' ', '\t']);
-    }
-
-    fn eat(&mut self, expected: char) -> bool {
-        match self.0.strip_prefix(expected) {
-            Some(rest) => {
-                self.0 = rest;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn string(&mut self) -> Result<String, String> {
-        let quote = self.0.chars().next().filter(|c| *c == '"' || *c == '\'');
-        let quote = quote.ok_or("expected a string")?;
-        if self.0.starts_with(&format!("{quote}{quote}{quote}")) {
-            return Err("uses a multi-line string".into());
-        }
-        let mut content = String::new();
-        let mut characters = self.0[1..].char_indices();
-        while let Some((index, character)) = characters.next() {
-            if character == quote {
-                self.0 = &self.0[index + 2..];
-                return Ok(content);
-            }
-            if character == '\\' && quote == '"' {
-                let (_, escaped) = characters.next().ok_or("ends inside a string")?;
-                let digits = match escaped {
-                    'u' => 4,
-                    'U' => 8,
-                    _ => {
-                        content.push(escaped);
-                        continue;
-                    }
-                };
-                let hex: String = characters.by_ref().take(digits).map(|(_, c)| c).collect();
-                let code = u32::from_str_radix(&hex, 16)
-                    .ok()
-                    .filter(|_| hex.len() == digits);
-                content.push(
-                    code.and_then(char::from_u32)
-                        .ok_or("has an invalid escape")?,
-                );
-            } else {
-                content.push(character);
-            }
-        }
-        Err("ends inside a string".into())
-    }
-
-    /// Reads a value, returning its text only when it is a string.
-    fn value(&mut self) -> Result<Option<String>, String> {
-        match self.0.chars().next() {
-            Some('"' | '\'') => self.string().map(Some),
-            Some('[') => {
-                self.eat('[');
-                loop {
-                    self.skip_space();
-                    if self.eat(']') {
-                        return Ok(None);
-                    }
-                    self.value()?;
-                    self.skip_space();
-                    if !self.eat(',') {
-                        self.skip_space();
-                        return if self.eat(']') {
-                            Ok(None)
-                        } else {
-                            Err("ends inside an array".into())
-                        };
-                    }
-                }
-            }
-            Some('{') => self.table().map(|_| None),
-            _ => {
-                let end = self.0.find([',', ']', '}', ' ', '\t', '#']);
-                let end = end.unwrap_or(self.0.len());
-                if end == 0 {
-                    return Err("has a missing value".into());
-                }
-                self.0 = &self.0[end..];
-                Ok(None)
-            }
-        }
-    }
-
-    fn table(&mut self) -> Result<Vec<(String, Option<Text>)>, String> {
-        let mut pairs: Vec<(String, Option<Text>)> = Vec::new();
-        self.eat('{');
-        self.skip_space();
-        if self.eat('}') {
-            return Ok(pairs);
-        }
-        loop {
-            self.skip_space();
-            let key = if self.0.starts_with(['"', '\'']) {
-                self.string()?
-            } else {
-                let end = self.0.find(['=', ' ', '\t']).unwrap_or(self.0.len());
-                let (key, rest) = self.0.split_at(end);
-                self.0 = rest;
-                key.to_owned()
-            };
-            self.skip_space();
-            if key.is_empty() || !self.eat('=') {
-                return Err("ends inside an inline table".into());
-            }
-            self.skip_space();
-            let before = self.0.len();
-            let value = self.value()?.map(|content| Text {
-                content,
-                left_at_start: before - 1,
-                left_at_end: self.0.len() + 1,
-            });
-            if pairs.iter().any(|(existing, _)| *existing == key) {
-                return Err(format!("repeats `{key}`"));
-            }
-            pairs.push((key, value));
-            self.skip_space();
-            if self.eat(',') {
-                self.skip_space();
-                if self.eat('}') {
-                    return Ok(pairs);
-                }
-            } else if self.eat('}') {
-                return Ok(pairs);
-            } else {
-                return Err("ends inside an inline table".into());
-            }
-        }
-    }
-}
-
-/// Whether text spells the repository's URL, in any letter case as Cargo compares GitHub URLs.
-/// The URL of a repository whose name begins with this one's counts too.
+/// Whether text names this repository, in any letter case, as Cargo compares GitHub URLs, and
+/// whatever stands around the name. A repository whose name only begins with this one's is
+/// another.
 fn names_repository(text: &str) -> bool {
-    text.to_ascii_lowercase().contains(REPOSITORY)
-}
-
-/// As [`names_repository`], without the repositories whose names only begin with this one's.
-fn names_only_this_repository(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     text.match_indices(REPOSITORY).any(|(at, url)| {
-        !text[at + url.len()..]
-            .starts_with(|next: char| next.is_ascii_alphanumeric() || matches!(next, '-' | '_'))
+        let after = &text[at + url.len()..];
+        !after
+            .strip_prefix(".git")
+            .unwrap_or(after)
+            .starts_with(|next: char| {
+                next.is_ascii_alphanumeric() || matches!(next, '-' | '_' | '.')
+            })
     })
-}
-
-/// Whether `names` holds for text as it is written, or for a string in it once its escapes
-/// are read, such as a table header's quoted key.
-fn as_written_or_read(line: &str, names: fn(&str) -> bool) -> bool {
-    if names(line) {
-        return true;
-    }
-    let mut rest = line;
-    while let Some(pos) = rest.find(['"', '\'']) {
-        let mut cursor = Cursor(&rest[pos..]);
-        if let Ok(decoded) = cursor.string() {
-            if names(&decoded) {
-                return true;
-            }
-            rest = cursor.0;
-        } else {
-            rest = &rest[pos + 1..];
-        }
-    }
-    false
 }
 
 /// Whether a `git` source is the repository.
@@ -310,141 +137,120 @@ pub(crate) fn is_repository(git: &str) -> bool {
         .ends_with(REPOSITORY)
 }
 
-/// A dotted key's segments without surrounding space or quotes.
-fn key(text: &str) -> String {
-    let segments: Vec<_> = text
-        .split('.')
-        .map(|segment| segment.trim().trim_matches(['"', '\'']))
-        .collect();
-    segments.join(".")
-}
-
 /// Whether a `rev` value is a full 40-character hexadecimal Git commit hash.
 fn is_full_revision(revision: &str) -> bool {
     revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Whether an inline table has the repository as its `git` source.
-fn is_from_repository(pairs: &[(String, Option<Text>)]) -> bool {
-    pairs.iter().any(|(key, value)| {
-        key == "git"
-            && value
-                .as_ref()
-                .is_some_and(|git| is_repository(&git.content))
-    })
+/// What a walk over a manifest's tables has found, each with the byte it stands at.
+struct Reading<'a> {
+    manifest: &'a str,
+    found: Vec<(usize, Result<Declaration, Unreadable>)>,
 }
 
-/// Reads one `key = value` line. A line that spells the repository's URL must be readable: a
-/// one-line inline table, or a plain value that is not a `git` key. Other unreadable lines are
-/// left to Cargo, but any line whose `git` source is the repository is a declaration of it.
-fn declaration(line: &str, spells_repository: bool) -> Result<Line, String> {
-    let unreadable = |problem: &str| {
-        if spells_repository {
-            Err(format!(
-                "{problem}; write the declaration as a one-line inline table"
-            ))
-        } else {
-            Ok(Line::Other)
-        }
-    };
-    let Some((key_text, value)) = line.split_once('=') else {
-        return unreadable("is not a `key = value` line");
-    };
-    let name = key(key_text);
-    let value = value.trim_start();
-    let mut cursor = Cursor(value);
-    let pairs = if cursor.0.starts_with('{') {
-        match cursor.table() {
-            Ok(pairs) => Some(pairs),
-            Err(problem) => return unreadable(&problem),
-        }
-    } else {
-        match cursor.value() {
-            Ok(Some(git)) if (name == "git" || name.ends_with(".git")) && is_repository(&git) => {
-                return Err("declares the repository outside a one-line inline table".into());
+impl Reading<'_> {
+    /// The line a byte of the manifest stands on, counted from 1.
+    fn line(&self, at: usize) -> usize {
+        let before = self.manifest.bytes().take(at);
+        before.filter(|byte| *byte == b'\n').count() + 1
+    }
+
+    fn refuse(&mut self, at: usize, problem: String) {
+        let line = self.line(at);
+        self.found.push((at, Err(Unreadable { line, problem })));
+    }
+
+    /// Reads the table at `name`, whose text is at `span`, and every table inside it.
+    fn table(&mut self, name: &str, span: Range<usize>, table: &DeTable<'_>) {
+        if let Some(git) = table.get("git")
+            && let Some(url) = git.get_ref().as_str()
+            && names_repository(url)
+        {
+            let at = git.span().start;
+            match self.declaration(name, url, at, &self.manifest[span], table.get("rev")) {
+                Ok(pin) => self.found.push((at, Ok(pin))),
+                Err(problem) => self.refuse(at, problem),
             }
-            Ok(_) => None,
-            Err(problem) => return unreadable(&problem),
         }
-    };
-    let read = &line[..line.len() - cursor.0.len()];
-    cursor.skip_space();
-    if !(cursor.0.is_empty() || cursor.0.starts_with('#')) {
-        return unreadable("has text after its value");
+        for (key, value) in table {
+            if names_repository(key.get_ref()) {
+                self.refuse(
+                    key.span().start,
+                    "names the repository in a key or a table header, which this check cannot compare"
+                        .into(),
+                );
+            }
+            self.value(key.get_ref(), value);
+        }
     }
-    let Some(pairs) = pairs.filter(|pairs| is_from_repository(pairs)) else {
-        let searched = if value.starts_with(['{', '[']) {
-            read
-        } else {
-            key_text
+
+    fn value(&mut self, name: &str, value: &Spanned<DeValue<'_>>) {
+        match value.get_ref() {
+            DeValue::Table(table) => self.table(name, value.span(), table),
+            DeValue::Array(values) => values.iter().for_each(|value| self.value(name, value)),
+            _ => {}
+        }
+    }
+
+    /// Reads the table `written`, whose `git` stands at the byte `at` and names the repository.
+    fn declaration(
+        &self,
+        name: &str,
+        git: &str,
+        at: usize,
+        written: &str,
+        rev: Option<&Spanned<DeValue<'_>>>,
+    ) -> Result<Declaration, String> {
+        if !is_repository(git) {
+            return Err(format!(
+                "`{name}` names the repository in `{git}`, which this check cannot compare"
+            ));
+        }
+        if !written.starts_with('{') || written.contains('\n') {
+            return Err("declares the repository outside a one-line inline table".into());
+        }
+        let revision = rev.and_then(|rev| Some((rev.get_ref().as_str()?, rev.span())));
+        let Some((revision, span)) = revision else {
+            return Err(format!("`{name}` names no `rev`; pin the shared revision"));
         };
-        return Ok(
-            if as_written_or_read(searched, names_only_this_repository) {
-                Line::Elsewhere
-            } else {
-                Line::Other
-            },
-        );
-    };
-    match pairs.into_iter().find(|(key, _)| key == "rev") {
-        Some((_, Some(revision))) => Ok(Line::Pin(name, revision)),
-        _ => Err(format!("`{name}` names no `rev`; pin the shared revision")),
+        let written = &self.manifest[span.clone()];
+        let triple = written.starts_with("\"\"\"") || written.starts_with("'''");
+        let quotes = if triple { 3 } else { 1 };
+        Ok(Declaration {
+            line: self.line(at),
+            name: name.to_owned(),
+            revision: revision.to_owned(),
+            revision_at: span.start + quotes..span.end - quotes,
+        })
     }
 }
 
-/// Reads each line of a manifest that declares a package from this repository, in any
-/// spelling of its URL, and reports each that spells the URL and cannot be read as a
-/// declaration. [`check`] and the `move-pin` program both read manifests through this. A
-/// line that starts with `#`, or whose value is a one-line string and whose key is not `git`,
-/// declares nothing.
+/// Reads a manifest as TOML and returns, in the order they stand, each package it declares
+/// from this repository, in any spelling of its URL, and each line that names the repository
+/// and cannot be read as such a declaration. [`check`] and the `move-pin` program both read
+/// manifests through this.
 ///
-/// It differs from [`check`] in two ways. It leaves a `rev` that is no full commit hash to
-/// the caller. It also reports a line that is no declaration itself and holds the URL in its
-/// key, or anywhere in an inline table or an array, such as in a declaration inside it.
-/// [`check`] passes over those (#268).
+/// A declaration is a table with a `git` key, wherever it stands: inside another table or an
+/// array too. The repository's URL in a comment, or in a string that is neither a key nor a
+/// `git` value, declares nothing. A manifest that is not valid TOML is one unreadable line
+/// where it spells the URL, and otherwise declares nothing.
 ///
-/// It reads a manifest line by line, not as TOML, so it misses the few forms that #268 lists.
+/// A `rev` that is no full commit hash is left to the caller: [`check`] refuses it.
 pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
-    let mut found = Vec::new();
-    let mut start = 0;
-    let lines = manifest.split_inclusive('\n').zip(manifest.lines());
-    for (index, (whole, line)) in lines.enumerate() {
-        let trimmed = line.trim_start();
-        let read = if trimmed.starts_with('#') {
-            Ok(Line::Other)
-        } else if !trimmed.starts_with('[') {
-            declaration(line, names_repository(line))
-        } else if as_written_or_read(trimmed, names_repository) {
-            Err("names the repository in a table header, which this check cannot compare".into())
-        } else {
-            Ok(Line::Other)
-        };
-        let unreadable = |problem, unchecked| {
-            Err(Unreadable {
-                line: index + 1,
-                problem,
-                unchecked,
-            })
-        };
-        let line_end = start + line.len();
-        match read {
-            Ok(Line::Pin(name, revision)) => found.push(Ok(Declaration {
-                line: index + 1,
-                name,
-                revision: revision.content,
-                revision_at: line_end - revision.left_at_start..line_end - revision.left_at_end,
-            })),
-            Ok(Line::Elsewhere) => found.push(unreadable(
-                "names the repository in a key, a table or an array; give a declaration a line of its own"
-                    .into(),
-                true,
-            )),
-            Ok(Line::Other) => {}
-            Err(problem) => found.push(unreadable(problem, false)),
-        }
-        start += whole.len();
+    let mut reading = Reading {
+        manifest,
+        found: Vec::new(),
+    };
+    match DeTable::parse(manifest) {
+        Ok(document) => reading.table("", document.span(), document.get_ref()),
+        Err(error) if names_repository(manifest) => reading.refuse(
+            error.span().map_or(0, |span| span.start),
+            format!("is not valid TOML: {}", error.message()),
+        ),
+        Err(_) => {}
     }
-    found
+    reading.found.sort_by_key(|(at, _)| *at);
+    reading.found.into_iter().map(|(_, read)| read).collect()
 }
 
 /// Returns a summary when every declaration across the manifests names one 40-character
@@ -477,7 +283,6 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
                         pin.name, pin.revision
                     ),
                 ),
-                Err(unreadable) if unreadable.unchecked => continue,
                 Err(unreadable) => (unreadable.line, unreadable.problem),
             };
             writeln!(problems, "  {manifest}:{line}: {problem}").unwrap();

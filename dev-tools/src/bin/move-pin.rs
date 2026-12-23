@@ -22,15 +22,18 @@ from github.com/joeloverbeck/unfolded-tabletop, and replaces its rev with the ne
 Then it refreshes each Cargo.lock that Git tracks there, with `cargo metadata`, so the
 consumer's `--locked` checks pass. It prints each file it changed.
 
-It finds a declaration as the shared_pins check does: in any letter case, with or
-without a .git ending or a trailing slash, under any scheme, and in either kind of
-quotes. The URL stays as it is written. A line that is a comment pins nothing, and
-neither does a one-line string that holds the URL, such as a homepage: both are left alone.
+It reads each manifest as TOML and finds a declaration as the shared_pins check does: in
+any letter case, with or without a .git ending or a trailing slash, under any scheme, in
+any kind of quotes, and inside another table or an array. The URL stays as it is written.
+In a comment the URL pins nothing, and neither does it in a string that is not a git value
+or a key, such as a homepage: both are left alone.
 
 It refuses, and changes nothing, when the checkout is not a Git working tree, when the
 revision is not a full 40-character commit hash, when no manifest pins this repository,
-when any other line spells its URL without being a one-line inline table with a rev, or
-when the pins disagree: every manifest must move together. With --align, pins that disagree,
+when a declaration of it is not a one-line inline table with a rev, when a key, a table
+header or a git URL with more after it names this repository, when a manifest that names it
+is not valid TOML, or when the pins disagree: every manifest must move together. With
+--align, pins that disagree,
 such as a manifest left behind when the others last moved, all move to the revision. A
 checkout already at the revision only has its lockfiles refreshed. When a lockfile cannot
 be refreshed, as for a revision not yet pushed to GitHub, every manifest and lockfile is
