@@ -163,7 +163,7 @@ Rebuild an ordinary program before relying on its answer: one left from an earli
 
 Give each copy a target of its own: a worktree, a new clone and a `git archive` alike. Cargo 1.100 tells the copies' files apart by age: a copy whose files are older than the other's build finished without an error and ran the other copy's program. So a clone made after this checkout's last build gets its own answers from this checkout's target, and then this checkout gets the clone's. `scripts/check` refuses a target inside another Git checkout of this repository, through `scripts/check-target`; a plain Cargo command does not. One clone, in a target only it uses, can be switched between builds.
 
-### Probe this repository
+## Probe this repository
 
 Probe `unfolded-tabletop` itself in the one fixed clone, `~/.cache/unfolded-tabletop-probe/clone`, and build into the `target` beside it. The root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`), so a clone at a new path recompiles `wgpu-hal` through `bevy` each time, and building into the main checkout's `target/` invalidates the main checkout's cache.
 
