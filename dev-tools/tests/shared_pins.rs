@@ -93,9 +93,57 @@ fn one_drifting_declaration_in_either_manifest_names_both_revisions() {
         let report = report.unwrap_err();
         assert!(report.contains("name 2 revisions"), "{report}");
         assert!(report.contains(REV_A) && report.contains(REV_B), "{report}");
-        let moved = report.split_once(&format!("  {REV_B}\n")).unwrap().1;
+        let rest = report.split_once(&format!("  {REV_B}\n")).unwrap().1;
+        let (moved, _) = rest.split_once("Move them all").unwrap();
         assert_eq!(moved.lines().count(), 1, "{report}");
         assert!(moved.trim_end().ends_with(&format!(" {name}")), "{report}");
+    }
+}
+
+#[test]
+fn the_report_of_a_split_ends_with_the_command_that_mends_it() {
+    let (root, tools) = sample_manifests(REV_A);
+    let report = check(&[
+        ("Cargo.toml", &drift(&root, "wgpu-hal", REV_A, REV_B)),
+        ("tools/Cargo.toml", &tools),
+    ])
+    .unwrap_err();
+    assert_eq!(
+        report,
+        "The manifests name 2 revisions of github.com/joeloverbeck/unfolded-tabletop; every declaration must name the same one:
+  5e4ca4d3a5d9e50db1b0864123e19d511278a3c0
+    Cargo.toml:2 unfolded-assets
+    Cargo.toml:3 unfolded-random
+    Cargo.toml:5 unfolded-seat-protocol
+    tools/Cargo.toml:2 unfolded-dev-tools
+  9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8
+    Cargo.toml:7 wgpu-hal
+Move them all to one revision with a checkout of unfolded-tabletop:
+  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- --align <game checkout> <full commit hash>
+"
+    );
+}
+
+/// Each case's readable pins disagree as well, so a remedy given to any failure would show.
+#[test]
+fn a_failure_that_is_no_split_names_no_remedy() {
+    let split = format!(
+        "a = {{ git = \"{REPO_URL}\", rev = \"{REV_A}\" }}\n\
+         b = {{ git = \"{REPO_URL}\", rev = \"{REV_B}\" }}"
+    );
+    let heading = "Every declaration of github.com/joeloverbeck/unfolded-tabletop must be a readable 40-character pin:";
+    for (tools, problem) in [
+        (
+            format!("c = {{ git = \"{REPO_URL}\", branch = \"main\" }}"),
+            "  tools/Cargo.toml:1: `c` names no `rev`; pin the shared revision",
+        ),
+        (
+            "c = \"1\"".to_owned(),
+            "  tools/Cargo.toml: declares no package from github.com/joeloverbeck/unfolded-tabletop",
+        ),
+    ] {
+        let report = check(&[("Cargo.toml", &split), ("tools/Cargo.toml", &tools)]).unwrap_err();
+        assert_eq!(report, format!("{heading}\n{problem}\n"));
     }
 }
 

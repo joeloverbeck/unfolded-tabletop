@@ -23,6 +23,13 @@ use std::{
 /// Canonical host and path suffix matched case-insensitively against `git` URLs.
 pub const REPOSITORY: &str = "github.com/joeloverbeck/unfolded-tabletop";
 
+/// What the report of a split ends with. The check knows neither the game's checkout nor
+/// the revision wanted, so both stay placeholders.
+const REMEDY: &str = "\
+Move them all to one revision with a checkout of unfolded-tabletop:
+  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- --align <game checkout> <full commit hash>
+";
+
 /// Command-line arguments for checking a consumer's manifests.
 #[derive(Debug, Clone, clap::Args)]
 pub struct Args {
@@ -319,7 +326,8 @@ fn declaration(line: &str, spells_repository: bool) -> Result<Option<(String, St
 
 /// Returns a summary when every declaration across the manifests names one 40-character
 /// hexadecimal revision, and otherwise a report naming each revision with its declarations,
-/// each unreadable/invalid line, or each manifest that declared no pin.
+/// each unreadable/invalid line, or each manifest that declared no pin. Only the report of
+/// differing revisions ends with a remedy: the `move-pin --align` command.
 ///
 /// Refuses an empty `manifests` slice and any manifest that declares zero packages from
 /// [`REPOSITORY`].
@@ -403,6 +411,7 @@ pub fn check(manifests: &[(&str, &str)]) -> Result<String, String> {
             writeln!(report, "    {} {}", declaration.location, declaration.name).unwrap();
         }
     }
+    report.push_str(REMEDY);
     Err(report)
 }
 
