@@ -45,6 +45,9 @@ Commit your work to the current branch for review. Once the focused checks
 pass, call the Skill tool with "code-review". Reuse earlier review for the parts
 of the final diff it still covers.
 
+The pull request lists each review finding you leave unrepaired, with the reason. When you
+ask the owner before the merge, the question names each one that touches a stop of the brief.
+
 Record planted faults, demonstrations and consumer checks after the review's fixes are
 committed, so that one run of each covers the final head.
 
