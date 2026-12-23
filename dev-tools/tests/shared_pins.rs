@@ -332,7 +332,17 @@ const PASSED_OVER: &[(&str, &str, &str)] = &[
     (
         "a URL with a fragment",
         r##"b = { git = "URL#main", rev = "B" }"##,
-        "  Cargo.toml:2: `b` names the repository in `https://github.com/joeloverbeck/unfolded-tabletop#main`, which this check cannot compare",
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a query",
+        r#"b = { git = "URL?x=1", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "in an array",
+        r#"b = [{ git = "URL", rev = "B" }]"#,
+        "    Cargo.toml:2 b",
     ),
 ];
 
@@ -421,7 +431,10 @@ fn text_that_declares_nothing_from_the_repository_is_left_alone() {
         ),
         (
             "repositories whose names begin with this one's",
-            format!("b = {{ git = \"{REPO_URL}-extras\" }}\nc = {{ git = \"{REPO_URL}.extras\" }}"),
+            format!(
+                "b = {{ git = \"{REPO_URL}-extras\" }}\nc = {{ git = \"{REPO_URL}.extras\" }}\n\
+                 d = {{ git = \"{REPO_URL}/extras\" }}"
+            ),
         ),
         (
             "a key that names a longer repository",

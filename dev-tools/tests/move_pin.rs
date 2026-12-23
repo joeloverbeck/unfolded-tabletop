@@ -163,7 +163,7 @@ fn pins_that_disagree_move_together_with_align() {
 
 /// Each spelling of a pin that `shared_pins` accepts, with `REV` where its revision stands.
 /// The last four have another line that names the repository, or one like it, and pins nothing.
-const SPELLINGS: [(&str, &str); 16] = [
+const SPELLINGS: [(&str, &str); 18] = [
     (
         "as the README has it",
         r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }"#,
@@ -209,6 +209,14 @@ const SPELLINGS: [(&str, &str); 16] = [
         r#"p = "1"
 [target]
 "cfg(unix)" = { dependencies = { p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV", optional = true } } }"#,
+    ),
+    (
+        "in an array",
+        r#"p = [{ git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }]"#,
+    ),
+    (
+        "a fragment",
+        r##"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop#main", rev = "REV" }"##,
     ),
     (
         "triple quotes",
@@ -341,18 +349,15 @@ fn a_line_that_names_the_repository_without_pinning_it_stops_every_move() {
             "  tools/Cargo.toml:2: declares the repository outside a one-line inline table\n  \
              tools/Cargo.toml:5: names the repository in a key or a table header, which this check cannot compare\n",
         ),
-        // The pin on the first line could move, and the list on the fourth declares nothing.
+        // The pin on the first line could move.
         (
             "dependencies = { p = { git = \"https://github.com/joeloverbeck/unfolded-tabletop\", rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\" } }\n\
              patch = { crates-io = { q = { path = \"q\" }, wgpu-hal = { git = 'https://github.com/joeloverbeck/unfolded-tabletop.git' } } } # one\n\
              x = { p.git = \"https://github.com/joeloverbeck/unfolded\\u002dtabletop\", p.rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\" }\n\
-             y = [\"https://github.com/joeloverbeck/unfolded-tabletop\"]\n\
-             replace.\"https://github.com/joeloverbeck/unfolded-tabletop\".q = { path = \"q\" }\n\
-             z = { git = \"https://github.com/joeloverbeck/unfolded-tabletop#main\", rev = \"9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8\" }\n",
+             replace.\"https://github.com/joeloverbeck/unfolded-tabletop\".q = { path = \"q\" }\n",
             "  tools/Cargo.toml:2: `wgpu-hal` names no `rev`; pin the shared revision\n  \
              tools/Cargo.toml:3: declares the repository outside a one-line inline table\n  \
-             tools/Cargo.toml:5: names the repository in a key or a table header, which this check cannot compare\n  \
-             tools/Cargo.toml:6: `z` names the repository in `https://github.com/joeloverbeck/unfolded-tabletop#main`, which this check cannot compare\n",
+             tools/Cargo.toml:4: names the repository in a key or a table header, which this check cannot compare\n",
         ),
     ] {
         let directory = checkout(
@@ -373,6 +378,23 @@ fn a_line_that_names_the_repository_without_pinning_it_stops_every_move() {
         assert_eq!(read(&directory, "Cargo.toml"), root(OLD));
         assert_eq!(read(&directory, "tools/Cargo.toml"), tools);
     }
+}
+
+/// The inner `rev` is shorter than the new one, so the outer one no longer stands where it did.
+#[test]
+fn a_pin_inside_another_pin_moves_with_it() {
+    let nested = |outer: &str, inner: &str| {
+        format!(
+            "[package.metadata]\n\
+             p = {{ git = \"https://github.com/joeloverbeck/unfolded-tabletop\", q = {{ git = \"https://github.com/joeloverbeck/unfolded-tabletop\", rev = \"{inner}\" }}, rev = \"{outer}\" }}\n"
+        )
+    };
+    let directory = checkout(&[("Cargo.toml", &nested(OLD, "9ab6f1e"))], &[]);
+
+    let run = run_with(directory.path(), NEW, &["--align"]);
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(read(&directory, "Cargo.toml"), nested(NEW, NEW));
 }
 
 /// `shared_pins` reports the first of these. Moving it is what mends it.

@@ -10,9 +10,13 @@
 //! - missing `rev`, `branch`/`tag`-only pins, or `rev` values other than 40 ASCII hex digits;
 //! - declarations in another layout: over several lines, with a dotted `git` key, or in a
 //!   table of their own;
-//! - a key or a table header that names this repository, and a `git` URL with more after the
-//!   repository's name, such as `#` and a fragment;
-//! - a manifest that names this repository and is not valid TOML.
+//! - a key or a table header that names this repository;
+//! - a manifest that spells this repository's URL and is not valid TOML.
+//!
+//! A URL is this repository's in any letter case, under any scheme, with or without a `.git`
+//! ending or a trailing slash, and with any query or fragment after it. The check compares it
+//! as text, so it passes over the rarer spellings that Cargo takes for the same URL, such as
+//! one with a port (`https://github.com:443/…`) or a `.` segment.
 //!
 //! What stays in the consumer: choosing which manifests to pass, CLI command naming, and
 //! local/CI wiring. What no test here holds: consumer Cargo lockfile consistency or CI
@@ -103,7 +107,8 @@ pub struct Declaration {
     pub revision_at: Range<usize>,
 }
 
-/// A line that names this repository but cannot be read as a [`Declaration`].
+/// A line that names this repository but cannot be read as a [`Declaration`], or where a
+/// manifest that names it stops being TOML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
     /// The line, counted from 1.
@@ -112,24 +117,9 @@ pub struct Unreadable {
     pub problem: String,
 }
 
-/// Whether text names this repository, in any letter case, as Cargo compares GitHub URLs, and
-/// whatever stands around the name. A repository whose name only begins with this one's is
-/// another.
-fn names_repository(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    text.match_indices(REPOSITORY).any(|(at, url)| {
-        let after = &text[at + url.len()..];
-        !after
-            .strip_prefix(".git")
-            .unwrap_or(after)
-            .starts_with(|next: char| {
-                next.is_ascii_alphanumeric() || matches!(next, '-' | '_' | '.')
-            })
-    })
-}
-
-/// Whether a `git` source is the repository.
+/// Whether a `git` source is the repository, whatever query or fragment follows its URL.
 pub(crate) fn is_repository(git: &str) -> bool {
+    let git = git.split(['?', '#']).next().unwrap_or(git);
     let git = git.to_ascii_lowercase();
     let git = git.trim_end_matches('/');
     git.strip_suffix(".git")
@@ -163,17 +153,16 @@ impl Reading<'_> {
     /// Reads the table at `name`, whose text is at `span`, and every table inside it.
     fn table(&mut self, name: &str, span: Range<usize>, table: &DeTable<'_>) {
         if let Some(git) = table.get("git")
-            && let Some(url) = git.get_ref().as_str()
-            && names_repository(url)
+            && git.get_ref().as_str().is_some_and(is_repository)
         {
             let at = git.span().start;
-            match self.declaration(name, url, at, &self.manifest[span], table.get("rev")) {
+            match self.declaration(name, at, &self.manifest[span], table.get("rev")) {
                 Ok(pin) => self.found.push((at, Ok(pin))),
                 Err(problem) => self.refuse(at, problem),
             }
         }
         for (key, value) in table {
-            if names_repository(key.get_ref()) {
+            if is_repository(key.get_ref()) {
                 self.refuse(
                     key.span().start,
                     "names the repository in a key or a table header, which this check cannot compare"
@@ -192,20 +181,14 @@ impl Reading<'_> {
         }
     }
 
-    /// Reads the table `written`, whose `git` stands at the byte `at` and names the repository.
+    /// Reads the table `written`, whose `git` stands at the byte `at` and is the repository.
     fn declaration(
         &self,
         name: &str,
-        git: &str,
         at: usize,
         written: &str,
         rev: Option<&Spanned<DeValue<'_>>>,
     ) -> Result<Declaration, String> {
-        if !is_repository(git) {
-            return Err(format!(
-                "`{name}` names the repository in `{git}`, which this check cannot compare"
-            ));
-        }
         if !written.starts_with('{') || written.contains('\n') {
             return Err("declares the repository outside a one-line inline table".into());
         }
@@ -213,8 +196,8 @@ impl Reading<'_> {
         let Some((revision, span)) = revision else {
             return Err(format!("`{name}` names no `rev`; pin the shared revision"));
         };
-        let written = &self.manifest[span.clone()];
-        let triple = written.starts_with("\"\"\"") || written.starts_with("'''");
+        let value = &self.manifest[span.clone()];
+        let triple = value.starts_with("\"\"\"") || value.starts_with("'''");
         let quotes = if triple { 3 } else { 1 };
         Ok(Declaration {
             line: self.line(at),
@@ -225,15 +208,17 @@ impl Reading<'_> {
     }
 }
 
-/// Reads a manifest as TOML and returns, in the order they stand, each package it declares
-/// from this repository, in any spelling of its URL, and each line that names the repository
-/// and cannot be read as such a declaration. [`check`] and the `move-pin` program both read
-/// manifests through this.
+/// Reads a manifest as TOML and returns each package it declares from this repository, and
+/// each place that names the repository and cannot be read as such a declaration, in the
+/// order in which their `git` values and keys stand. [`check`] and the `move-pin` program
+/// both read manifests through this.
 ///
-/// A declaration is a table with a `git` key, wherever it stands: inside another table or an
-/// array too. The repository's URL in a comment, or in a string that is neither a key nor a
-/// `git` value, declares nothing. A manifest that is not valid TOML is one unreadable line
-/// where it spells the URL, and otherwise declares nothing.
+/// A declaration is a table whose `git` is this repository, wherever it stands: inside
+/// another table, another declaration or an array too. A key that names the repository is
+/// returned once, where it first stands, however many table headers repeat it. The URL in a
+/// comment, or in a string that is neither a key nor a `git` value, declares nothing. A
+/// manifest that is not valid TOML is one unreadable line if it spells the URL, and otherwise
+/// declares nothing.
 ///
 /// A `rev` that is no full commit hash is left to the caller: [`check`] refuses it.
 pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
@@ -243,7 +228,7 @@ pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
     };
     match DeTable::parse(manifest) {
         Ok(document) => reading.table("", document.span(), document.get_ref()),
-        Err(error) if names_repository(manifest) => reading.refuse(
+        Err(error) if manifest.to_ascii_lowercase().contains(REPOSITORY) => reading.refuse(
             error.span().map_or(0, |span| span.start),
             format!("is not valid TOML: {}", error.message()),
         ),
