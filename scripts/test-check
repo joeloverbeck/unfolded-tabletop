@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Regression cases for scripts/check and its --docs mode (#255), in a throwaway
+# repository. The text steps run this file, so a stand-in takes their place there, and
+# another takes Cargo's: each writes down that it ran. Nothing is compiled.
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "${scratch:?}"' EXIT
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES=$scratch
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid
+
+template=$scratch/template
+repo=$scratch/repo
+ran=$scratch/ran
+out=$scratch/out
+mkdir -p "$template/scripts" "$template/src" "$scratch/bin"
+cp -- "$script_dir/check" "$template/scripts/check"
+cat >"$template/scripts/check-text" <<EOF
+#!/usr/bin/env bash
+echo text >>'$ran'
+[[ ! -e '$scratch/text-fails' ]]
+EOF
+# scripts/check reads the packages and their dependencies from `cargo tree`.
+cat >"$scratch/bin/cargo" <<EOF
+#!/usr/bin/env bash
+echo "cargo \$1" >>'$ran'
+[[ \$1 != tree ]] || echo 'unfolded-random v0.0.0'
+EOF
+chmod +x "$template/scripts/check-text" "$scratch/bin/cargo"
+export PATH=$scratch/bin:$PATH
+echo 'pub fn one() {}' >"$template/src/lib.rs"
+for name in committed staged unstaged deleted; do echo "# $name" >"$template/$name.md"; done
+echo ignored.log >"$template/.gitignore"
+git -C "$template" init -q -b main
+git -C "$template" add .
+git -C "$template" commit -qm base
+base=$(git -C "$template" rev-parse HEAD)
+git -C "$template" update-ref refs/remotes/origin/main "$base"
+
+failures=0
+# Start a case from an unchanged copy of the repository, with nothing run yet.
+begin() {
+  label=$1
+  rm -rf -- "${repo:?}" "$scratch/text-fails"
+  cp -R -- "$template" "$repo"
+  : >"$ran"
+  cd -- "$repo"
+}
+# expect STATUS STEPS TEXT... [-- ARGUMENT...]: run the case's check with the arguments.
+# STEPS is what ran, `none`, `text` or `all`, and each TEXT stands in the output.
+expect() {
+  local status=$1 steps=$2 got=0 did=none text
+  shift 2
+  local -a texts=()
+  while (($#)) && [[ $1 != -- ]]; do
+    texts+=("$1")
+    shift
+  done
+  (($#)) && shift
+  bash scripts/check "$@" >"$out" 2>&1 || got=$?
+  if grep -q '^cargo ' "$ran"; then
+    did=all
+  elif [[ -s $ran ]]; then
+    did=text
+  fi
+  local -a wrong=()
+  [[ $got == "$status" ]] || wrong+=("exit $got, wanted $status")
+  [[ $did == "$steps" ]] || wrong+=("ran $did, wanted $steps")
+  for text in "${texts[@]}"; do
+    grep -qF -- "$text" "$out" || wrong+=("no \"$text\"")
+  done
+  # Only a run of every step may print a full pass's line.
+  if [[ $steps != all ]] && grep -q '^check: passed on' "$out"; then
+    wrong+=("a full pass's line")
+  fi
+  if ((${#wrong[@]})); then
+    printf 'FAILED %s: %s\n' "$label" "$(printf '%s; ' "${wrong[@]}")" >&2
+    sed 's/^/  | /' "$out" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+begin "Markdown alone, changed in every way"
+echo more >>committed.md
+git commit -qam change
+echo more >>staged.md
+git add staged.md
+echo more >>unstaged.md
+rm deleted.md
+echo '# new' >untracked.md
+echo noise >ignored.log
+expect 0 text "passed on $(git rev-parse HEAD) (4 uncommitted)" "$base" "Clippy" "hosted check" -- --docs
+
+refusal="these changed files are not Markdown"
+begin "another file committed"
+echo '// more' >>src/lib.rs
+git commit -qam change
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file committed, then put back without a commit"
+echo '// more' >>src/lib.rs
+git commit -qam change
+git checkout -q "$base" -- src/lib.rs
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file staged, then put back without staging that"
+echo '// more' >>src/lib.rs
+git add src/lib.rs
+git show "$base:src/lib.rs" >src/lib.rs
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file changed and not staged"
+echo '// more' >>src/lib.rs
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file untracked"
+echo 'pub fn two() {}' >'src/a new one.rs'
+expect 1 none "$refusal" "src/a new one.rs" -- --docs
+
+begin "another file deleted"
+rm src/lib.rs
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "another file renamed to end in .md"
+git mv src/lib.rs src/lib.md
+git commit -qm rename
+expect 1 none "$refusal" "src/lib.rs" -- --docs
+
+begin "a Markdown file renamed to end otherwise"
+git mv committed.md committed.txt
+expect 1 none "$refusal" "committed.txt" -- --docs
+
+begin "another file in a folder named as Markdown is"
+mkdir folder.md
+echo 'pub fn two() {}' >folder.md/two.rs
+git add folder.md
+git commit -qm folder
+expect 1 none "$refusal" "folder.md/two.rs" -- --docs
+
+begin "Markdown on a branch that origin/main has moved past"
+echo '// more' >>src/lib.rs
+git commit -qam 'on main'
+git update-ref refs/remotes/origin/main HEAD
+git reset -q --hard "$base"
+echo more >>committed.md
+expect 0 text "$base" -- --docs
+
+begin "no origin/main"
+git update-ref -d refs/remotes/origin/main
+expect 1 none "cannot find where this branch left origin/main" -- --docs
+
+begin "a text step that fails"
+: >"$scratch/text-fails"
+expect 1 text -- --docs
+
+usage="usage: scripts/check [--docs]"
+begin "an unknown argument"
+expect 2 none "$usage" -- --doc
+begin "an argument after --docs"
+expect 2 none "$usage" -- --docs notes.md
+begin "an empty argument"
+expect 2 none "$usage" -- ''
+
+begin "no argument"
+echo '// more' >>src/lib.rs
+expect 0 all "check: passed on $base (1 uncommitted)"
+[[ $(head -n 1 "$ran") == text ]] || {
+  echo "FAILED $label: a step that compiles ran before the text steps" >&2
+  failures=$((failures + 1))
+}
+begin "no argument and a text step that fails"
+: >"$scratch/text-fails"
+expect 1 text
+
+if ((failures)); then
+  echo "test-check: $failures failed" >&2
+  exit 1
+fi
+echo "test-check: passed"

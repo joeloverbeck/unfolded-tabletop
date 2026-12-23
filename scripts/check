@@ -1,262 +1,71 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  cat <<'EOF'
+usage: scripts/check [--docs]
+
+Run this repository's checks.
+
+  --docs  For a change to Markdown alone: run only the steps before the first that
+          compiles (scripts/check-text), which need no build slot. It refuses when any
+          other file differs from the commit where the branch left origin/main, committed
+          or not. The pull request's hosted check still has to run the other steps.
+EOF
+}
+
+# The arguments' count tells no argument from an empty one.
+case $#:${1-} in
+  0:) docs=false ;;
+  1:--docs) docs=true ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 head=$(git rev-parse HEAD)
-# A target shared with another copy can run that copy's programs (#240's retro).
-scripts/check-target
-scripts/test-check-target
-# Builds are bounded by `.cargo/config.toml`, which every Cargo command here reads.
-cargo fmt --all -- --check
-# Every file under scripts/ is a Bash script; lint them all before running checks.
-command -v shellcheck >/dev/null || {
-  echo "error: install shellcheck (see docs/testing.md)" >&2
-  exit 1
+
+# Say that the named mode passed, unless HEAD moved while it ran.
+passed() {
+  local end_head uncommitted
+  end_head=$(git rev-parse HEAD)
+  if [[ $end_head != "$head" ]]; then
+    printf 'error: HEAD moved during scripts/check (%s -> %s)\n' "$head" "$end_head" >&2
+    exit 1
+  fi
+  uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
+  printf '%s: passed on %s (%s uncommitted)\n' "$1" "$head" "$uncommitted"
 }
-unset SHELLCHECK_OPTS
-git ls-files -z --deduplicate --cached --others --exclude-standard -- scripts | xargs -0 -r shellcheck --norc -x -S style --
-# Local Markdown links and heading anchors resolve (#174).
-scripts/check-docs
-# Offline source-link citation checker regressions (#224).
-scripts/test-check-source-links
-# Check the architecture report commands with local fixtures, without a browser.
-python3 .claude/skills/improve-codebase-architecture/scripts/test-report.py -v
-# Check the retro skill's transcript survey with made-up transcripts.
-python3 .claude/skills/retro/scripts/test-session-report.py -v
-# The seat protocol's statuses are spelled once, in `unfolded-seat-protocol` (#34).
-# Code elsewhere names them through its `Status`; a response field such as
-# `"settled":` or `["pressed"]` is no status. Tests keep the spelling as the wire's
-# oracle, so they are not searched.
-statuses='ready|observed|activated|pointed|scrolled|pressed|settled|unsettled|captured|refused|missed|skipped|bye|exited'
-if grep -rnP --include='*.rs' "(?<![\[\w])\"($statuses)\"(?!\s*:)" src seat-client/src; then
-  echo "error: a seat status is spelled as a string literal; use unfolded_seat_protocol::Status" >&2
-  exit 1
+
+if "$docs"; then
+  base=$(git merge-base HEAD refs/remotes/origin/main) || {
+    echo "error: cannot find where this branch left origin/main; fetch it, or run scripts/check" >&2
+    exit 1
+  }
+  # The commit, the index and the working tree can each hold a change that the others do not.
+  # Without rename detection, a renamed file is listed under both its names.
+  others=$(
+    {
+      git diff --name-only --no-renames "$base" HEAD -- ':(exclude)*.md' &&
+        git diff --name-only --no-renames --cached "$base" -- ':(exclude)*.md' &&
+        git diff --name-only --no-renames "$base" -- ':(exclude)*.md' &&
+        git ls-files --others --exclude-standard -- ':(exclude)*.md'
+    } | sort -u
+  )
+  if [[ -n $others ]]; then
+    printf 'error: these changed files are not Markdown, so --docs does not cover them; run scripts/check\n%s\n' "$others" >&2
+    exit 1
+  fi
+  scripts/check-text
+  passed 'check --docs'
+  printf 'check --docs: compared with %s, where the branch left origin/main\n' "$base"
+  echo "check --docs: left out Clippy, the packages' dependency checks, rustdoc and the tests. The pull request's hosted check still has to run them."
+  exit
 fi
-# A deprecated item waits only for its removal issue (#68), so its note names it.
-# The vendored patch keeps upstream's own deprecations.
-# shellcheck disable=SC2016
-undated=$(git ls-files -z -- '*.rs' ':!:vendor' | xargs -0 perl -0777 -ne '
-  while (/#\[deprecated\b(?:\s*\((.*?)\))?\s*\]/sg) {
-    next if ($1 // "") =~ /removed in #\d+/;
-    print "$ARGV:", 1 + (substr($_, 0, $-[0]) =~ tr/\n//), "\n";
-  }')
-if [[ -n "$undated" ]]; then
-  printf '%s\n' "$undated" >&2
-  echo "error: a #[deprecated] note must say \"removed in #N\", naming its removal issue" >&2
-  exit 1
-fi
-# Any example documenting a standalone `[dependencies]` TOML snippet must list every
-# external crate the example imports, so copying it into a consumer crate builds as written.
-# shellcheck disable=SC2016
-example_drift=$(git ls-files -z -- '*/examples/*.rs' 'examples/*.rs' | xargs -0 -r perl -0777 -ne '
-  next unless m{//!\s*```toml\s*\n((?://!.*\n)+?)//!\s*```}s;
-  my $toml = $1;
-  $toml =~ s{^//!\s?}{}mg;
-  next unless $toml =~ /^\[dependencies\]/m;
-  my %declared;
-  while ($toml =~ /^([A-Za-z0-9_-]+)\s*=/mg) {
-    (my $crate = $1) =~ tr/-/_/;
-    $declared{$crate} = 1;
-  }
-  my $code = $_;
-  $code =~ s{^//.*$}{}mg;
-  $code =~ s{"(?:\\.|[^"\\])*"}{""}gs;
-  my %builtin = map { $_ => 1 } qw(std core alloc self super crate);
-  my %local = %builtin;
-  while ($code =~ /\bmod\s+([a-z][a-z0-9_]*)\b/g) {
-    $local{$1} = 1;
-  }
-  my %missing;
-  while ($code =~ /\buse\s+(?:::)?([a-z][a-z0-9_]*)\s*::([^;]+);/gs) {
-    my ($root, $rest) = ($1, $2);
-    $missing{$root} = 1 unless $local{$root} || $declared{$root};
-    while ($rest =~ /\b([a-z][a-z0-9_]*)\b/g) {
-      $local{$1} = 1;
-    }
-  }
-  while ($code =~ /(?<![A-Za-z0-9_:])([a-z][a-z0-9_]*)::[A-Za-z_][A-Za-z0-9_]*/g) {
-    $missing{$1} = 1 unless $local{$1} || $declared{$1};
-  }
-  for my $crate (sort keys %missing) {
-    print "$ARGV: imports `$crate` not listed in its documented [dependencies] snippet\n";
-  }
-')
-if [[ -n "$example_drift" ]]; then
-  printf '%s\n' "$example_drift" >&2
-  exit 1
-fi
-# Every self-repository 40-hex commit SHA cited in README.md, CHANGELOG.md, or docs/
-# (URLs into this repo and provenance origins attributed to this repository) must
-# resolve to a real commit. Requires full Git history (non-shallow clone).
-if [[ $(git rev-parse --is-shallow-repository) == true ]]; then
-  echo "error: scripts/check requires full Git history (non-shallow clone) to verify documented commit SHAs" >&2
-  exit 1
-fi
-# shellcheck disable=SC2016
-bad_self_shas=$(perl -e '
-  use strict;
-  use warnings;
-  my @files;
-  {
-    open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-      "--", "README.md", "CHANGELOG.md", "docs/*.md", "docs/**/*.md", ":!:docs/principles"
-      or die "git ls-files failed: $!\n";
-    local $/ = "\0";
-    @files = <$gfh>;
-    chomp @files;
-    close $gfh or die "git ls-files exited with status $?\n";
-  }
 
-  my %checked;
-  for my $file (@files) {
-    next unless -f $file;
-    open my $fh, "<", $file or die "cannot open $file: $!\n";
-    my $lineno = 0;
-    while (my $line = <$fh>) {
-      $lineno++;
-      my @shas;
-      while ($line =~ m{https://github\.com/joeloverbeck/unfolded-tabletop/(?:blob|commit|tree)/([0-9a-f]{40})\b}gi) {
-        push @shas, $1;
-      }
-      if ($file eq "docs/provenance.md") {
-        while ($line =~ /\bfrom\s+(?:`?unfolded-tabletop`?|this\s+repository)(?:(?:(?:\x27|\xe2\x80\x99)s)?(?:\s+[^|;,\n]*?)?)?\s+at\s+`?([0-9a-f]{40})\b`?/gi) {
-          push @shas, $1;
-        }
-      }
-      for my $sha (@shas) {
-        if (!exists $checked{$sha}) {
-          open my $saved_err, ">&", \*STDERR or die "cannot dup stderr: $!\n";
-          open STDERR, ">", "/dev/null" or die "cannot redirect stderr: $!\n";
-          my $rc = system("git", "cat-file", "-e", "$sha^{commit}");
-          open STDERR, ">&", $saved_err or die "cannot restore stderr: $!\n";
-          close $saved_err;
-          $checked{$sha} = ($rc == 0 ? 1 : 0);
-        }
-        if (!$checked{$sha}) {
-          print "$file:$lineno: commit $sha does not exist in this repository\n";
-        }
-      }
-    }
-    close $fh or die "cannot close $file: $!\n";
-  }
-')
-if [[ -n "$bad_self_shas" ]]; then
-  printf '%s\n' "$bad_self_shas" >&2
-  exit 1
-fi
-# Every integration test under tests/ directly calling UnixListener::bind, a literal host
-# Command::new("..."), ptrace, or "/proc must name that test target in backticks under the
-# matching bullet of docs/testing.md ("What the host needs"), and every shell test script
-# under scripts/test-* must be named in backticks under that section.
-# shellcheck disable=SC2016
-host_req_drift=$(perl -e '
-  use strict;
-  use warnings;
-  open my $tfh, "<", "docs/testing.md" or die "cannot open docs/testing.md: $!\n";
-  my @bullets;
-  my $in_section = 0;
-  my $cur = "";
-  while (my $line = <$tfh>) {
-    if ($line =~ /^##\s+What the host needs\b/) {
-      $in_section = 1;
-      next;
-    }
-    last if $in_section && $line =~ /^##\s+/;
-    next unless $in_section;
-    if ($line =~ /^- /) {
-      push @bullets, $cur if length $cur;
-      $cur = $line;
-    } elsif (length $cur && $line =~ /^\s+\S/) {
-      $cur .= $line;
-    } elsif (length $cur) {
-      push @bullets, $cur;
-      $cur = "";
-    }
-  }
-  push @bullets, $cur if length $cur;
-  close $tfh or die "cannot close docs/testing.md: $!\n";
-
-  my @entries;
-  for my $b (@bullets) {
-    my ($heading) = $b =~ /^- \*\*(.+?)\*\*/;
-    push @entries, [$heading // "", $b];
-  }
-
-  sub disclosed {
-    my ($needle, $target) = @_;
-    my $quoted = "`$target`";
-    for my $e (@entries) {
-      return 1 if index($e->[0], $needle) >= 0 && index($e->[1], $quoted) >= 0;
-    }
-    return 0;
-  }
-
-  open my $gfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-    "--", "tests/*.rs", "tests/**/*.rs", "*/tests/*.rs", "*/tests/**/*.rs", ":!:vendor"
-    or die "git ls-files failed: $!\n";
-  local $/ = "\0";
-  my @files = <$gfh>;
-  close $gfh or die "git ls-files exited with status $?\n";
-
-  my %seen;
-  for my $file (@files) {
-    chomp $file;
-    next unless -f $file;
-    open my $fh, "<", $file or die "cannot open $file: $!\n";
-    local $/;
-    my $code = <$fh>;
-    close $fh or die "cannot close $file: $!\n";
-    # Strip line and block comments while preserving string and char literals.
-    $code =~ s{(b?r(#*)"(?:.*?)"\2|"(?:\\.|[^"\\])*"|\x27(?:\\.|[^\x27\\])\x27)|/\*.*?\*/|//[^\n]*}{defined $1 ? $1 : " "}gse;
-
-    my $target = $file;
-    if ($target =~ m{^((?:[^/]+/)?tests/[^/]+)/}) {
-      $target = $1;
-    }
-
-    my @reqs;
-    push @reqs, ["Unix-domain sockets", "UnixListener::bind"] if $code =~ /\bUnixListener::bind\b/;
-    push @reqs, ["ptrace", "ptrace"] if $code =~ /\bptrace\s*\(/;
-    push @reqs, ["`/proc`", "/proc"] if $code =~ m{"/proc\b};
-    while ($code =~ /\bCommand::new\s*\(\s*"([^"]+)"\s*,?\s*\)/g) {
-      push @reqs, ["`$1`", "Command::new(\"$1\")"];
-    }
-    for my $r (@reqs) {
-      my ($needle, $label) = @$r;
-      my $key = "$target\t$label";
-      next if $seen{$key}++;
-      if (!disclosed($needle, $target)) {
-        print "$target: uses $label but is not listed under $needle in docs/testing.md\n";
-      }
-    }
-  }
-
-  open my $sfh, "-|", "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-    "--", "scripts/test-*"
-    or die "git ls-files failed: $!\n";
-  local $/ = "\0";
-  my @script_tests = <$sfh>;
-  close $sfh or die "git ls-files exited with status $?\n";
-  for my $script (@script_tests) {
-    chomp $script;
-    next unless -f $script;
-    my $quoted = "`$script`";
-    my $found = 0;
-    for my $e (@entries) {
-      if (index($e->[1], $quoted) >= 0) {
-        $found = 1;
-        last;
-      }
-    }
-    if (!$found) {
-      print "$script: shell test script is not listed under \"What the host needs\" in docs/testing.md\n";
-    }
-  }
-')
-if [[ -n "$host_req_drift" ]]; then
-  printf '%s\n' "$host_req_drift" >&2
-  exit 1
-fi
+scripts/check-text
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings
@@ -295,10 +104,4 @@ cargo test --locked -q -p unfolded-tabletop --features seat
 # regression tests with its own lockfile, as vendor/wgpu-hal/ARKHAM_PATCH.md records.
 cargo test --locked -q --manifest-path vendor/wgpu-hal/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
   --lib --no-default-features --features vulkan vulkan::upload_memory::tests
-end_head=$(git rev-parse HEAD)
-if [[ $end_head != "$head" ]]; then
-  printf 'error: HEAD moved during scripts/check (%s -> %s)\n' "$head" "$end_head" >&2
-  exit 1
-fi
-uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
-printf 'check: passed on %s (%s uncommitted)\n' "$head" "$uncommitted"
+passed check
