@@ -49,9 +49,10 @@ size of each task-private Cargo target with `du -sh -- "$CARGO_TARGET_DIR"`
 from its worktree. Follow [verification worktree and target
 retention](../../../docs/agents/consumers.md#verification-worktrees-and-targets).
 Once adopting consumers merge, update `docs/provenance.md` and `docs/governance.md`
-in the retro (`CODING_STANDARDS.md`, "Accurate claims"). In `docs/governance.md`, the
-mechanism's row and each waiver or extension it names say what is in force now. The
-dated adoption note goes in `docs/governance-history.md`.
+in the retro (`CODING_STANDARDS.md`, "Accurate claims"). In `docs/governance.md`,
+add the adopting game's boundary to the mechanism's row and take out of the row each
+boundary that the adoption ended, so that the row and each waiver or extension it names
+say what is in force now. The dated adoption note goes in `docs/governance-history.md`.
 
 Before the shared issue closes, open an issue in the tracker of each consumer whose
 adoption is deferred, saying what it owes and what it waits for, and link it from the
