@@ -167,7 +167,7 @@ Give each copy a target of its own: a worktree, a new clone and a `git archive` 
 
 Probe `unfolded-tabletop` itself in the one fixed clone, `~/.cache/unfolded-tabletop-probe/clone`, and build into the `target` beside it. The root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`), so a clone at a new path recompiles `wgpu-hal` through `bevy` each time, and building into the main checkout's `target/` invalidates the main checkout's cache.
 
-Write the whole probe as one script, `probe.sh` here, that starts by making or resetting the clone:
+Write the whole probe as one script outside the checkout, `probe.sh` here, that starts by making or resetting the clone:
 
 ```bash
 set -euo pipefail
@@ -188,10 +188,10 @@ Run it from the checkout that holds the revision, under the clone's lock, so tha
 
 ```bash
 mkdir -p ~/.cache/unfolded-tabletop-probe
-flock -o ~/.cache/unfolded-tabletop-probe/lock bash probe.sh HEAD
+flock -o ~/.cache/unfolded-tabletop-probe/lock bash /absolute/path/to/probe.sh HEAD
 ```
 
-`--discard-changes` takes out the fault that the last probe planted, and `-o` frees the lock although a program that the probe started still runs.
+`--discard-changes` takes out the fault that the last probe planted, and `-o` frees the lock although a program that the probe started still runs. Put a heavy build behind `scripts/build-slot --` inside the script, so that every probe takes the lock before the slot.
 
 ## What the host needs
 

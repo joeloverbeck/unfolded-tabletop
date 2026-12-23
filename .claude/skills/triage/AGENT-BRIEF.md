@@ -27,7 +27,7 @@ Describe **what** the system should do, not **how** to implement it. The agent w
 
 ### Complete acceptance criteria
 
-The agent needs to know when it's done. Every agent brief must have concrete, testable acceptance criteria. Each criterion should be independently verifiable on the implementing agent's own host, naming the observation that proves it. Check each criterion against `CODING_STANDARDS.md`: one the reviewer would flag as a violation is a contradiction to settle before posting. Run a criterion's search on the current code first: one that must find nothing once the work is done has to find every place the work removes, and a phrase wrapped over two lines escapes it. When a criterion repeats a probe you ran at triage, put its patch or script in the brief, with the commit it applies to.
+The agent needs to know when it's done. Every agent brief must have concrete, testable acceptance criteria. Each criterion should be independently verifiable on the implementing agent's own host, naming the observation that proves it. Check each criterion against `CODING_STANDARDS.md`: one the reviewer would flag as a violation is a contradiction to settle before posting. Run a criterion's search on the current code first: one that must find nothing once the work is done has to find every place the work removes, and a phrase wrapped over two lines escapes it. When a criterion repeats a probe you ran at triage, put its patch or script in the brief, with the commit it applies to: at that commit its file paths and line numbers stay right.
 
 - **Good:** "Running `gh issue list --label needs-triage` returns issues that have been through initial classification"
 - **Bad:** "Triage should work correctly"

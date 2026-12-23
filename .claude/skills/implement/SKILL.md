@@ -15,7 +15,7 @@ batch includes long rules such as `EVID-*` or `AGENT-*`).
 If `rule` is unavailable, follow [the constitution reader setup](../../../docs/testing.md#constitution-reader).
 A list of rule IDs in a ticket is not a reading. The work record names the IDs you read.
 
-Note the start time from `date` before the first substantive step. The appetite is measured from it. When the ticket names an appetite, the work record states the start time beside it.
+Note the start time from `date` before the first substantive step. The ticket's appetite is measured from it, and the work record states it.
 
 When the work spans repositories or affects a consumer (consumer changes, compatibility checks, pin moves, or adoption PRs), read [`CONSUMERS.md`](CONSUMERS.md).
 
