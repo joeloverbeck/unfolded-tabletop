@@ -157,6 +157,8 @@ Replace the body with the operation under investigation. The example prints the 
 
 Rebuild an ordinary program before relying on its answer: one left from an earlier revision answers for that revision.
 
+To compare revisions, give each copy a `CARGO_TARGET_DIR` of its own, or switch one clone between builds. When two copies shared a target and the second's files were older than the first build, Cargo 1.100 finished the second build without an error and left the first copy's program in place. This happened with `git archive` copies, whose files carry their commit's date, and with clones made before the first build.
+
 For repeated disposable probes of **this** repository (`unfolded-tabletop`), its root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`). Cloning into a new `mktemp -d` path on every probe changes that resolved path and recompiles `wgpu-hal` through `bevy` each time; sharing the main checkout's `target/` also invalidates the main checkout's cache. Instead, reuse one fixed probe clone path (fetching from the source checkout with `git fetch --quiet`, then resetting with `git switch --quiet --detach "$revision"` and `git clean -fdx` between probes) and set `CARGO_TARGET_DIR` to a dedicated probe target directory outside the main checkout's `target/`.
 
 ## What the host needs

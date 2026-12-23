@@ -5,8 +5,10 @@ Each call counts once, by its ID. A transcript also holds copies of earlier mess
 of them without a time, before or after the original; the record with a time is used.
 
 The time of a call runs from its record to its result's, with any wait for a permission or
-a queue in it. A call sent to the background ends at once. An image in a result counts no
-characters, so the results that hold one are counted apart.
+a queue in it. Calls sent together can run one after another, so a slow call also shows its
+time after the end of the last call that was open when it began. A call sent to the
+background ends at once. An image in a result counts no characters, so the results that hold
+one are counted apart.
 """
 
 import argparse
@@ -30,16 +32,28 @@ class Result(NamedTuple):
     at: str | None
 
 
+def seconds_between(start, end):
+    if not start or not end:
+        return 0.0
+    start, end = (datetime.datetime.fromisoformat(at.replace("Z", "+00:00"))
+                  for at in (start, end))
+    return (end - start).total_seconds()
+
+
 class Answered(NamedTuple):
     call: Call
     result: Result
 
     def seconds(self):
+        return seconds_between(self.call.at, self.result.at)
+
+    def queued_behind(self, others):
+        """The last to end of the calls open when this one began, if it ended before this one."""
         if not self.call.at or not self.result.at:
-            return 0.0
-        start, end = (datetime.datetime.fromisoformat(part.at.replace("Z", "+00:00"))
-                      for part in self)
-        return (end - start).total_seconds()
+            return None
+        ahead = [o for o in others if o is not self and o.call.at and o.result.at
+                 and o.call.at < self.call.at < o.result.at <= self.result.at]
+        return max(ahead, key=lambda o: o.result.at, default=None)
 
     def refused(self):
         return self.result.failed and "hook error:" in self.result.text[:80]
@@ -120,7 +134,10 @@ def main():
         print(f"  {len(a.result.text):8}  {a.call.tool:6}  {a.call.purpose}")
     print("\nslowest calls, in seconds")
     for a in sorted(answered, key=lambda a: -a.seconds())[: args.top]:
-        print(f"  {a.seconds():8.1f}  {a.call.tool:6}  {a.call.purpose}")
+        ahead = a.queued_behind(answered)
+        after = (f" | {seconds_between(ahead.result.at, a.result.at):.1f} after the end of: "
+                 f"{ahead.call.purpose}") if ahead else ""
+        print(f"  {a.seconds():8.1f}  {a.call.tool:6}  {a.call.purpose}{after}")
     failures = [a for a in answered if a.result.failed]
     print(f"\nerrors: {len(failures)}, of which a hook refused {sum(a.refused() for a in failures)}")
     for a in failures:
