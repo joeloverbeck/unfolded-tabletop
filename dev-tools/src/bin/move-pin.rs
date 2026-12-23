@@ -11,28 +11,32 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
+use unfolded_dev_tools::shared_pins::{Declaration, REPOSITORY, declarations};
 
 /// What `--help` prints above the options.
 const ABOUT: &str = "\
 Move a consumer's pin of unfolded-tabletop to another revision.
 
-It reads every Cargo.toml that Git tracks in the checkout, finds each line naming
-https://github.com/joeloverbeck/unfolded-tabletop, and replaces that line's rev with
-the new one. Then it refreshes each Cargo.lock that Git tracks there, with
-`cargo metadata`, so the consumer's `--locked` checks pass. It prints each file it
-changed.
+It reads every Cargo.toml that Git tracks in the checkout, finds each package declared
+from github.com/joeloverbeck/unfolded-tabletop, and replaces its rev with the new one.
+Then it refreshes each Cargo.lock that Git tracks there, with `cargo metadata`, so the
+consumer's `--locked` checks pass. It prints each file it changed.
+
+It finds a declaration as the shared_pins check does: in any letter case, with or
+without a .git ending or a trailing slash, under any scheme, and in either kind of
+quotes. The URL stays as it is written. A line that is a comment pins nothing, and
+neither does a one-line string that holds the URL, such as a homepage: both are left alone.
 
 It refuses, and changes nothing, when the checkout is not a Git working tree, when the
 revision is not a full 40-character commit hash, when no manifest pins this repository,
-when a line names it without a rev on the same line, or when the pins disagree: every
-manifest must move together. With --align, pins that disagree, such as a manifest left
-behind when the others last moved, all move to the revision. A checkout already at the
-revision only has its lockfiles refreshed. When a lockfile cannot be refreshed, as for
-a revision not yet pushed to GitHub, every manifest and lockfile is put back as it was.
+when any other line spells its URL without being a one-line inline table with a rev, or
+when the pins disagree: every manifest must move together. With --align, pins that disagree,
+such as a manifest left behind when the others last moved, all move to the revision. A
+checkout already at the revision only has its lockfiles refreshed. When a lockfile cannot
+be refreshed, as for a revision not yet pushed to GitHub, every manifest and lockfile is
+put back as it was.
 
 Exit status: 0 when the pins and lockfiles are at the revision, 1 otherwise.";
-
-const REPOSITORY: &str = "https://github.com/joeloverbeck/unfolded-tabletop";
 
 #[derive(Parser)]
 #[command(
@@ -61,12 +65,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// One manifest's pins: where each sits and what it pins now.
+/// One manifest and its pins, in the order they stand in `text`.
 struct Manifest {
     path: PathBuf,
     text: String,
-    /// Byte range of each pinned revision in `text`, with its line number.
-    pins: Vec<(std::ops::Range<usize>, usize)>,
+    pins: Vec<Declaration>,
 }
 
 fn move_pin(checkout: &Path, revision: &str, align: bool) -> Result<()> {
@@ -74,26 +77,44 @@ fn move_pin(checkout: &Path, revision: &str, align: bool) -> Result<()> {
         bail!("{revision:?} is not a full 40-character commit hash");
     }
     let mut manifests = Vec::new();
+    let mut problems = Vec::new();
     for path in tracked(checkout, "Cargo.toml")? {
         let text = std::fs::read_to_string(checkout.join(&path))
             .with_context(|| format!("cannot read {}", path.display()))?;
-        let pins = pins(&path, &text)?;
+        let mut pins = Vec::new();
+        for read in declarations(&text) {
+            match read {
+                Ok(pin) => pins.push(pin),
+                Err(unreadable) => problems.push(format!(
+                    "  {}:{}: {}",
+                    path.display(),
+                    unreadable.line,
+                    unreadable.problem
+                )),
+            }
+        }
         if !pins.is_empty() {
             manifests.push(Manifest { path, text, pins });
         }
     }
-    let mut current: Vec<(String, String)> = Vec::new();
+    if !problems.is_empty() {
+        bail!(
+            "cannot move every line that names {REPOSITORY}, so nothing moved:\n{}",
+            problems.join("\n")
+        );
+    }
+    let mut current: Vec<(String, &str)> = Vec::new();
     for manifest in &manifests {
-        for (range, line) in &manifest.pins {
+        for pin in &manifest.pins {
             current.push((
-                format!("{}:{line}", manifest.path.display()),
-                manifest.text[range.clone()].to_owned(),
+                format!("{}:{}", manifest.path.display(), pin.line),
+                &pin.revision,
             ));
         }
     }
     let Some((_, old)) = current.first() else {
         bail!(
-            "no Cargo.toml that Git tracks in {} pins {REPOSITORY}",
+            "no Cargo.toml that Git tracks in {} pins https://{REPOSITORY}",
             checkout.display()
         );
     };
@@ -110,18 +131,18 @@ fn move_pin(checkout: &Path, revision: &str, align: bool) -> Result<()> {
     }
     // What the run prints once every file is at the revision; a failure prints none of it.
     let mut report = Vec::new();
-    if current.iter().all(|(_, rev)| rev == revision) {
+    if current.iter().all(|(_, rev)| *rev == revision) {
         report.push(format!("already pinned at {revision}"));
     } else {
         for manifest in &manifests {
             let mut text = manifest.text.clone();
             let mut was: Vec<&str> = Vec::new();
-            for (range, _) in manifest.pins.iter().rev() {
-                let rev = &manifest.text[range.clone()];
+            for pin in manifest.pins.iter().rev() {
+                let rev = pin.revision.as_str();
                 if !was.contains(&rev) {
                     was.insert(0, rev);
                 }
-                text.replace_range(range.clone(), revision);
+                text.replace_range(pin.revision_at.clone(), revision);
             }
             std::fs::write(checkout.join(&manifest.path), text)
                 .with_context(|| format!("cannot write {}", manifest.path.display()))?;
@@ -199,50 +220,4 @@ fn tracked(checkout: &Path, name: &str) -> Result<Vec<PathBuf>> {
         .filter(|path| !path.is_empty())
         .map(|path| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
         .collect())
-}
-
-/// The pinned revision on each line that names this repository.
-fn pins(path: &Path, text: &str) -> Result<Vec<(std::ops::Range<usize>, usize)>> {
-    let mut pins = Vec::new();
-    let mut start = 0;
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        if line.contains(&format!("\"{REPOSITORY}\"")) {
-            let Some(range) = revision_in(line) else {
-                bail!(
-                    "{}:{} names {REPOSITORY} without a rev on the same line",
-                    path.display(),
-                    index + 1
-                );
-            };
-            pins.push((start + range.start..start + range.end, index + 1));
-        }
-        start += line.len();
-    }
-    Ok(pins)
-}
-
-/// The byte range of the quoted value of `rev` in one line, written `rev = "<hash>"`
-/// with any spacing around `=`.
-fn revision_in(line: &str) -> Option<std::ops::Range<usize>> {
-    let mut from = 0;
-    while let Some(found) = line[from..].find("rev") {
-        let key = from + found;
-        from = key + 3;
-        let before = line[..key].chars().next_back();
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
-            continue;
-        }
-        let rest = line[from..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(value) = rest.strip_prefix('"') else {
-            continue;
-        };
-        let begin = line.len() - value.len();
-        let end = begin + value.find('"')?;
-        return Some(begin..end);
-    }
-    None
 }
