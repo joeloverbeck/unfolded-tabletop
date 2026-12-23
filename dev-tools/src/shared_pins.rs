@@ -16,7 +16,8 @@
 //! A URL is this repository's in any letter case, under any scheme, with or without a `.git`
 //! ending or a trailing slash, and with any query or fragment after it. The check compares it
 //! as text, so it passes over the rarer spellings that Cargo takes for the same URL, such as
-//! one with a port (`https://github.com:443/…`) or with a `.` segment before the name.
+//! one with a port (`https://github.com:443/…`), a `..` segment, a percent escape, or a `.`
+//! segment before the name.
 //!
 //! What stays in the consumer: choosing which manifests to pass, CLI command naming, and
 //! local/CI wiring. What no test here holds: consumer Cargo lockfile consistency or CI
@@ -117,9 +118,10 @@ pub struct Unreadable {
     pub problem: String,
 }
 
-/// Whether a `git` source is the repository: nothing after the repository's name leads
-/// elsewhere. The end of the URL is read as a URL parser reads it. Tabs and line ends count
-/// for nothing, white space at the end is cut off, and an empty or `.` segment adds no path.
+/// Whether a `git` source is the repository. Tabs, line ends and white space at the end of
+/// the URL count for nothing, as they do to Cargo. After the repository's name may follow a
+/// `.git` ending, empty and `.` segments, a query and a fragment. A path that leads back to
+/// the name, such as `/x/..`, is not followed.
 pub(crate) fn is_repository(git: &str) -> bool {
     let git = git.to_ascii_lowercase().replace(['\t', '\n', '\r'], "");
     let git = git.trim_end_matches(|end: char| end <= ' ');
@@ -133,7 +135,7 @@ pub(crate) fn is_repository(git: &str) -> bool {
 }
 
 /// Whether the text of a manifest that is not valid TOML spells the repository's URL, and not
-/// only that of a repository whose name begins with this one's.
+/// only one whose name goes on with a letter, a digit, `-` or `_`.
 fn spells_repository(manifest: &str) -> bool {
     let manifest = manifest.to_ascii_lowercase();
     manifest.split(REPOSITORY).skip(1).any(|after| {

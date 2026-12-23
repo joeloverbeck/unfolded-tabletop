@@ -25,7 +25,8 @@ consumer's `--locked` checks pass. It prints each file it changed.
 It reads each manifest as TOML and finds a declaration as the shared_pins check does: in
 any letter case, with or without a .git ending or a trailing slash, under any scheme, in
 any kind of quotes, and inside another table or an array. It does not know a rarer spelling
-such as one with a port, and leaves that pin where it is. The URL stays as it is written.
+such as one with a port or a .. segment, and leaves that pin where it is, saying nothing.
+The URL stays as it is written.
 In a comment the URL pins nothing, and neither does it in a string that is not a git value
 or a key, such as a homepage: both are left alone.
 
