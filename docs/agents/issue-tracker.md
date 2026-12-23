@@ -21,7 +21,7 @@ retrying.
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with the comment command above, then run `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 - **Check PR base**: before opening or merging a pull request, run `scripts/check-pr-base` to verify `HEAD` contains live `origin/main` so local `scripts/check` runs against the same base as hosted CI.
-- **Merge a pull request** (Jon's standing choice, 2026-12-22): once review and the checks have passed, merge this repository's pull request without asking: `gh pr merge <n> --merge --match-head-commit <sha>`. The choice is Jon's acceptance given ahead, for work Jon selected, so first match the commits to that work (`PUB-1`). The issue stays open until Jon accepts the result. A game's pull request follows that game's own rule.
+- **Merge a pull request** (Jon's standing choice, 2026-12-22): once review and the checks have passed, merge this repository's pull request without asking: `gh pr merge <n> --merge --match-head-commit <sha>`. If a stop named in the brief was reached, ask first (Jon, 2026-12-23). The choice is Jon's acceptance given ahead, for work Jon selected, so first match the commits to that work (`PUB-1`). The issue stays open until Jon accepts the result. A game's pull request follows that game's own rule.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
