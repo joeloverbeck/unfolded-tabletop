@@ -163,7 +163,7 @@ fn pins_that_disagree_move_together_with_align() {
 
 /// Each spelling of a pin that `shared_pins` accepts, with `REV` where its revision stands.
 /// The last four have another line that names the repository, or one like it, and pins nothing.
-const SPELLINGS: [(&str, &str); 18] = [
+const SPELLINGS: [(&str, &str); 19] = [
     (
         "as the README has it",
         r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }"#,
@@ -213,6 +213,10 @@ const SPELLINGS: [(&str, &str); 18] = [
     (
         "in an array",
         r#"p = [{ git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "REV" }]"#,
+    ),
+    (
+        "a space after the URL",
+        r#"p = { git = "https://github.com/joeloverbeck/unfolded-tabletop ", rev = "REV" }"#,
     ),
     (
         "a fragment",
@@ -492,7 +496,9 @@ fn every_refusal_changes_nothing() {
 
 #[test]
 fn a_tracked_manifest_that_is_not_toml_stops_a_move_only_when_it_names_the_repository() {
-    let broken = "[dependencies]\nother = = \"1\"\n";
+    let broken = "[dependencies]\n\
+                  p = { git = \"https://github.com/joeloverbeck/unfolded-tabletop-extras\" }\n\
+                  other = = \"1\"\n";
     let directory = checkout(
         &[("Cargo.toml", &root(OLD)), ("fixture/Cargo.toml", broken)],
         &[],
@@ -513,7 +519,7 @@ fn a_tracked_manifest_that_is_not_toml_stops_a_move_only_when_it_names_the_repos
     assert!(
         refused
             .stderr
-            .contains("\n  fixture/Cargo.toml:3: is not valid TOML: "),
+            .contains("\n  fixture/Cargo.toml:4: is not valid TOML: "),
         "{}",
         refused.stderr
     );

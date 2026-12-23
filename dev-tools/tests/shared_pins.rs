@@ -254,6 +254,10 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
             format!("[patch.\"{REPO_URL}\"]\nunfolded-assets = {{ path = \"x\" }}"),
         ),
         (
+            "patch header with a dot segment",
+            format!("[patch.\"{REPO_URL}/.\"]\nunfolded-assets = {{ path = \"x\" }}"),
+        ),
+        (
             "escaped patch header",
             "[patch.\"https://github.com/joeloverbeck/unfolded\\u002Dtabletop\"]\nunfolded-assets = { path = \"x\" }".to_owned(),
         ),
@@ -282,8 +286,8 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
     );
 }
 
-/// Forms that a reading line by line passes over. Cargo reads each but the one whose key it
-/// refuses. `A` and `B` stand for two revisions and `URL` for the repository's. Each
+/// Forms that a reading line by line passes over. Cargo reads each as a dependency or a
+/// patch, but for two: it refuses the key that holds `=`, and a dependency in an array. `A` and `B` stand for two revisions and `URL` for the repository's. Each
 /// follows a pin at `A` on the manifest's first line.
 const PASSED_OVER: &[(&str, &str, &str)] = &[
     (
@@ -337,6 +341,16 @@ const PASSED_OVER: &[(&str, &str, &str)] = &[
     (
         "a URL with a query",
         r#"b = { git = "URL?x=1", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a space after it",
+        r#"b = { git = "URL ", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a dot segment after it",
+        r#"b = { git = "URL/.", rev = "B" }"#,
         "    Cargo.toml:2 b",
     ),
     (

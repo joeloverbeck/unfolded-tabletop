@@ -16,7 +16,7 @@
 //! A URL is this repository's in any letter case, under any scheme, with or without a `.git`
 //! ending or a trailing slash, and with any query or fragment after it. The check compares it
 //! as text, so it passes over the rarer spellings that Cargo takes for the same URL, such as
-//! one with a port (`https://github.com:443/…`) or a `.` segment.
+//! one with a port (`https://github.com:443/…`) or with a `.` segment before the name.
 //!
 //! What stays in the consumer: choosing which manifests to pass, CLI command naming, and
 //! local/CI wiring. What no test here holds: consumer Cargo lockfile consistency or CI
@@ -108,7 +108,7 @@ pub struct Declaration {
 }
 
 /// A line that names this repository but cannot be read as a [`Declaration`], or where a
-/// manifest that names it stops being TOML.
+/// manifest that spells its URL stops being TOML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
     /// The line, counted from 1.
@@ -117,14 +117,29 @@ pub struct Unreadable {
     pub problem: String,
 }
 
-/// Whether a `git` source is the repository, whatever query or fragment follows its URL.
+/// Whether a character continues a repository's name. A dot does too, before another of these.
+fn continues_name(next: char) -> bool {
+    next.is_ascii_alphanumeric() || matches!(next, '-' | '_')
+}
+
+/// Whether a `git` source is the repository. It is unless what follows the repository's name
+/// holds more of a name or a path: a `.git` ending, a query, a fragment and stray slashes,
+/// dots or white space do not make it another.
 pub(crate) fn is_repository(git: &str) -> bool {
-    let git = git.split(['?', '#']).next().unwrap_or(git);
     let git = git.to_ascii_lowercase();
-    let git = git.trim_end_matches('/');
-    git.strip_suffix(".git")
-        .unwrap_or(git)
-        .ends_with(REPOSITORY)
+    let Some((_, after)) = git.rsplit_once(REPOSITORY) else {
+        return false;
+    };
+    let after = after.strip_prefix(".git").unwrap_or(after);
+    let path = after.split(['?', '#']).next().unwrap_or(after);
+    !path.contains(continues_name)
+}
+
+/// Whether the text of a manifest that is not valid TOML spells the repository's URL.
+fn spells_repository(manifest: &str) -> bool {
+    let manifest = manifest.to_ascii_lowercase();
+    let mut after = manifest.split(REPOSITORY).skip(1);
+    after.any(|after| !after.starts_with(continues_name))
 }
 
 /// Whether a `rev` value is a full 40-character hexadecimal Git commit hash.
@@ -228,7 +243,7 @@ pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
     };
     match DeTable::parse(manifest) {
         Ok(document) => reading.table("", document.span(), document.get_ref()),
-        Err(error) if manifest.to_ascii_lowercase().contains(REPOSITORY) => reading.refuse(
+        Err(error) if spells_repository(manifest) => reading.refuse(
             error.span().map_or(0, |span| span.start),
             format!("is not valid TOML: {}", error.message()),
         ),
