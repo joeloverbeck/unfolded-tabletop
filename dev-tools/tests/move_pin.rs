@@ -161,6 +161,39 @@ fn pins_that_disagree_move_together_with_align() {
     assert_eq!(read(&directory, "tools/Cargo.toml"), tools(NEW));
 }
 
+/// `shared_pins` holds this command as text, so only this test notices when the package, the
+/// binary or an option in it no longer exists.
+#[test]
+fn the_command_in_the_report_of_a_split_brings_its_pins_together() {
+    let (split_root, split_tools) = (root(OLD), tools(NEW));
+    let manifests = [
+        ("Cargo.toml", split_root.as_str()),
+        ("tools/Cargo.toml", split_tools.as_str()),
+    ];
+    let report = unfolded_dev_tools::shared_pins::check(&manifests).unwrap_err();
+    let binary = Path::new(env!("CARGO_BIN_EXE_move-pin")).file_name();
+    let command = format!(
+        " -p {} --bin {} -- ",
+        env!("CARGO_PKG_NAME"),
+        binary.unwrap().to_str().unwrap()
+    );
+    let (_, arguments) = report.split_once(&command).expect(&report);
+    let options = arguments
+        .strip_suffix(" <game checkout> <full commit hash>\n")
+        .expect(&report);
+    let directory = checkout(&manifests, &[]);
+
+    let run = run_with(
+        directory.path(),
+        NEW,
+        &options.split(' ').collect::<Vec<_>>(),
+    );
+
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(read(&directory, "Cargo.toml"), root(NEW));
+    assert_eq!(read(&directory, "tools/Cargo.toml"), tools(NEW));
+}
+
 #[test]
 fn every_refusal_changes_nothing() {
     let split = "[dependencies]\n\
