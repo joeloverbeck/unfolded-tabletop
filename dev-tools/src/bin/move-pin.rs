@@ -22,19 +22,23 @@ from github.com/joeloverbeck/unfolded-tabletop, and replaces its rev with the ne
 Then it refreshes each Cargo.lock that Git tracks there, with `cargo metadata`, so the
 consumer's `--locked` checks pass. It prints each file it changed.
 
-It finds a declaration as the shared_pins check does: in any letter case, with or
-without a .git ending or a trailing slash, under any scheme, and in either kind of
-quotes. The URL stays as it is written. A line that is a comment pins nothing, and
-neither does a one-line string that holds the URL, such as a homepage: both are left alone.
+It reads each manifest as TOML and finds a declaration as the shared_pins check does: in
+any letter case, with or without a .git ending or a trailing slash, under any scheme, in
+any kind of quotes, and inside another table or an array. It does not know a rarer spelling
+such as one with a port or a .. segment, and leaves that pin where it is, saying nothing.
+The URL stays as it is written.
+In a comment the URL pins nothing, and neither does it in a string that is not a git value
+or a key, such as a homepage: both are left alone.
 
 It refuses, and changes nothing, when the checkout is not a Git working tree, when the
 revision is not a full 40-character commit hash, when no manifest pins this repository,
-when any other line spells its URL without being a one-line inline table with a rev, or
-when the pins disagree: every manifest must move together. With --align, pins that disagree,
-such as a manifest left behind when the others last moved, all move to the revision. A
-checkout already at the revision only has its lockfiles refreshed. When a lockfile cannot
-be refreshed, as for a revision not yet pushed to GitHub, every manifest and lockfile is
-put back as it was.
+when a declaration of it is not a one-line inline table with a rev, when a key or a table
+header names it, when a manifest that spells its URL is not valid TOML, or when the pins
+disagree: every manifest must move together. With --align, pins that disagree, such as a
+manifest left behind when the others last moved, all move to the revision. A checkout
+already at the revision only has its lockfiles refreshed. When a lockfile cannot be
+refreshed, as for a revision not yet pushed to GitHub, every manifest and lockfile is put
+back as it was.
 
 Exit status: 0 when the pins and lockfiles are at the revision, 1 otherwise.";
 
@@ -65,7 +69,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// One manifest and its pins, in the order they stand in `text`.
+/// One manifest and its pins, in the order their revisions stand in `text`: a pin inside
+/// another one can stand before the other's `rev`.
 struct Manifest {
     path: PathBuf,
     text: String,
@@ -94,6 +99,7 @@ fn move_pin(checkout: &Path, revision: &str, align: bool) -> Result<()> {
             }
         }
         if !pins.is_empty() {
+            pins.sort_by_key(|pin| pin.revision_at.start);
             manifests.push(Manifest { path, text, pins });
         }
     }

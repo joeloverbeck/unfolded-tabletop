@@ -1,4 +1,6 @@
-use unfolded_dev_tools::shared_pins::{Args, Failure, REPOSITORY, check, check_files, run};
+use unfolded_dev_tools::shared_pins::{
+    Args, Failure, REPOSITORY, check, check_files, declarations, run,
+};
 
 const REPO_URL: &str = "https://github.com/joeloverbeck/unfolded-tabletop";
 const REV_A: &str = "5e4ca4d3a5d9e50db1b0864123e19d511278a3c0";
@@ -252,6 +254,10 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
             format!("[patch.\"{REPO_URL}\"]\nunfolded-assets = {{ path = \"x\" }}"),
         ),
         (
+            "patch header with a dot segment",
+            format!("[patch.\"{REPO_URL}/.\"]\nunfolded-assets = {{ path = \"x\" }}"),
+        ),
+        (
             "escaped patch header",
             "[patch.\"https://github.com/joeloverbeck/unfolded\\u002Dtabletop\"]\nunfolded-assets = { path = \"x\" }".to_owned(),
         ),
@@ -278,6 +284,111 @@ fn declarations_the_check_cannot_read_are_refused_not_skipped() {
         report.contains("tools/Cargo.toml: declares no package"),
         "{report}"
     );
+}
+
+/// Forms that a reading line by line passes over. Cargo reads each as a dependency or a
+/// patch, but for two: it refuses the key that holds `=`, and a dependency in an array. `A` and `B` stand for two revisions and `URL` for the repository's. Each
+/// follows a pin at `A` on the manifest's first line.
+const PASSED_OVER: &[(&str, &str, &str)] = &[
+    (
+        "inside another inline table",
+        r#"dependencies = { b = { git = "URL", rev = "B" } }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "dotted keys inside an inline table",
+        r#"dependencies = { b.git = "URL", b.rev = "B" }"#,
+        "  Cargo.toml:2: declares the repository outside a one-line inline table",
+    ),
+    (
+        "an escape in the URL, over two lines",
+        r#"b = { git = "https://github.com/joeloverbeck/unfolded\u002dtabletop", rev = "B", features = [
+] }"#,
+        "  Cargo.toml:2: declares the repository outside a one-line inline table",
+    ),
+    (
+        "the URL in a key",
+        r#"patch."URL".b = { path = "b" }"#,
+        "  Cargo.toml:2: names the repository in a key or a table header, which this check cannot compare",
+    ),
+    (
+        "after a multi-line string that ends on a line starting with #",
+        r##"b = { note = """
+# """, git = "URL", rev = "B" }"##,
+        "  Cargo.toml:3: declares the repository outside a one-line inline table",
+    ),
+    (
+        "a key that holds = and then #",
+        r##""b=c#" = { git = "URL", rev = "B" }"##,
+        "    Cargo.toml:2 b=c#",
+    ),
+    (
+        "an escape in a triple-quoted URL",
+        r#"b = { git = """https://github.com/joeloverbeck/unfolded\u002dtabletop""", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL split over two lines",
+        r#"b = { rev = "B", git = """https://github.com/joeloverbeck/\
+  unfolded-tabletop""" }"#,
+        "  Cargo.toml:2: declares the repository outside a one-line inline table",
+    ),
+    (
+        "a URL with a fragment",
+        r##"b = { git = "URL#main", rev = "B" }"##,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a query",
+        r#"b = { git = "URL?x=1", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a space after it",
+        r#"b = { git = "URL ", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a tab in it",
+        r#"b = { git = "URL\t.git", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "a URL with a dot segment after it",
+        r#"b = { git = "URL/.", rev = "B" }"#,
+        "    Cargo.toml:2 b",
+    ),
+    (
+        "in an array",
+        r#"b = [{ git = "URL", rev = "B" }]"#,
+        "    Cargo.toml:2 b",
+    ),
+];
+
+#[test]
+fn a_pin_in_any_form_is_compared_or_refused_by_line() {
+    let mut wrong = Vec::new();
+    for (form, lines, expected) in PASSED_OVER {
+        let manifest = format!("a = {{ git = \"URL\", rev = \"A\" }}\n{lines}\n")
+            .replace("\"A\"", &format!("\"{REV_A}\""))
+            .replace("\"B\"", &format!("\"{REV_B}\""))
+            .replace("URL", REPO_URL);
+        let expected = if expected.starts_with("    ") {
+            format!(
+                "The manifests name 2 revisions of {REPOSITORY}; every declaration must name the same one:\n  \
+                 {REV_A}\n    Cargo.toml:1 a\n  {REV_B}\n{expected}\nMove them all"
+            )
+        } else {
+            format!(
+                "Every declaration of {REPOSITORY} must be a readable 40-character pin:\n{expected}\n"
+            )
+        };
+        let result = check(&[("Cargo.toml", &manifest)]);
+        if !matches!(&result, Err(report) if report.starts_with(&expected)) {
+            wrong.push(format!("{form}: {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -327,6 +438,49 @@ fn other_values_and_spellings_are_read_as_toml() {
         summary.ends_with("(Cargo.toml: 3, tools/Cargo.toml: 1)"),
         "{summary}"
     );
+}
+
+#[test]
+fn text_that_declares_nothing_from_the_repository_is_left_alone() {
+    for (case, text) in [
+        ("a list of links", format!("links = [\"{REPO_URL}\"]")),
+        (
+            "a multi-line description",
+            format!("description = \"\"\"\nsee\n{REPO_URL}\n\"\"\""),
+        ),
+        (
+            "repositories whose names begin with this one's",
+            format!(
+                "b = {{ git = \"{REPO_URL}-extras\" }}\nc = {{ git = \"{REPO_URL}.extras\" }}\n\
+                 d = {{ git = \"{REPO_URL}/extras\" }}"
+            ),
+        ),
+        (
+            "a key that names a longer repository",
+            format!("patch.\"{REPO_URL}-extras\".b = {{ path = \"b\" }}"),
+        ),
+    ] {
+        let manifest = format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_A}\" }}\n{text}\n");
+        assert_eq!(
+            check(&[("Cargo.toml", &manifest)]),
+            Ok(format!(
+                "All 1 declarations of {REPOSITORY} name {REV_A} (Cargo.toml: 1)"
+            )),
+            "{case}"
+        );
+    }
+}
+
+/// Cargo cannot read such a manifest either.
+#[test]
+fn a_manifest_that_is_not_toml_is_refused_by_line_when_it_names_the_repository() {
+    let pinned = format!("a = {{ git = \"{REPO_URL}\", rev = \"{REV_A}\" }}\n");
+    let report = check(&[("Cargo.toml", &format!("{pinned}b = = 1\n"))]).unwrap_err();
+    assert!(
+        report.contains("\n  Cargo.toml:2: is not valid TOML: "),
+        "{report}"
+    );
+    assert_eq!(declarations("b = = 1\n"), []);
 }
 
 #[test]
