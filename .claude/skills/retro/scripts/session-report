@@ -4,11 +4,12 @@
 Each call counts once, by its ID. A transcript also holds copies of earlier messages, most
 of them without a time, before or after the original; the record with a time is used.
 
-The time of a call runs from its record to its result's, with any wait for a permission or
-a queue in it. Calls sent together can run one after another, so a slow call also shows its
-time after the end of the last call that was open when it began. A call sent to the
-background ends at once. An image in a result counts no characters, so the results that hold
-one are counted apart.
+The time of a call runs from its record to its result's, with any wait in it: for a
+permission, for a queue, or for the rest of the message that sent it. Calls sent together
+can run one after another or side by side, and the transcript does not say which. So where
+calls were already open when a slow call began and ended no later than it, the report adds
+its time after the last of those ends. A call sent to the background ends at once. An image
+in a result counts no characters, so the results that hold one are counted apart.
 """
 
 import argparse
@@ -47,13 +48,13 @@ class Answered(NamedTuple):
     def seconds(self):
         return seconds_between(self.call.at, self.result.at)
 
-    def queued_behind(self, others):
-        """The last to end of the calls open when this one began, if it ended before this one."""
+    def earlier_overlap(self, others):
+        """Of the calls open when this one began, the last that ended no later than this one."""
         if not self.call.at or not self.result.at:
             return None
-        ahead = [o for o in others if o is not self and o.call.at and o.result.at
-                 and o.call.at < self.call.at < o.result.at <= self.result.at]
-        return max(ahead, key=lambda o: o.result.at, default=None)
+        earlier = [o for o in others if o is not self and o.call.at and o.result.at
+                   and o.call.at < self.call.at < o.result.at <= self.result.at]
+        return max(earlier, key=lambda o: o.result.at, default=None)
 
     def refused(self):
         return self.result.failed and "hook error:" in self.result.text[:80]
@@ -134,9 +135,9 @@ def main():
         print(f"  {len(a.result.text):8}  {a.call.tool:6}  {a.call.purpose}")
     print("\nslowest calls, in seconds")
     for a in sorted(answered, key=lambda a: -a.seconds())[: args.top]:
-        ahead = a.queued_behind(answered)
-        after = (f" | {seconds_between(ahead.result.at, a.result.at):.1f} after the end of: "
-                 f"{ahead.call.purpose}") if ahead else ""
+        earlier = a.earlier_overlap(answered)
+        after = (f" | {seconds_between(earlier.result.at, a.result.at):.1f} after the end of: "
+                 f"{earlier.call.purpose}") if earlier else ""
         print(f"  {a.seconds():8.1f}  {a.call.tool:6}  {a.call.purpose}{after}")
     failures = [a for a in answered if a.result.failed]
     print(f"\nerrors: {len(failures)}, of which a hook refused {sum(a.refused() for a in failures)}")

@@ -62,7 +62,7 @@ class SessionReportTests(unittest.TestCase):
         self.assertRegex(slowest, r"90\.0 +Bash +Slow and small")
         self.assertNotIn("Fast and large", slowest)
 
-    def test_a_slow_call_names_the_earlier_call_it_may_have_waited_for(self):
+    def test_a_slow_call_shows_its_time_after_the_earlier_call_that_ended_last(self):
         text = self.report(
             call("probe", description="Slow probe"),
             call("rules", description="Read rules", at="2026-01-01T10:00:02.000Z"),
@@ -72,7 +72,9 @@ class SessionReportTests(unittest.TestCase):
             result("more", "x", at="2026-01-01T10:01:00.500Z"),
             call("long", description="Long build", at="2026-01-01T10:02:00.000Z"),
             call("short", description="Short read", at="2026-01-01T10:02:01.000Z"),
+            call("other", description="Other read", at="2026-01-01T10:02:02.000Z"),
             result("short", "x", at="2026-01-01T10:02:05.000Z"),
+            result("other", "x", at="2026-01-01T10:02:08.000Z"),
             result("long", "x", at="2026-01-01T10:02:40.000Z"),
         )
         slowest = text.split("slowest calls")[1]
@@ -81,6 +83,7 @@ class SessionReportTests(unittest.TestCase):
         self.assertRegex(slowest, r"57\.5 +Bash +Read more \| 0\.3 after the end of: Read rules\n")
         self.assertRegex(slowest, r"40\.0 +Bash +Long build\n")
         self.assertRegex(slowest, r"4\.0 +Bash +Short read\n")
+        self.assertRegex(slowest, r"6\.0 +Bash +Other read \| 3\.0 after the end of: Short read\n")
 
     def test_an_error_shows_one_short_line(self):
         text = self.report(
