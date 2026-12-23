@@ -173,8 +173,8 @@ Run any of them with `--help` for its full description.
 
 ## Working on this repository
 
-Work is tracked in this repository's GitHub issues. Run `scripts/check` before
-publishing.
+Work is tracked in this repository's GitHub issues. Before publishing a change, run
+the check that `docs/testing.md` names for it.
 
 - `CLAUDE.md`: the repository's constitution and the rules it adopts.
 - `CODING_STANDARDS.md`: the review rules, including what belongs in this README.

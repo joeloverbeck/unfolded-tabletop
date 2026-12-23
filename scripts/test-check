@@ -22,6 +22,7 @@ cp -- "$script_dir/check" "$template/scripts/check"
 cat >"$template/scripts/check-text" <<EOF
 #!/usr/bin/env bash
 echo text >>'$ran'
+[[ ! -e '$scratch/text-commits' ]] || git commit -q --allow-empty -m 'during the check'
 [[ ! -e '$scratch/text-fails' ]]
 EOF
 # scripts/check reads the packages and their dependencies from `cargo tree`.
@@ -45,7 +46,7 @@ failures=0
 # Start a case from an unchanged copy of the repository, with nothing run yet.
 begin() {
   label=$1
-  rm -rf -- "${repo:?}" "$scratch/text-fails"
+  rm -rf -- "${repo:?}" "$scratch/text-fails" "$scratch/text-commits"
   cp -R -- "$template" "$repo"
   : >"$ran"
   cd -- "$repo"
@@ -74,8 +75,10 @@ expect() {
   for text in "${texts[@]}"; do
     grep -qF -- "$text" "$out" || wrong+=("no \"$text\"")
   done
-  # Only a full check may print a full pass's line.
-  if [[ $steps != cargo ]] && grep -q '^check: passed on' "$out"; then
+  # A check that fails prints no pass's line, and --docs does not print a full check's.
+  if [[ $status != 0 ]] && grep -q 'passed on' "$out"; then
+    wrong+=("a pass's line")
+  elif [[ $steps != cargo ]] && grep -q '^check: passed on' "$out"; then
     wrong+=("a full pass's line")
   fi
   if ((${#wrong[@]})); then
@@ -164,6 +167,11 @@ begin "a text step that fails"
 : >"$scratch/text-fails"
 expect 1 text -- --docs
 
+moved="HEAD moved during scripts/check ($base -> "
+begin "a commit made while the text steps run"
+: >"$scratch/text-commits"
+expect 1 text "$moved" -- --docs
+
 usage="usage: scripts/check [--docs]"
 begin "an unknown argument"
 expect 2 none "$usage" -- --doc
@@ -182,6 +190,9 @@ expect 0 cargo "check: passed on $base (1 uncommitted)"
 begin "no argument and a text step that fails"
 : >"$scratch/text-fails"
 expect 1 text
+begin "no argument and a commit made while the check runs"
+: >"$scratch/text-commits"
+expect 1 cargo "$moved"
 
 if ((failures)); then
   echo "test-check: $failures failed" >&2
