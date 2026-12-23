@@ -13,7 +13,8 @@ the parts named here. A file's opening is what stands before its first `##`.
   section and the section for the kind of change.
 - Before running or changing tests, or publishing any change: the opening of
   `docs/testing.md`, then its section for recording a check, a check that can outlast
-  the shell, a probe with a game's dependencies, or a new host or test requirement.
+  the shell, a probe of this repository or with a game's dependencies, or a new host
+  or test requirement.
 - Before setting up Claude Code or Codex for an agent player: `docs/agents/clients.md`.
 
 Issues in this repository own current work. Preserve consumer rules, layout, asset

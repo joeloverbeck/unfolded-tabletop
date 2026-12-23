@@ -52,7 +52,7 @@ For each candidate, render a card with:
 - **Before / After diagram**: side-by-side, custom-drawn, illustrating the shallowness and the deepening
 - **Recommendation strength**: the grade that evidence earns under [EVIDENCE.md](EVIDENCE.md), one of `Strong`, `Worth exploring`, `Speculative`, rendered as a badge
 
-Work one candidate at a time. Read source, callers and tests in focused ranges at named revisions (`git show <revision>:<path>`). Keep long excerpts separate from rule readings. Before grading, answer every check in EVIDENCE.md or say why it does not apply. For disposable probes, use the [testing recipe](../../../docs/testing.md#run-a-disposable-probe-with-a-games-dependencies).
+Work one candidate at a time. Read source, callers and tests in focused ranges at named revisions (`git show <revision>:<path>`). Keep long excerpts separate from rule readings. Before grading, answer every check in EVIDENCE.md or say why it does not apply. For disposable probes, use the testing recipe for [this repository](../../../docs/testing.md#probe-this-repository) or [a game's dependencies](../../../docs/testing.md#run-a-disposable-probe-with-a-games-dependencies).
 
 End the report with a **Top recommendation** section: which candidate you'd tackle first and why.
 
