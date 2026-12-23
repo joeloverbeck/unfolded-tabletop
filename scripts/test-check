@@ -22,6 +22,7 @@ cp -- "$script_dir/check" "$template/scripts/check"
 cat >"$template/scripts/check-text" <<EOF
 #!/usr/bin/env bash
 echo text >>'$ran'
+[[ ! -e '$scratch/text-commits' ]] || git commit -q --allow-empty -m 'during the check'
 [[ ! -e '$scratch/text-fails' ]]
 EOF
 # scripts/check reads the packages and their dependencies from `cargo tree`.
@@ -45,7 +46,7 @@ failures=0
 # Start a case from an unchanged copy of the repository, with nothing run yet.
 begin() {
   label=$1
-  rm -rf -- "${repo:?}" "$scratch/text-fails"
+  rm -rf -- "${repo:?}" "$scratch/text-fails" "$scratch/text-commits"
   cp -R -- "$template" "$repo"
   : >"$ran"
   cd -- "$repo"
@@ -164,6 +165,11 @@ begin "a text step that fails"
 : >"$scratch/text-fails"
 expect 1 text -- --docs
 
+moved="HEAD moved during scripts/check ($base -> "
+begin "a commit made while the text steps run"
+: >"$scratch/text-commits"
+expect 1 text "$moved" -- --docs
+
 usage="usage: scripts/check [--docs]"
 begin "an unknown argument"
 expect 2 none "$usage" -- --doc
@@ -182,6 +188,9 @@ expect 0 cargo "check: passed on $base (1 uncommitted)"
 begin "no argument and a text step that fails"
 : >"$scratch/text-fails"
 expect 1 text
+begin "no argument and a commit made while the check runs"
+: >"$scratch/text-commits"
+expect 1 cargo "$moved"
 
 if ((failures)); then
   echo "test-check: $failures failed" >&2
