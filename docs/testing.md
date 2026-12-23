@@ -157,7 +157,7 @@ Replace the body with the operation under investigation. The example prints the 
 
 Rebuild an ordinary program before relying on its answer: one left from an earlier revision answers for that revision.
 
-A target that another copy last built into is safe only for files newer than that build, such as those of a clone made since. Give any other copy a target of its own, or switch one clone between builds there. With older files, Cargo 1.100 finished without an error and left the other copy's program in place. `git archive` dates files by their commit, so an archived copy needs its own target.
+A target that another copy last built into is safe only for files newer than that build, such as those of a clone made since. Give any other copy a target of its own. One clone, in a target only it uses, can be switched between builds. With older files, Cargo 1.100 finished without an error and left the other copy's program in place. `git archive` dates files by their commit, so an archived copy needs its own target.
 
 For repeated disposable probes of **this** repository (`unfolded-tabletop`), its root `Cargo.toml` patches `wgpu-hal` by relative path (`vendor/wgpu-hal`). Cloning into a new `mktemp -d` path on every probe changes that resolved path and recompiles `wgpu-hal` through `bevy` each time; sharing the main checkout's `target/` also invalidates the main checkout's cache. Instead, reuse one fixed probe clone path (fetching from the source checkout with `git fetch --quiet`, then resetting with `git switch --quiet --detach "$revision"` and `git clean -fdx` between probes) and set `CARGO_TARGET_DIR` to a dedicated probe target directory outside the main checkout's `target/`.
 
