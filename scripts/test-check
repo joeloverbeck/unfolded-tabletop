@@ -75,8 +75,10 @@ expect() {
   for text in "${texts[@]}"; do
     grep -qF -- "$text" "$out" || wrong+=("no \"$text\"")
   done
-  # Only a full check may print a full pass's line.
-  if [[ $steps != cargo ]] && grep -q '^check: passed on' "$out"; then
+  # A check that fails prints no pass's line, and --docs does not print a full check's.
+  if [[ $status != 0 ]] && grep -q 'passed on' "$out"; then
+    wrong+=("a pass's line")
+  elif [[ $steps != cargo ]] && grep -q '^check: passed on' "$out"; then
     wrong+=("a full pass's line")
   fi
   if ((${#wrong[@]})); then
