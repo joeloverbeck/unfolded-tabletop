@@ -17,7 +17,7 @@ retrying.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
 - **Count open blockers** with `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by`. Zero means no open blockers. Check activation and any conditions in the spec before starting. `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it with `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
-- **Comment on an issue**: `gh issue comment <number> --body "..."`. For multiline Markdown, use `--body-file "$body_file"`.
+- **Comment on an issue**: `gh issue comment <number> --body "..."`. For multiline Markdown, use the body-file recipe below.
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with the comment command above, then run `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 - **Check PR base**: before opening or merging a pull request, run `scripts/check-pr-base` to verify `HEAD` contains live `origin/main` so local `scripts/check` runs against the same base as hosted CI.
@@ -29,21 +29,20 @@ File issues only into the user's own repo. Never file into `mattpocock/skills` (
 
 ## Multiline Markdown bodies
 
-Use a quoted heredoc delimiter to preserve literal Markdown, including backticks
-and shell syntax. Pass the file to `gh` with `--body-file`.
+Write the body to a file in a tool call of its own, then pass the file to `gh` in
+the next one. When a hook refuses the `gh` command, only that short command is
+sent again.
+
+Write the file with the file-writing tool, or with a heredoc whose delimiter is
+quoted (`<<'EOF'`), which keeps backticks and shell syntax literal. Name it by its
+absolute path: a shell variable ends with its call.
 
 ```bash
-body_file=$(mktemp)
-cat > "$body_file" <<'EOF'
-Compare `git rev-parse HEAD` with the recorded revision.
-
-Record the result of the comparison.
-EOF
-gh issue create --title "Verify the recorded revision" --body-file "$body_file"
+gh issue create --title "Verify the recorded revision" --body-file /absolute/path/to/body.md
 ```
 
 When exact bytes matter, compare what GitHub stored with the file:
-`scripts/posted-matches issue|pr|comment <number or comment id> "$body_file"`
+`scripts/posted-matches issue|pr|comment <number or comment id> <body file>`
 (`--help`).
 
 ## Source citations
