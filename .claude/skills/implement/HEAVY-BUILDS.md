@@ -7,7 +7,9 @@ scope with `--unit`, read the naming rule under the
 [detached check recipe](../../../docs/testing.md#checks-that-can-outlast-the-shell).
 From a consumer worktree (or when sessions share a machine), run each heavy
 command through this checkout's `scripts/build-slot -- <command>`. Start long or
-queued checks with that recipe. Wrap non-detached heavy checks in `timeout`. When
+queued checks with that recipe. Limit the time of a
+non-detached heavy check inside the slot: `scripts/build-slot -- timeout <seconds>
+<command>`. When
 checking on a long-running build or test, read both the top of its log (lock
 wait, competing builds, or memory-scope allowance) and its tail before continuing
 to wait.

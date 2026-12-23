@@ -3,6 +3,9 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 head=$(git rev-parse HEAD)
+# A target shared with another copy can run that copy's programs (#240's retro).
+scripts/check-target
+scripts/test-check-target
 # Builds are bounded by `.cargo/config.toml`, which every Cargo command here reads.
 cargo fmt --all -- --check
 # Every file under scripts/ is a Bash script; lint them all before running checks.
