@@ -73,7 +73,7 @@ Show counts and a one-line summary per item. Let the maintainer pick.
 
    When verifying takes a heavy build, or runs code that someone outside the project supplied, take step 3 first and say that the claim is unverified. Verify it on the maintainer's go-ahead, then take step 3 again with the result.
 
-3. **Recommend.** Tell the maintainer your category and state recommendation with reasoning, what verifying showed, and a brief codebase summary relevant to the request (including whether it's already implemented). Wait for direction.
+3. **Recommend.** Tell the maintainer your category and state recommendation with reasoning, what verifying showed, and a brief codebase summary relevant to the request (including whether it's already implemented). With a recommendation of `ready-for-agent` or `ready-for-human`, give the terms the selection would carry, so that the maintainer's answer covers them: those under "Owner's decision" in the [brief's template](AGENT-BRIEF.md#template). Wait for direction.
 
 4. **Grill (if needed).** If the request needs fleshing out, call the Skill tool twice, for "grilling" and "domain-modeling", and grill it into shape a round of questions at a time, sharpening domain terms and updating `GLOSSARY.md`/ADRs inline as decisions land.
 
