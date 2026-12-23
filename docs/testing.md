@@ -191,7 +191,7 @@ mkdir -p ~/.cache/unfolded-tabletop-probe
 flock -o ~/.cache/unfolded-tabletop-probe/lock bash /absolute/path/to/probe.sh HEAD
 ```
 
-`--discard-changes` takes out the fault that the last probe planted, and `-o` frees the lock although a program that the probe started still runs. Put a heavy build behind `scripts/build-slot --` inside the script, so that every probe takes the lock before the slot.
+`--discard-changes` takes out the fault that the last probe planted, and `-o` frees the lock although a program that the probe started still runs. Put a heavy build behind `"$checkout/scripts/build-slot" --` inside the script, so that every probe takes the lock before the slot; `git clean` would delete the helper that the clone's own copy builds.
 
 ## What the host needs
 
