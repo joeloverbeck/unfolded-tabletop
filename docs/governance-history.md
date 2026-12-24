@@ -107,7 +107,7 @@ Before #214 merged, a run with one test thread showed that the command named no 
 
 On 2026-12-24 Poker took the list of faults that #276 added for #275, which the owner read the waiver as covering ([Poker #82](https://github.com/joeloverbeck/poker-unfolded/pull/82), merged at `79a6a40`). It needed no change here:
 
-- Poker's two manifests moved every pin of this repository from `46c4a54` to `6251337`, #276's merge commit. The example `plant-fault` stayed as it was, and the README gained the command for a list.
+- The two of Poker's manifests that name this repository moved every pin of it from `46c4a54` to `6251337`, #276's merge commit. The example `plant-fault` stayed as it was, and the README gained the command for a list.
 - From the new pin the example planted two faults as one list, and both were caught.
 - The hosted check passed on the head that merged. `scripts/check-window` passed at `576cf18`, which differs from that head in the README alone. The first runs `shared_pins`, which since #268 reads a manifest as TOML, over the two manifests.
 
