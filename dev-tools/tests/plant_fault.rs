@@ -2163,7 +2163,8 @@ fn nothing_more_is_planted_once_a_file_is_not_restored_or_the_check_changed_one(
 #[test]
 fn a_build_that_goes_by_modification_times_never_reuses_an_earlier_faults() {
     let directory = files();
-    // As Cargo does, this check copies a file again only when it is newer than its copy.
+    // As Cargo does, this check copies a file again only when it is newer than its copy. Shells
+    // differ on -nt when there is no copy yet.
     let run = plant(
         directory.path(),
         &[
@@ -2189,7 +2190,9 @@ fn a_build_that_goes_by_modification_times_never_reuses_an_earlier_faults() {
             "sh",
             "-c",
             "for file in code.rs test.rs; do
-               test \"$file\" -nt \"$file.built\" && cat \"$file\" > \"$file.built\"
+               if ! test -e \"$file.built\" || test \"$file\" -nt \"$file.built\"; then
+                 cat \"$file\" > \"$file.built\"
+               fi
              done
              cat code.rs.built test.rs.built >> seen
              grep -q '== 17' code.rs.built && grep -q 'Some(x)' test.rs.built",
