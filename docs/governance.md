@@ -138,6 +138,8 @@ For Poker this is the one decision under `ADOPT-2` that its engineering foundati
 
 All four games adopted the command on 2026-12-21 ([history](governance-history.md#unfolded_dev_toolsplanted_fault-and-the-plant-fault-tool)). Campaign and Cuba Libre both adopted, so the waiver's last end did not occur; its other ends stand.
 
+On 2026-12-24 the owner [read](https://github.com/joeloverbeck/unfolded-tabletop/issues/275#issuecomment-8045451882) this waiver as covering a list of faults that one run of the command plants, each by itself, for one check (#275): it is the same command for the same games. Its other terms and its ends stand.
+
 ## Poker Unfolded window waiver
 
 On 2026-12-21 the owner accepted a further scoped `EVID-6` waiver under `ADOPT-2`, for the first illustrated hand of Poker Unfolded, the eighth game. It does not edit the constitution. Its authoritative text is the [owner's decision](https://github.com/joeloverbeck/poker-unfolded/issues/36#issuecomment-7923497462) on Poker spec [#36](https://github.com/joeloverbeck/poker-unfolded/issues/36); this is its record here.

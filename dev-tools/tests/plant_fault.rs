@@ -1561,3 +1561,814 @@ fn a_failed_restore_outranks_the_interrupt_that_stopped_the_check() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert_eq!(kept_copy(&stderr), format!("{CARD_17}\n"));
 }
+
+/// A check that counts its runs in `runs`, keeps what it saw of two files in `seen`, and
+/// fails when either has lost its original text.
+const COUNTS: &str = "echo run >> runs; cat code.rs test.rs >> seen; \
+                      grep -q '== 17' code.rs && grep -q 'Some(x)' test.rs";
+
+/// The last `count` lines of standard error.
+fn last(stderr: &str, count: usize) -> Vec<&str> {
+    let all = lines(stderr);
+    all[all.len().saturating_sub(count)..].to_vec()
+}
+
+#[test]
+fn named_faults_are_planted_one_at_a_time_after_one_run_on_the_unchanged_code() {
+    let directory = files();
+    let run = plant(
+        directory.path(),
+        &[
+            "--fault",
+            "one more",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "one less",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 16",
+            "--fault",
+            "nothing-published",
+            "--edit",
+            "test.rs",
+            "Some(x)",
+            "None",
+            "--",
+            "sh",
+            "-c",
+            COUNTS,
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    // Three faults and one run without any.
+    assert_eq!(read(&directory, "runs"), "run\nrun\nrun\nrun\n");
+    let code = |number| format!("        if self.current_card == {number} {{\n");
+    assert_eq!(
+        read(&directory, "seen"),
+        [
+            code(17),
+            "published: Some(x)\n".to_owned(),
+            code(18),
+            "published: Some(x)\n".to_owned(),
+            code(16),
+            "published: Some(x)\n".to_owned(),
+            code(17),
+            "published: None\n".to_owned(),
+        ]
+        .concat()
+    );
+    assert_eq!(read(&directory, "code.rs"), code(17));
+    assert_eq!(read(&directory, "test.rs"), "published: Some(x)\n");
+    assert_eq!(
+        last(&run.stderr, 3),
+        [
+            "plant-fault: one more: caught: the log names no failed test, no panic and no error",
+            "plant-fault: one less: caught: the log names no failed test, no panic and no error",
+            "plant-fault: nothing-published: caught: the log names no failed test, no panic and \
+             no error",
+        ],
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_list_with_faults_that_do_not_fit_names_each_of_them_and_runs_nothing() {
+    let run = refused(&[
+        "--fault",
+        "absent",
+        "--edit",
+        "code.rs",
+        "== 71",
+        "== 18",
+        "--fault",
+        "fits",
+        "--edit",
+        "code.rs",
+        "== 17",
+        "== 18",
+        "--fault",
+        "second edit",
+        "--edit",
+        "lib.rs",
+        "    1",
+        "    2",
+        "--edit",
+        "near.rs",
+        "    1",
+        "    2",
+    ]);
+    assert_eq!(
+        lines(&run.stderr),
+        [
+            "plant-fault: no verdict: refused, and nothing was run:",
+            "absent: edit 1: the old text occurs 0 times in code.rs, not 1",
+            "second edit: edit 2: the old text occurs 2 times in near.rs, not 1",
+        ]
+    );
+}
+
+#[test]
+fn a_fault_needs_a_name_and_edits_of_its_own() {
+    let edit = ["--edit", "code.rs", "== 17", "== 18"];
+    let named = |name: &str, says: &str| {
+        let mut args = vec!["--fault", name];
+        args.extend(edit);
+        let run = refused(&args);
+        assert!(run.stderr.contains(says), "{name:?}: {}", run.stderr);
+    };
+    // A receipt is a file named after its fault, and a closing line is one line.
+    for name in ["", ".", "..", "a/b", "a\nb"] {
+        named(name, "cannot name a fault");
+    }
+    // Linux allows a file name 255 bytes, and `.receipt` takes eight.
+    named(&"n".repeat(248), "cannot name a fault");
+
+    // One name for two faults, a fault without an edit, and both told at once.
+    let twice = refused(&[
+        "--fault", "a", "--edit", "code.rs", "== 17", "== 18", "--fault", "a", "--edit", "lib.rs",
+        "    1", "    2", "--fault", "bare",
+    ]);
+    assert!(
+        twice
+            .stderr
+            .contains("\na: another fault has this name\nbare: no edit was given\n"),
+        "{}",
+        twice.stderr
+    );
+    // Without its value `--fault` does not take the next option for a name: the rest would
+    // make a fault of its own.
+    let left_out = refused(&[
+        "--edit",
+        "code.rs",
+        "== 17",
+        "== 18",
+        "--fault",
+        "--receipt=r",
+    ]);
+    assert!(
+        left_out
+            .stderr
+            .contains("a value is required for '--fault <NAME>'"),
+        "{}",
+        left_out.stderr
+    );
+}
+
+#[test]
+fn what_the_command_line_gets_wrong_is_told_with_the_faults_that_do_not_fit() {
+    let run = refused(&[
+        "--expect-missed",
+        "gone",
+        "--edit",
+        "lib.rs",
+        "    1",
+        "    2",
+        "--fault",
+        "absent",
+        "--edit",
+        "code.rs",
+        "== 71",
+        "== 18",
+        "--fault",
+        "often",
+        "--edit",
+        "code.rs",
+        "== 17",
+        "== 18",
+        "--edit-times",
+        "test.rs",
+        "many",
+        "Some(x)",
+        "None",
+    ]);
+    assert_eq!(
+        lines(&run.stderr),
+        [
+            "plant-fault: no verdict: refused, and nothing was run:",
+            "--expect-missed: no fault is called gone",
+            "an edit of lib.rs stands before the first --fault",
+            "absent: edit 1: the old text occurs 0 times in code.rs, not 1",
+            "often: edit 2: TIMES is \"many\", not a number",
+        ]
+    );
+}
+
+#[test]
+fn a_name_may_be_as_long_as_its_receipt_allows_and_two_faults_may_be_one_edit() {
+    let directory = files();
+    let long = "n".repeat(247);
+    let run = plant(
+        directory.path(),
+        &[
+            "--receipt",
+            "out",
+            "--fault",
+            &long,
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "again",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--",
+            "sh",
+            "-c",
+            COUNTS,
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        directory
+            .path()
+            .join(format!("out/{long}.receipt"))
+            .exists()
+    );
+    assert_eq!(read(&directory, "runs"), "run\nrun\nrun\n");
+}
+
+/// A check that passes on `== 17`, misses `== 99`, cannot run on `== 127`, fails to build on
+/// `== x` and otherwise fails as two Rust tests do.
+const JUDGES: &str = "echo run >> runs
+case $(cat code.rs) in
+*'== 17 '*) exit 0 ;;
+*'== 99 '*) exit 0 ;;
+*'== 127 '*) exit 127 ;;
+*'== x '*) echo 'error[E0425]: cannot find value `x` in this scope'; exit 101 ;;
+esac
+echo 'test turn::first ... FAILED'
+echo 'test turn::second ... FAILED'
+echo \"thread 'turn::first' (7) panicked at src/turn.rs:3:5:\"
+echo 'the wrong card'
+exit 101";
+
+/// `plant-fault` with `options`, then a fault for each of `faults`, which makes the 17 of
+/// `code.rs` its second word, then `JUDGES`.
+fn judged(directory: &tempfile::TempDir, options: &[&str], faults: &[(&str, &str)]) -> Run {
+    let texts: Vec<String> = faults.iter().map(|(_, new)| format!("== {new} ")).collect();
+    let mut args = options.to_vec();
+    for ((name, _), new) in faults.iter().zip(&texts) {
+        args.extend(["--fault", name, "--edit", "code.rs", "== 17 ", new]);
+    }
+    args.extend(["--", "sh", "-c", JUDGES]);
+    let run = plant(directory.path(), &args);
+    assert_eq!(read(directory, "code.rs"), format!("{CARD_17}\n"));
+    run
+}
+
+#[test]
+fn every_fault_is_judged_whatever_became_of_the_ones_before_it() {
+    let directory = files();
+    let run = judged(
+        &directory,
+        &[],
+        &[("unseen", "99"), ("gone", "127"), ("seen", "18")],
+    );
+    // A fault without a verdict outranks one that was missed.
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(read(&directory, "runs"), "run\nrun\nrun\nrun\n");
+    assert_eq!(
+        last(&run.stderr, 3),
+        [
+            "plant-fault: unseen: missed",
+            "plant-fault: gone: no verdict: the check could not run (exit 127)",
+            "plant-fault: seen: caught: failed test: turn::first, and 1 more; first panic: \
+             src/turn.rs:3:5: the wrong card",
+        ]
+    );
+
+    let directory = files();
+    let run = judged(&directory, &[], &[("unseen", "99"), ("seen", "18")]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+}
+
+#[test]
+fn a_named_fault_that_does_not_build_gives_no_verdict_when_a_failed_test_is_required() {
+    let faults = [("no such name", "x"), ("seen", "18")];
+    let directory = files();
+    let run = judged(&directory, &["--require-failed-test"], &faults);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(
+        last(&run.stderr, 2)[0],
+        "plant-fault: no such name: no verdict: the check exited 101, but its log names no \
+         failed test; error in the log: error[E0425]: cannot find value `x` in this scope"
+    );
+
+    // Without the option the same fault is caught, and its line shows the error.
+    let directory = files();
+    let run = judged(&directory, &[], &faults);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        last(&run.stderr, 2)[0],
+        "plant-fault: no such name: caught: error in the log: error[E0425]: cannot find value \
+         `x` in this scope"
+    );
+}
+
+#[test]
+fn a_fault_expected_to_be_missed_fails_the_run_only_without_a_verdict() {
+    let directory = files();
+    let run = judged(
+        &directory,
+        &["--expect-missed", "kept", "--expect-missed", "stale"],
+        &[("kept", "99"), ("stale", "18"), ("seen", "18")],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        last(&run.stderr, 3)[..2],
+        [
+            "plant-fault: kept: missed, as expected",
+            "plant-fault: stale: caught, though it was expected to be missed: failed test: \
+             turn::first, and 1 more; first panic: src/turn.rs:3:5: the wrong card",
+        ]
+    );
+
+    // The mark is one fault's: another that is missed fails the run.
+    let marked = ["--expect-missed", "kept"];
+    let directory = files();
+    let run = judged(&directory, &marked, &[("kept", "99"), ("unseen", "99")]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let directory = files();
+    let run = judged(&directory, &marked, &[("kept", "127")]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+
+    // Without `--fault` there is no fault to mark.
+    let unnamed = refused(&[
+        "--expect-missed",
+        "b",
+        "--edit",
+        "code.rs",
+        "== 17",
+        "== 18",
+    ]);
+    assert!(
+        unnamed
+            .stderr
+            .contains("--expect-missed: no fault is called b"),
+        "{}",
+        unnamed.stderr
+    );
+}
+
+/// The names in a folder, sorted.
+fn held(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_folder_holds_a_receipt_and_a_log_for_each_fault_and_one_log_of_the_first_run() {
+    let directory = files();
+    // Neither a fault called `first-run` nor one named after another's log takes a file that
+    // is not its own.
+    let run = judged(
+        &directory,
+        &["--receipt", "out/list"],
+        &[("first-run", "18"), ("a", "99"), ("a.log", "127")],
+    );
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    let folder = directory.path().join("out/list");
+    assert_eq!(
+        held(&folder),
+        [
+            "a.log",
+            "a.log.log",
+            "a.log.receipt",
+            "a.receipt",
+            "first-run.log",
+            "first-run.receipt",
+            "first-run.txt",
+        ]
+    );
+    assert_eq!(read(&directory, "out/list/first-run.txt"), "");
+    assert_eq!(read(&directory, "out/list/a.log"), "");
+    assert_eq!(
+        read(&directory, "out/list/first-run.log"),
+        "test turn::first ... FAILED\ntest turn::second ... FAILED\n\
+         thread 'turn::first' (7) panicked at src/turn.rs:3:5:\nthe wrong card\n"
+    );
+
+    // Each receipt names its fault, and holds that fault's edit and verdict alone.
+    let first = "first run: passed, once for every fault; its output is in \
+                 out/list/first-run.txt";
+    for (name, new, verdict) in [
+        (
+            "first-run",
+            "18",
+            "verdict: caught (the check exited 101 with the fault planted)",
+        ),
+        (
+            "a",
+            "99",
+            "verdict: missed (the check passed with the fault planted)",
+        ),
+        (
+            "a.log",
+            "127",
+            "verdict: none (the command could not run: exit 127)",
+        ),
+    ] {
+        let receipt = read(&directory, &format!("out/list/{name}.receipt"));
+        let text = lines(&receipt);
+        assert!(
+            text.contains(&format!("fault: {name}").as_str()),
+            "{receipt}"
+        );
+        assert!(text.contains(&first), "{receipt}");
+        assert!(
+            text.contains(&format!("last 40 lines of out/list/{name}.log:").as_str()),
+            "{receipt}"
+        );
+        assert!(text.contains(&format!("+== {new} ").as_str()), "{receipt}");
+        assert_eq!(receipt.matches("\nedit ").count(), 1, "{receipt}");
+        assert_eq!(text.last(), Some(&verdict), "{receipt}");
+    }
+}
+
+#[test]
+fn a_folder_that_exists_is_refused_and_one_is_made_only_once_every_fault_fits() {
+    let list = |receipt: &'static str, old: &'static str| {
+        [
+            "--receipt",
+            receipt,
+            "--fault",
+            "a",
+            "--edit",
+            "code.rs",
+            old,
+            "== 18",
+        ]
+    };
+    // `refused` builds its files anew, among them `code.rs`; `.` is there as well.
+    for there in [".", "code.rs"] {
+        let run = refused(&list(there, "== 17"));
+        assert!(
+            run.stderr
+                .contains(&format!("refused: {there} exists; name a new folder")),
+            "{}",
+            run.stderr
+        );
+    }
+
+    let directory = files();
+    let mut args = list("out/list", "absent").to_vec();
+    args.extend(["--", "true"]);
+    let unfit = plant(directory.path(), &args);
+    assert_eq!(unfit.code, Some(2), "{}", unfit.stderr);
+    assert!(!directory.path().join("out").exists());
+
+    // A check that fails on the unchanged code leaves its log, which shows why.
+    let mut args = list("out/list", "== 17").to_vec();
+    args.extend(["--", "sh", "-c", "echo why; false"]);
+    let failed = plant(directory.path(), &args);
+    assert_eq!(failed.code, Some(2), "{}", failed.stderr);
+    assert_eq!(
+        lines(&failed.stderr),
+        [
+            "plant-fault: no verdict: refused: the check exited 1 on the unchanged code, so its \
+             failure with a fault planted would show nothing; nothing was planted; its output \
+             is in out/list/first-run.txt",
+            "plant-fault: a: not run: the check exited 1 on the unchanged code",
+        ]
+    );
+    assert_eq!(held(&directory.path().join("out/list")), ["first-run.txt"]);
+    assert_eq!(read(&directory, "out/list/first-run.txt"), "why\n");
+}
+
+#[test]
+fn an_interrupt_restores_the_file_and_shows_the_faults_that_were_not_reached() {
+    let directory = files();
+    let script = "echo run >> runs; grep -q '== 17' code.rs && exit 0; \
+                  grep -q '== 18' code.rs && exit 1; echo ready > ready; sleep 60";
+    let (stderr, code) = stopped_when_ready(
+        &directory,
+        &[
+            "--receipt",
+            "out/stopped",
+            "--fault",
+            "first",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "second",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 19",
+            "--fault",
+            "third",
+            "--edit",
+            "lib.rs",
+            "    1",
+            "    2",
+            "--",
+            "sh",
+            "-c",
+            script,
+        ],
+    );
+    assert_eq!(code, Some(130), "{stderr}");
+    assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
+    assert_eq!(
+        read(&directory, "lib.rs"),
+        "fn value() -> u32 {\n    1\n}\n"
+    );
+    // The unchanged code, the first fault and the second, and no more.
+    assert_eq!(read(&directory, "runs"), "run\nrun\nrun\n");
+    assert_eq!(
+        last(&stderr, 3),
+        [
+            "plant-fault: first: caught: the log names no failed test, no panic and no error",
+            "plant-fault: second: no verdict: interrupted",
+            "plant-fault: third: not run: interrupted",
+        ]
+    );
+    let ends = |name: &str| {
+        let receipt = read(&directory, &format!("out/stopped/{name}.receipt"));
+        lines(&receipt).last().unwrap().to_string()
+    };
+    assert_eq!(
+        ends("first"),
+        "verdict: caught (the check exited 1 with the fault planted)"
+    );
+    assert_eq!(
+        ends("second"),
+        "verdict: none (the run with the fault planted did not finish)"
+    );
+    assert!(!directory.path().join("out/stopped/third.receipt").exists());
+}
+
+#[test]
+fn nothing_more_is_planted_once_a_file_is_not_restored_or_the_check_changed_one() {
+    let two = |script: &'static str| {
+        [
+            "--fault", "first", "--edit", "code.rs", "== 17", "== 18", "--fault", "second",
+            "--edit", "lib.rs", "    1", "    2", "--", "sh", "-c", script,
+        ]
+    };
+    let directory = files();
+    let mut args = two(BARS_THE_RESTORE).to_vec();
+    args.extend(["_", "fail"]);
+    let barred = plant(directory.path(), &args);
+    assert_eq!(barred.code, Some(2), "{}", barred.stderr);
+    assert!(
+        last(&barred.stderr, 2)[0].starts_with(
+            "plant-fault: first: no verdict: code.rs was not restored; its original is in /"
+        ),
+        "{}",
+        barred.stderr
+    );
+    assert_eq!(
+        last(&barred.stderr, 1),
+        ["plant-fault: second: not run: a file was not restored"]
+    );
+    assert_eq!(kept_copy(&barred.stderr), format!("{CARD_17}\n"));
+
+    // With the first fault planted the check changes the file that the second one names.
+    let directory = files();
+    let changed = plant(
+        directory.path(),
+        &two("echo run >> runs; grep -q '== 17' code.rs && exit 0; echo added >> lib.rs; exit 1"),
+    );
+    assert_eq!(changed.code, Some(2), "{}", changed.stderr);
+    assert_eq!(read(&directory, "runs"), "run\nrun\n");
+    assert_eq!(
+        last(&changed.stderr, 2),
+        [
+            "plant-fault: first: caught: the log names no failed test, no panic and no error",
+            "plant-fault: second: not run: lib.rs no longer has its original bytes",
+        ]
+    );
+    // What the check wrote is left as it is.
+    assert_eq!(
+        read(&directory, "lib.rs"),
+        "fn value() -> u32 {\n    1\n}\nadded\n"
+    );
+}
+
+#[test]
+fn a_build_that_goes_by_modification_times_never_reuses_an_earlier_faults() {
+    let directory = files();
+    // As Cargo does, this check copies a file again only when it is newer than its copy. Shells
+    // differ on -nt when there is no copy yet.
+    let run = plant(
+        directory.path(),
+        &[
+            "--fault",
+            "one more",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "one less",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 16",
+            "--fault",
+            "another file",
+            "--edit",
+            "test.rs",
+            "Some(x)",
+            "None",
+            "--",
+            "sh",
+            "-c",
+            "for file in code.rs test.rs; do
+               if ! test -e \"$file.built\" || test \"$file\" -nt \"$file.built\"; then
+                 cat \"$file\" > \"$file.built\"
+               fi
+             done
+             cat code.rs.built test.rs.built >> seen
+             grep -q '== 17' code.rs.built && grep -q 'Some(x)' test.rs.built",
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let seen = read(&directory, "seen");
+    let numbers: Vec<&str> = seen
+        .lines()
+        .map(|line| line.trim_start_matches("        if self.current_card == "))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            "17 {",
+            "published: Some(x)",
+            "18 {",
+            "published: Some(x)",
+            "16 {",
+            "published: Some(x)",
+            "17 {",
+            "published: None",
+        ]
+    );
+}
+
+/// Send a termination signal to the tool once its check has written `ready`, and return its standard
+/// error and exit status.
+fn stopped_when_ready(directory: &tempfile::TempDir, args: &[&str]) -> (String, Option<i32>) {
+    let child = tool(directory.path())
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for(&directory.path().join("ready"));
+    // SAFETY: the pid is this test's own child, which it has not yet waited on.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+    let output = child.wait_with_output().unwrap();
+    (
+        String::from_utf8(output.stderr).unwrap(),
+        output.status.code(),
+    )
+}
+
+#[test]
+fn an_interrupt_is_told_whether_no_fault_was_reached_or_the_last_one_was() {
+    let two = |script: &'static str| {
+        [
+            "--fault", "a", "--edit", "code.rs", "== 17", "== 18", "--fault", "b", "--edit",
+            "code.rs", "== 17", "== 19", "--", "sh", "-c", script,
+        ]
+    };
+    let directory = files();
+    let (stderr, code) = stopped_when_ready(&directory, &two("echo ready > ready; sleep 60"));
+    assert_eq!(code, Some(130), "{stderr}");
+    assert_eq!(
+        lines(&stderr),
+        [
+            "plant-fault: interrupted: no verdict",
+            "plant-fault: a: not run: interrupted",
+            "plant-fault: b: not run: interrupted",
+        ]
+    );
+
+    let directory = files();
+    let (stderr, code) = stopped_when_ready(
+        &directory,
+        &two("grep -q '== 19' code.rs || exit 0; echo ready > ready; sleep 60"),
+    );
+    assert_eq!(code, Some(130), "{stderr}");
+    assert_eq!(
+        last(&stderr, 2),
+        [
+            "plant-fault: a: missed",
+            "plant-fault: b: no verdict: interrupted",
+        ]
+    );
+    assert_eq!(read(&directory, "code.rs"), format!("{CARD_17}\n"));
+}
+
+#[test]
+fn nothing_is_planted_when_the_first_run_changed_a_file_that_any_fault_names() {
+    let directory = files();
+    let run = plant(
+        directory.path(),
+        &[
+            "--fault",
+            "a",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "b",
+            "--edit",
+            "lib.rs",
+            "    1",
+            "    2",
+            "--",
+            "sh",
+            "-c",
+            "cat code.rs >> seen; echo added >> lib.rs",
+        ],
+    );
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(read(&directory, "seen"), format!("{CARD_17}\n"));
+    assert_eq!(
+        lines(&run.stderr),
+        [
+            "plant-fault: no verdict: refused: lib.rs changed while the check ran on the unchanged \
+             code",
+            "plant-fault: a: not run: lib.rs changed while the check ran on the unchanged code",
+            "plant-fault: b: not run: lib.rs changed while the check ran on the unchanged code",
+        ]
+    );
+}
+
+#[test]
+fn what_an_earlier_faults_check_left_running_is_not_heard_during_a_later_one() {
+    let directory = files();
+    // Under the first fault the check leaves a process that has left its group and still
+    // holds its output. It writes once the check runs on the second fault, which waits for it.
+    let run = plant(
+        directory.path(),
+        &[
+            "--fault",
+            "leaves one",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 18",
+            "--fault",
+            "waits for it",
+            "--edit",
+            "code.rs",
+            "== 17",
+            "== 19",
+            "--",
+            "sh",
+            "-c",
+            "case $(cat code.rs) in
+             *'== 17'*) exit 0 ;;
+             *'== 18'*)
+               echo early
+               setsid sh -c ': > left; until test -e go; do sleep 0.02; done
+                 echo late; : > wrote' &
+               until test -e left; do sleep 0.02; done ;;
+             *) : > go; until test -e wrote; do sleep 0.02; done; sleep 0.2; echo own ;;
+             esac
+             exit 1",
+        ],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("still holds its output"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.stdout, "early\nown\n");
+}
+
+#[test]
+fn nothing_is_run_when_there_is_no_place_to_keep_the_checks_output() {
+    let edit = ["--edit", "code.rs", "== 17", "== 18"];
+    for name in [&[][..], &["--fault", "a"]] {
+        let directory = files();
+        let output = tool(directory.path())
+            .env("TMPDIR", directory.path().join("gone"))
+            .args([name, &edit, &["--", "sh", "-c", ": > ran"]].concat())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        let gone = directory.path().join("gone");
+        assert!(stderr.contains(gone.to_str().unwrap()), "{stderr}");
+        assert!(!directory.path().join("ran").exists(), "{stderr}");
+    }
+}
