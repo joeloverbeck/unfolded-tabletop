@@ -86,9 +86,9 @@ with no / and no control character: its receipt is the file NAME.receipt, and it
 is one line. The same refusal names an edit before the first --fault and an
 --expect-missed whose NAME no fault has.
 
-Unless something is refused before COMMAND first runs, the output ends with one line for
-each named fault, in order: caught, with the first failed test and the first panic or,
-for want of both, the first error line; missed; no verdict, or not run, and why.
+Unless this command stops before it first tries to run COMMAND, the output ends with one
+line for each named fault, in order: caught, with the first failed test and the first
+panic or, for want of both, the first error line; missed; no verdict, or not run, and why.
 --expect-missed NAME marks a fault that COMMAND is known not to see: when it is missed,
 the line says that this was expected, and when it is caught, that this was not.
 
@@ -107,8 +107,8 @@ file that the command names, so a killed run can be put back by hand. Every file
 restored however COMMAND ends, an interrupt included, with a modification time later
 than the end of that run, so that a build that follows does not reuse the faulted one.
 COMMAND runs in a process group of its own, which is ended with it. A process that has
-left that group runs on, and with a fault planted and no --receipt what it still writes
-is passed on for a few seconds at most.
+left that group is not. With a fault planted and no --receipt, what it still writes is
+passed on for a few seconds at most, and writing after that can end it.
 
 The verdict is COMMAND's exit status and nothing else. Beside a caught fault the command
 names each test that COMMAND's output marks FAILED as Rust's tests do, in their usual
