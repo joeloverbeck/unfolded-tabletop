@@ -105,6 +105,14 @@ Both thin scripts, as first written, let a termination signal that reached the s
 
 Before #214 merged, a run with one test thread showed that the command named no failed test when a test's result came on a later line than its name; `9c9f724`, in #214, corrected that. After the merge no adoption needed a change here. Poker was not consulted in the design and adopted without one.
 
+On 2026-12-24 Poker took the list of faults that #276 added for #275, which the owner read the waiver as covering ([Poker #82](https://github.com/joeloverbeck/poker-unfolded/pull/82), merged at `79a6a40`). It needed no change here:
+
+- The two of Poker's manifests that name this repository moved every pin of it from `46c4a54` to `6251337`, #276's merge commit. The example `plant-fault` stayed as it was, and the README gained the command for a list.
+- From the new pin the example planted two faults as one list, and both were caught.
+- The hosted check passed on the head that merged. `scripts/check-window` passed at `576cf18`, which differs from that head in the README alone. The first runs `shared_pins`, which since #268 reads a manifest as TOML, over the two manifests.
+
+On that day Campaign's `scripts/mutate`, at `a9668e3`, and Cuba Libre's `scripts/breakage`, at `055b823`, planted one fault a run.
+
 ## `unfolded_dev_tools::build_slot` and `unfolded-dev-tools build-slot`
 
 For `unfolded-tabletop` and Baseball Highlights Unfolded, the [Build-slot waiver](governance.md#build-slot-waiver) of 2026-12-21.
