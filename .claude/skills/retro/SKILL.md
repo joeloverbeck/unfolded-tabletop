@@ -18,6 +18,14 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
    .claude/skills/retro/scripts/session-report ~/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl
    ```
 
+   It reads one transcript. When the session launched sub-agents, report on each of theirs too, since the session's own report lists none of their errors:
+
+   ```bash
+   for t in ~/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID"/subagents/*.jsonl; do
+     echo "== $t"; .claude/skills/retro/scripts/session-report --top 3 "$t"
+   done
+   ```
+
    That variable names the current session; put another session's ID in its place. When you then query the transcript for one question, print chosen fields: a single record can hold 100,000 characters.
 
 3. Look for candidates for improvement in these categories.
