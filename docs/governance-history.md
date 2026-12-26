@@ -153,6 +153,14 @@ Poker adopted all five mechanisms under this waiver on 2026-12-22, when [Poker #
 
 **Under the [waiver of 2026-12-25](governance.md#poker-unfolded-live-evening-waiver).** It was recorded before any adoption under it. On 2026-12-26 Poker's main, at `a03afc0`, used none of the mechanisms in this scope. The first consumer is ticket [Poker #94](https://github.com/joeloverbeck/poker-unfolded/issues/94), open on that day, whose use is `unfolded-record-replacement`'s `read` and `replace` for the owner's introduction. #279, #280 and #281, open then too, were to bring the new mechanism here.
 
+Poker adopted `unfolded-record-replacement`'s `read` and `replace` under this waiver on 2026-12-26, when [Poker #102](https://github.com/joeloverbeck/poker-unfolded/pull/102) merged at `5136587`. The adoption needed no change in this repository. At `5136587`:
+
+- Every manifest that named this repository pinned it at `6251337`, #276's merge commit. Only `files/Cargo.toml` named the package.
+- `files/src/lib.rs` alone called it, for one text file of at most 64 KiB, the owner's introduction. `read` returned its bytes, and a missing file counted as nothing written yet. `replace` kept a changed introduction as a whole and left an equal one alone.
+- Poker's `validate_recovery` accepted any previous copy, so a damaged one never kept the owner from saving. Poker worded the refusals itself, `TooLarge` and `NotRegularFile` with one sentence, and passed on the system's words for a file error that it doesn't know. It used neither `Replacement::Archive` nor `save`.
+- The other real use that the waiver asks for: on 2026-12-26 Arkham's main, at `7401b94`, called `replace` in `src/attempts.rs`, and Netrunner's, at `6c4047c`, called `read` in `src/diagnostics.rs`.
+- None of the other mechanisms in this scope was used yet.
+
 ## Continued-use waiver
 
 **Under the [waiver of 2026-12-23](governance.md#continued-use-waiver) (#240).** That day each of the mechanism table's 45 rows was checked against the games' mains, among them Arkham `7401b94`, Netrunner `6c4047c`, Cuba Libre `f91e18e`, Baseball Highlights `c2895bf`, Campaign `1f7a93d` and Poker `96ea64b`. In 25 rows a boundary that had ended was named, alone or beside one that stood. Those rows then took the newest boundary that stood. What they had named until then, beside any that stood:

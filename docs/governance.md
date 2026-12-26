@@ -183,6 +183,8 @@ On 2026-12-25 the owner accepted a further scoped `EVID-6` waiver under `ADOPT-2
 
 Poker uses none of these mechanisms before the waiver is recorded here and noted with Campaign. Its [adoption notes](governance-history.md#poker-unfolded-live-evening-waiver) begin before that use. Every other waiver keeps its own terms.
 
+Poker adopted `unfolded-record-replacement`'s `read` and `replace` on 2026-12-26, when [Poker #102](https://github.com/joeloverbeck/poker-unfolded/pull/102) merged at `5136587`.
+
 The same decision covers existing uses in other games, and makes no claim about past compliance:
 
 - **Campaign Unfolded:** for each existing mechanism above that the [Campaign Unfolded waiver](#campaign-unfolded-waiver) covers, that waiver ends when Poker adopts the mechanism. From then on this boundary covers Campaign's use, under the [continued-use waiver](#continued-use-waiver).
@@ -262,7 +264,7 @@ Each row names the boundary of the newest game that uses its mechanism, which un
 | `card_queue` | Between Tides extension, for Baseball Highlights' draw and recycle beats and its Press Box transfers, from which it was lifted, and Between Tides' Shelter of several cards, which travel to the Cache one at a time | #127 |
 | `card_marks` | Between Tides extension, for Arkham's hover frame and its breathing outline on an available choice, from which it was lifted, and Between Tides' mark on the card under the pointer | #125 |
 | `card::face_with_corners`, `card::pile_with_corners` | [Between Tides extension](#between-tides-extension) ([history](governance-history.md#cardface_with_corners-and-cardpile_with_corners)) | #92, [Cuba Libre #140](https://github.com/joeloverbeck/cuba-libre-unfolded/issues/140) |
-| `unfolded-record-replacement` | [Baseball Highlights extension](#baseball-highlights-extension); for Poker Unfolded's `read` and `replace`, the [Poker Unfolded live-evening waiver](#poker-unfolded-live-evening-waiver) | [Netrunner #9](https://github.com/joeloverbeck/netrunner-unfolded/issues/9), #13, #36 |
+| `unfolded-record-replacement` | [Baseball Highlights extension](#baseball-highlights-extension); for `read` and `replace`, the [Poker Unfolded live-evening waiver](#poker-unfolded-live-evening-waiver) ([history](governance-history.md#poker-unfolded-live-evening-waiver)) | [Netrunner #9](https://github.com/joeloverbeck/netrunner-unfolded/issues/9), #13, #36 |
 | `camera` | [Between Tides extension](#between-tides-extension); [Baseball Highlights extension](#baseball-highlights-extension) ([history](governance-history.md#camera)) | [Netrunner #11](https://github.com/joeloverbeck/netrunner-unfolded/issues/11), #37, #181 |
 | `printed` | [Between Tides extension](#between-tides-extension) | #25 |
 | `random::fresh_seed` | [Poker Unfolded waiver](#poker-unfolded-waiver); for Campaign Unfolded, also the [Campaign Unfolded waiver](#campaign-unfolded-waiver) as extended on 2026-12-21 ([history](governance-history.md#randomfresh_seed-and-unfolded-randoms-generator-index-and-shuffle)) | #21 |
