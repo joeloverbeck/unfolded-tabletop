@@ -149,6 +149,10 @@ Poker adopted all five mechanisms under this waiver on 2026-12-22, when [Poker #
 - `tests/shared_tools.rs` ran `shared_pins::check_files` over those two manifests and `bevy_version::check_file` over the lockfile, inside `scripts/check` and its hosted run.
 - The window's native test, through `window/tests/native/desk.rs`, read each real X11 window's bounds with `geometry` and its pixels with `capture`. `scripts/check-window` ran it on Xvfb on a developer's machine, outside hosted CI.
 
+## Poker Unfolded live-evening waiver
+
+**Under the [waiver of 2026-12-25](governance.md#poker-unfolded-live-evening-waiver).** It was recorded before any adoption under it. On 2026-12-26 Poker's main, at `a03afc0`, used none of the mechanisms in this scope. The first consumer is ticket [Poker #94](https://github.com/joeloverbeck/poker-unfolded/issues/94), open on that day, whose use is `unfolded-record-replacement`'s `read` and `replace` for the owner's introduction. #279, #280 and #281, open then too, were to bring the new mechanism here.
+
 ## Continued-use waiver
 
 **Under the [waiver of 2026-12-23](governance.md#continued-use-waiver) (#240).** That day each of the mechanism table's 45 rows was checked against the games' mains, among them Arkham `7401b94`, Netrunner `6c4047c`, Cuba Libre `f91e18e`, Baseball Highlights `c2895bf`, Campaign `1f7a93d` and Poker `96ea64b`. In 25 rows a boundary that had ended was named, alone or beside one that stood. Those rows then took the newest boundary that stood. What they had named until then, beside any that stood:
