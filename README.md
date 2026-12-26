@@ -135,6 +135,6 @@ Work is tracked in this repository's GitHub issues. Before publishing a change, 
 - `CLAUDE.md`: the repository's constitution and the rules it adopts.
 - `CODING_STANDARDS.md`: the review rules, including what belongs in this README.
 - `docs/testing.md`: how to check this repository, and what the tests need from a host.
-- `docs/governance.md`: the evidence boundaries under which each mechanism is shared.
+- `docs/governance.md`: the waiver under which mechanisms are shared.
 - `docs/provenance.md`: where each mechanism came from, and how to roll one back.
 - `docs/agents/consumers.md`: what to know before work here reaches a consumer.
