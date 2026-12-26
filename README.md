@@ -30,7 +30,6 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-dev-tools::source_analysis` | Rust module-tree walking, item diffing against a base revision, and changed helpers and removed items reached by visible name in one test target | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
-| `unfolded-dev-tools::planted_fault` | Planting a fault in source files, running a check on it and restoring the files, to show that the check fails when what it guards is broken, and the `plant-fault` tool | never |
 | `unfolded-dev-tools::build_slot` | Checking free disk space and waiting for a quiet window with no heavy Cargo tree or user systemd `run-*.scope` before running a heavy command, and `unfolded-dev-tools build-slot` | never |
 | `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | yes |
 | `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | yes |
@@ -158,17 +157,6 @@ Run any of them with `--help` for its full description.
   ```sh
   cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- \
     <game checkout> <full commit hash>
-  ```
-
-- **`plant-fault`** replaces text in a game's source, runs a check and puts the text
-  back, to show that the check fails when the behaviour it guards is broken. A game whose
-  standards ask for that runs it from its pin, through
-  `unfolded_dev_tools::planted_fault::run_from` in a tool of its own. From a checkout it
-  runs as:
-
-  ```sh
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin plant-fault -- \
-    --edit <file> <old text> <new text> -- <check command>
   ```
 
 ## Working on this repository
