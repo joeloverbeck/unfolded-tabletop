@@ -37,12 +37,8 @@ use std::{
 /// Canonical host and path suffix matched case-insensitively against `git` URLs.
 pub const REPOSITORY: &str = "github.com/joeloverbeck/unfolded-tabletop";
 
-/// What the report of a split ends with. The check knows neither the game's checkout nor
-/// the revision wanted, so both stay placeholders.
-const REMEDY: &str = "\
-Move them all to one revision with a checkout of unfolded-tabletop:
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- --align <game checkout> <full commit hash>
-";
+/// What the report of a split ends with.
+const REMEDY: &str = "Move them all to one revision, then let Cargo refresh each lockfile.\n";
 
 /// Command-line arguments for checking a consumer's manifests.
 #[derive(Debug, Clone, clap::Args)]
@@ -96,26 +92,22 @@ impl Failure {
 }
 
 /// A package from this repository, declared as a one-line inline table with a `rev`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Declaration {
+struct Declaration {
     /// The line it stands on, counted from 1.
-    pub line: usize,
+    line: usize,
     /// The declared package's key, such as `unfolded-random`.
-    pub name: String,
+    name: String,
     /// What `rev` names, whether or not it is a full commit hash.
-    pub revision: String,
-    /// The bytes of the manifest between the quotes of `rev`'s value.
-    pub revision_at: Range<usize>,
+    revision: String,
 }
 
 /// A line that names this repository but cannot be read as a [`Declaration`], or where a
 /// manifest that spells its URL stops being TOML.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unreadable {
+struct Unreadable {
     /// The line, counted from 1.
-    pub line: usize,
+    line: usize,
     /// What is wrong with it.
-    pub problem: String,
+    problem: String,
 }
 
 /// Whether a `git` source is the repository. Tabs, line ends and white space at the end of
@@ -208,26 +200,20 @@ impl Reading<'_> {
         if !written.starts_with('{') || written.contains('\n') {
             return Err("declares the repository outside a one-line inline table".into());
         }
-        let revision = rev.and_then(|rev| Some((rev.get_ref().as_str()?, rev.span())));
-        let Some((revision, span)) = revision else {
+        let Some(revision) = rev.and_then(|rev| rev.get_ref().as_str()) else {
             return Err(format!("`{name}` names no `rev`; pin the shared revision"));
         };
-        let value = &self.manifest[span.clone()];
-        let triple = value.starts_with("\"\"\"") || value.starts_with("'''");
-        let quotes = if triple { 3 } else { 1 };
         Ok(Declaration {
             line: self.line(at),
             name: name.to_owned(),
             revision: revision.to_owned(),
-            revision_at: span.start + quotes..span.end - quotes,
         })
     }
 }
 
 /// Reads a manifest as TOML and returns each package it declares from this repository, and
 /// each place that names the repository and cannot be read as such a declaration, in the
-/// order in which their `git` values and keys stand. [`check`] and the `move-pin` program
-/// both read manifests through this.
+/// order in which their `git` values and keys stand.
 ///
 /// A declaration is a table whose `git` is this repository, wherever it stands: inside
 /// another table, another declaration or an array too. A key that names the repository is
@@ -237,7 +223,7 @@ impl Reading<'_> {
 /// declares nothing.
 ///
 /// A `rev` that is no full commit hash is left to the caller: [`check`] refuses it.
-pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
+fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
     let mut reading = Reading {
         manifest,
         found: Vec::new(),
@@ -257,7 +243,7 @@ pub fn declarations(manifest: &str) -> Vec<Result<Declaration, Unreadable>> {
 /// Returns a summary when every declaration across the manifests names one 40-character
 /// hexadecimal revision, and otherwise a report naming each revision with its declarations,
 /// each unreadable/invalid line, or each manifest that declared no pin. Only the report of
-/// differing revisions ends with a remedy: the `move-pin --align` command.
+/// differing revisions ends with a remedy.
 ///
 /// Refuses an empty `manifests` slice and any manifest that declares zero packages from
 /// [`REPOSITORY`].

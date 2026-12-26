@@ -4763,14 +4763,10 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
- "image",
  "libc",
- "proc-macro2",
- "quote",
  "serde",
  "serde_json",
  "sha2",
- "syn 2.0.119",
  "tempfile",
  "toml",
  "x11rb",
@@ -4806,10 +4802,8 @@ dependencies = [
 name = "unfolded-seat-client"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "libc",
  "serde_json",
- "sha2",
  "tempfile",
  "unfolded-seat-protocol",
 ]
