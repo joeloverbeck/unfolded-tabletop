@@ -1,6 +1,4 @@
-use unfolded_dev_tools::shared_pins::{
-    Args, Failure, REPOSITORY, check, check_files, declarations, run,
-};
+use unfolded_dev_tools::shared_pins::{Args, Failure, REPOSITORY, check, check_files, run};
 
 const REPO_URL: &str = "https://github.com/joeloverbeck/unfolded-tabletop";
 const REV_A: &str = "5e4ca4d3a5d9e50db1b0864123e19d511278a3c0";
@@ -103,7 +101,7 @@ fn one_drifting_declaration_in_either_manifest_names_both_revisions() {
 }
 
 #[test]
-fn the_report_of_a_split_ends_with_the_command_that_mends_it() {
+fn the_report_of_a_split_ends_with_what_mends_it() {
     let (root, tools) = sample_manifests(REV_A);
     let report = check(&[
         ("Cargo.toml", &drift(&root, "wgpu-hal", REV_A, REV_B)),
@@ -120,8 +118,7 @@ fn the_report_of_a_split_ends_with_the_command_that_mends_it() {
     tools/Cargo.toml:2 unfolded-dev-tools
   9ab6f1ebc3c4162a09681d5d215f26c04cd93cd8
     Cargo.toml:7 wgpu-hal
-Move them all to one revision with a checkout of unfolded-tabletop:
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- --align <game checkout> <full commit hash>
+Move them all to one revision, then let Cargo refresh each lockfile.
 "
     );
 }
@@ -480,7 +477,6 @@ fn a_manifest_that_is_not_toml_is_refused_by_line_when_it_names_the_repository()
         report.contains("\n  Cargo.toml:2: is not valid TOML: "),
         "{report}"
     );
-    assert_eq!(declarations("b = = 1\n"), []);
 }
 
 #[test]

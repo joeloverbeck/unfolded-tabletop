@@ -4,14 +4,12 @@
 //! and the runtime crate does not depend on it.
 //!
 //! A consumer may embed [`reader`], [`check`], [`process`], [`shared_pins`], [`bevy_version`],
-//! [`source_analysis`], [`window_capture`], [`build_slot`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same reading,
-//! admission and recording commands in a
-//! process of their own, which installs its interrupt handler there. Reader arguments keep their
+//! [`window_capture`], [`digest`] and [`copy_verified`], or call [`run_cli`] for the same
+//! reading and recording commands in a process of their own, which installs its interrupt
+//! handler there. Reader arguments keep their
 //! explicit byte limits, paging cursors and source hashes; recording keeps complete
 //! logs, source fingerprints, interruption and child cleanup. What they produce is
-//! mechanical evidence, not authority to accept or publish a result. The
-//! `compare-captures` binary is not part of [`run_cli`], so the commands a consumer
-//! wraps through it are unchanged.
+//! mechanical evidence, not authority to accept or publish a result.
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
@@ -23,12 +21,10 @@ use std::{
 };
 
 pub mod bevy_version;
-pub mod build_slot;
 pub mod check;
 pub mod process;
 pub mod reader;
 pub mod shared_pins;
-pub mod source_analysis;
 pub mod window_capture;
 
 #[derive(Parser)]
@@ -46,7 +42,6 @@ enum Command {
     CheckSummary(check::summary::Args),
     ResourceSummary(check::resources::summary::Args),
     RecordCheck(check::CheckArgs),
-    BuildSlot(build_slot::Args),
 }
 
 /// Run the shared commands in a dedicated process. Installs one interrupt handler;
@@ -61,7 +56,7 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
             return code;
         }
     };
-    let failure = if matches!(cli.command, Command::RecordCheck(_) | Command::BuildSlot(_)) {
+    let failure = if matches!(cli.command, Command::RecordCheck(_)) {
         1
     } else {
         2
@@ -73,7 +68,6 @@ pub fn run_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
         Command::CheckSummary(args) => check::summary::run(args),
         Command::ResourceSummary(args) => check::resources::summary::run(args),
         Command::RecordCheck(args) => check::run(args),
-        Command::BuildSlot(args) => build_slot::run(args),
     });
     match result {
         Ok(code) => code,

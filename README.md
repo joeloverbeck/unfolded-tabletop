@@ -23,14 +23,12 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-record-replacement` | A game's save record, on a locked, staged replacement that keeps the previous record | never |
 | `unfolded-assets` | Bounded and SHA-256-verified reads, bounded PNG crops, and publication of a prepared directory | never |
 | `unfolded-seat-protocol` | The agent seat's wire vocabulary: requests, statuses and the `refused` start line | never |
-| `unfolded-seat-client` | A client for a held agent seat and for a live interactive stdio agent seat, on Unix, the keeping of a held table running, and the `held-start` tool | never |
+| `unfolded-seat-client` | A client for a held agent seat and for a live interactive stdio agent seat, on Unix, and the keeping of a held table running | never |
 | `unfolded-agent-players` | For a game's agent players, on Unix: the player's side of its socket, one request and one answer, the folders their sessions run in, and the table's record of who holds each seat and of what each session waits for | never |
 | `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
-| `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, X11 client geometry and pixels, and the `compare-captures` tool | never |
-| `unfolded-dev-tools::source_analysis` | Rust module-tree walking, item diffing against a base revision, and changed helpers and removed items reached by visible name in one test target | never |
+| `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, and X11 client geometry and pixels | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
-| `unfolded-dev-tools::build_slot` | Checking free disk space and waiting for a quiet window with no heavy Cargo tree or user systemd `run-*.scope` before running a heavy command, and `unfolded-dev-tools build-slot` | never |
 | `unfolded-tabletop::camera`, feature `render` | Table camera orbit, pan, wheel, scene-drag capture and follow, gathering its own input | yes |
 | `unfolded-tabletop::capture`, feature `render` | A host's plugins with no window, a surface every marked camera renders to, and one capture that waits until the table is ready | yes |
 | `unfolded-tabletop::card`, feature `render` | Rounded physical-card meshes: face, body, pile and outline | yes |
@@ -128,36 +126,6 @@ Some calls still return text:
 - `loading::required_assets`, whose failures and pending assets are lines.
 
 `unfolded-dev-tools` reports to the person running a tool.
-
-## Tools
-
-These tools run from a checkout of this repository, and a game need not pin them.
-Run any of them with `--help` for its full description.
-
-- **`held-start`** records one held start of a game's agent seat as pull-request
-  evidence, with the game's revision beside any captures. The held seat is Linux
-  only. Run it from the game's checkout:
-
-  ```sh
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-seat-client --bin held-start -- \
-    --request '{"op":"settle"}' --request '{"op":"capture","path":"table.png"}' \
-    <out-dir> <case> -- <game executable> <its seat options>
-  ```
-
-- **`compare-captures`** compares two captures of the same table:
-
-  ```sh
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin compare-captures -- \
-    <before.png> <after.png> [--ignore x,y,width,height] [--threshold <level>] [--limit <count>] [--crop <png>]
-  ```
-
-- **`move-pin`** moves every pin of this repository in a game's checkout to one
-  revision and refreshes its lockfiles:
-
-  ```sh
-  cargo run --manifest-path …/unfolded-tabletop/Cargo.toml -p unfolded-dev-tools --bin move-pin -- \
-    <game checkout> <full commit hash>
-  ```
 
 ## Working on this repository
 
