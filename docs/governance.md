@@ -139,7 +139,7 @@ On 2026-12-21 the owner accepted a further scoped `EVID-6` waiver under `ADOPT-2
 
 On 2026-12-22 Poker's main, at `e10c89c`, had adopted none of these mechanisms, and the ticket that is to use them, [Poker #37](https://github.com/joeloverbeck/poker-unfolded/issues/37), was open ([history](governance-history.md#poker-unfolded-window-waiver)). The decision preserves previous uses outside its scope, and every other waiver keeps its own terms.
 
-Poker adopted all five mechanisms on 2026-12-22, when [Poker #43](https://github.com/joeloverbeck/poker-unfolded/pull/43) merged at `e05499e` ([history](governance-history.md#poker-unfolded-window-waiver)). That merge was the real use in Poker that the exact rule above still required. From that day the extension of the [Campaign Unfolded waiver](#campaign-unfolded-waiver) covers Campaign's use of each of them.
+Poker adopted all five mechanisms on 2026-12-22, when [Poker #43](https://github.com/joeloverbeck/poker-unfolded/pull/43) merged at `e05499e` ([history](governance-history.md#poker-unfolded-window-waiver)). That merge was the real use in Poker that the exact rule above still required. From that day the extension of the [Campaign Unfolded waiver](#campaign-unfolded-waiver) covers Campaign's use of each of them. Poker stopped using `geometry` and `capture` on 2026-12-26, when it removed its native tests and [Poker #106](https://github.com/joeloverbeck/poker-unfolded/pull/106) merged at `81fb461`. It still uses the other three.
 
 The same decision covers existing uses in other games, for these mechanisms only and on the terms above:
 
