@@ -16,7 +16,7 @@ GitHub Issues and pull requests are this repository's single work-control plane 
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
-- **Merge a pull request** (Jon's standing choice, 2026-12-22): once review and the checks have passed, merge this repository's pull request without asking: `gh pr merge <n> --merge --match-head-commit <sha>`. If a stop named in the ticket's brief, or one of `OPS-4`'s, was reached, ask first. The issue stays open until Jon accepts the result. A game's pull request follows that game's own rule.
+- **Merge a pull request** (Jon's standing choice, 2026-12-22): for work that Jon selected, once review and the checks have passed, merge this repository's pull request without asking: `gh pr merge <n> --merge --match-head-commit <sha>`. If a stop named in the ticket's brief, or one of `OPS-4`'s, was reached, ask first. The issue stays open until Jon accepts the result. A game's pull request follows that game's own rule.
 - **Cite source** with a link to a full commit, so that the lines stay the ones cited.
 - **Public text:** this repository is public. Read [what to leave out about the private games](consumers.md#public-evidence) before posting.
 

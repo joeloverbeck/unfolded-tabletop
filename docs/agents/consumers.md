@@ -35,12 +35,12 @@ Before opening work in a game, look at its limit on completed work items (`WORK-
 | Arkham Unfolded, paused | `scripts/check` | `scripts/tools merge-reviewed`. Issues, comments and pull request text go through `scripts/tools publish`. |
 | Netrunner Unfolded | `scripts/check` | `gh pr merge --merge --match-head-commit` |
 | Cuba Libre Unfolded | `scripts/heavy scripts/check` | `For #N` or `Part of #N`; merging closes no issue |
-| Baseball Highlights Unfolded | `scripts/check` | `Refs #N`, no closing keyword |
+| Baseball Highlights Unfolded | `scripts/check`, and `scripts/check --delivery` after a pin move | `Refs #N`, no closing keyword |
 | Campaign Unfolded | `scripts/check-workspace` | `docs/agents/merging.md`: a closing reference for each ticket the pull request completes |
-| Poker Unfolded | `scripts/check`, and `scripts/check-window` after a change to its window | `For #N` while acceptance remains |
-| `mudsong`, private | `cargo xtask verify` | `cargo xtask merge`. Each adoption needs a work-item slot that Jon grants. |
-| Between Tides, private | `cargo xtask verify` | its own instructions |
+| Poker Unfolded | `scripts/check`, and `scripts/check-window` after a pin move or a change to its window | `For #N` while acceptance remains |
+| `mudsong`, private | its own instructions | its own instructions. Each adoption needs a work-item slot that Jon grants. |
+| Between Tides, private | its own instructions | its own instructions |
 
-- **Arkham** is the only game whose agent seat keeps Bevy's pipelined rendering, which moves the render world to its own thread once the app is built. Code that adds to a sub-app must do it before that, and only Arkham's run shows a mistake. It pins this repository in two manifests.
+- **Arkham** is the only game whose agent seat keeps Bevy's pipelined rendering, which moves the render world to its own thread once the app is built. Code that adds to a sub-app must do it before that, and only Arkham's run shows a mistake.
 - **Campaign** keeps Bevy in its window package only. Its table must reach no Bevy.
 - **Cuba Libre** refuses seat input as busy while a map space's hover dwell runs: `point` and `settle` before a `drag`, `scroll` or `activate`.

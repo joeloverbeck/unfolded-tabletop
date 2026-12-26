@@ -65,7 +65,7 @@ If required text cannot be located or read, substantive work is unauthorized. Pr
 
 ### Issue tracker
 
-Issues live in this repo's GitHub Issues, managed with `gh`. See `docs/agents/issue-tracker.md`.
+Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before you post, merge or close.
 
 ### Triage labels
 
@@ -90,5 +90,4 @@ Jon's standing choice for `/code-review` in Claude Code (2026-12-13, naming the 
 Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
 It prints this checkout's constitution revision and the exact text of each named
 rule. Print its whole output, three or four IDs a call: a read is complete when
-its last line is `End of rules`. If `rule` is unavailable or needs revision
-verification, follow [the constitution reader setup](docs/testing.md#constitution-reader).
+its last line is `End of rules`. If `rule` is unavailable, follow [the constitution reader setup](docs/testing.md#constitution-reader).

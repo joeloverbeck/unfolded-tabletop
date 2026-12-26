@@ -12,7 +12,7 @@ The default tests need no graphics adapter, desktop, game assets or sibling chec
 
 - **Rust** comes from `rust-toolchain.toml` through Rustup, and the locked dependencies need the network on a cold Cargo cache.
 - **On `PATH`:** `git`, ShellCheck, and Lychee 0.24.2 (`cargo install lychee --locked --version 0.24.2`).
-- **A short temporary directory:** a socket's path must stay within 107 bytes.
+- **A plain temporary directory:** its path is short, since a socket's must stay within 107 bytes, and holds only ASCII letters, digits, `/`, `.`, `_` and `-`. Programs can run from it.
 - **Memory:** `.cargo/config.toml` sets four build jobs and no debug info, since unbounded links of the Bevy tests can exhaust a session's memory.
 
 Two ignored tests need a Vulkan device. Run them after a change to `pipeline` or `image_set`:
