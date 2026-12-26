@@ -33,7 +33,7 @@ A side or character of a game that one player plays, as Cuba Libre has factions 
 _Avoid_: agent seat (the windowless table an agent sits at alone)
 
 **Host**:
-The part of a game that receives its agent players' requests, drives `Seats`, and constructs its answers, views, and words. Distinct from the "Seat host" rows of `docs/agents/consumers.md`, which describe how a game hosts its windowless agent seat (`unfolded-tabletop::seat`).
+The part of a game that receives its agent players' requests, drives `Seats`, and constructs its answers, views, and words. Distinct from how a game hosts its windowless agent seat (`unfolded-tabletop::seat`).
 _Avoid_: server, seat host, transport
 
 **Player's folder**:

@@ -1,72 +1,11 @@
 #!/usr/bin/env bash
+# This repository's one check, which CI runs too.
 set -euo pipefail
 
-usage() {
-  cat <<'EOF'
-usage: scripts/check [--docs]
-
-Run this repository's checks.
-
-  --docs  For a change to Markdown alone: run only the steps before the first that
-          compiles (scripts/check-text), which need no build slot. It refuses when any
-          other file differs from the commit where the branch left origin/main, committed
-          or not. Untracked files that Git ignores do not count. The pull request's hosted
-          check still has to run the other steps.
-EOF
-}
-
-# The arguments' count tells no argument from an empty one.
-case $#:${1-} in
-  0:) docs=false ;;
-  1:--docs) docs=true ;;
-  *)
-    usage >&2
-    exit 2
-    ;;
-esac
-
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-head=$(git rev-parse HEAD)
-
-# Say that the named mode passed, unless HEAD moved while it ran.
-passed() {
-  local end_head uncommitted
-  end_head=$(git rev-parse HEAD)
-  if [[ $end_head != "$head" ]]; then
-    printf 'error: HEAD moved during scripts/check (%s -> %s)\n' "$head" "$end_head" >&2
-    exit 1
-  fi
-  uncommitted=$(git status --porcelain --untracked-files=all | wc -l)
-  printf '%s: passed on %s (%s uncommitted)\n' "$1" "$head" "$uncommitted"
-}
-
-if "$docs"; then
-  base=$(git merge-base HEAD refs/remotes/origin/main) || {
-    echo "error: cannot find where this branch left origin/main; fetch it, or run scripts/check" >&2
-    exit 1
-  }
-  # The commit, the index and the working tree can each hold a change that the others do not.
-  # Without rename detection, a renamed file is listed under both its names.
-  others=$(
-    {
-      git diff --name-only --no-renames "$base" HEAD -- ':(exclude)*.md' &&
-        git diff --name-only --no-renames --cached "$base" -- ':(exclude)*.md' &&
-        git diff --name-only --no-renames "$base" -- ':(exclude)*.md' &&
-        git ls-files --others --exclude-standard -- ':(exclude)*.md'
-    } | sort -u
-  )
-  if [[ -n $others ]]; then
-    printf 'error: these changed files are not Markdown, so --docs does not cover them; run scripts/check\n%s\n' "$others" >&2
-    exit 1
-  fi
-  scripts/check-text
-  passed 'check --docs'
-  printf 'check --docs: compared with %s, where the branch left origin/main\n' "$base"
-  echo "check --docs: left out Clippy, the packages' dependency checks, rustdoc and the Rust tests. The pull request's hosted check still has to run them."
-  exit
-fi
-
-scripts/check-text
+cargo fmt --all -- --check
+git ls-files -z -- scripts | xargs -0 -r shellcheck --norc -x -S style --
+scripts/check-docs
 cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings
@@ -105,4 +44,4 @@ cargo test --locked -q -p unfolded-tabletop --features seat
 # regression tests with its own lockfile, as vendor/wgpu-hal/ARKHAM_PATCH.md records.
 cargo test --locked -q --manifest-path vendor/wgpu-hal/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
   --lib --no-default-features --features vulkan vulkan::upload_memory::tests
-passed check
+echo "check: passed"
