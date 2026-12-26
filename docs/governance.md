@@ -123,25 +123,6 @@ On the same day the owner [read](https://github.com/joeloverbeck/poker-unfolded/
 
 The same decision corrects the accepted risk above. Poker is not the first game to deal concealed cards to such opponents from this generator: at `f675631`, Baseball Highlights' main on 2026-12-21, that game dealt both clubs' hands from it and withheld each from the other club, which Claude Code or Codex could manage. The accepted risk is otherwise unchanged.
 
-## Planted-fault waiver
-
-On 2026-12-21 the owner accepted a scoped `EVID-6` waiver under `ADOPT-2` for one command that plants a fault, runs a check and restores the code (#213). It does not edit the constitution. Its authoritative text is the [owner's decision](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913128947) on #213, as the [owner's decisions at activation](https://github.com/joeloverbeck/unfolded-tabletop/issues/213#issuecomment-7913264358) the same day widened its scope to Between Tides and replaced its appetite; this is its record here, carried by the extraction made under it.
-
-| Field | Accepted boundary |
-| --- | --- |
-| Exact rule | `EVID-6`: three materially different real design cases and one further holdout |
-| Scope | One command in `unfolded-dev-tools` that plants a fault, runs a check and restores, as Campaign Unfolded and Cuba Libre Unfolded use it in place of their scripts, as Between Tides uses it, and as Poker Unfolded uses it for its probes |
-| Reason | Two games wrote it separately within three days, each lacks what the other learned, and Poker may not write a third |
-| Accepted risk | Two designed cases may share an assumption, so a later game may force an interface change or a reversal |
-| Appetite | Two active hours for the command and the first comparison against both scripts and, if that comparison holds, up to six more for the four games' adoptions |
-| Ends | A ninth game, publication to crates.io or a promise of general reuse, loss of the second real consumer, or either game failing to adopt |
-
-For Poker this is the one decision under `ADOPT-2` that its engineering foundation asks for before it adopts anything outside `unfolded-random`, and it leaves the [Poker Unfolded waiver](#poker-unfolded-waiver) as it was. It calls for no reassessment of another game's boundary, since no game used the command at this record.
-
-All four games adopted the command on 2026-12-21 ([history](governance-history.md#unfolded_dev_toolsplanted_fault-and-the-plant-fault-tool)). Campaign and Cuba Libre both adopted, so the waiver's last end did not occur; its other ends stand.
-
-On 2026-12-24 the owner [read](https://github.com/joeloverbeck/unfolded-tabletop/issues/275#issuecomment-8045451882) this waiver as covering a list of faults that one run of the command plants, each by itself, for one check (#275): it is the same command for the same games. Its other terms and its ends stand.
-
 ## Poker Unfolded window waiver
 
 On 2026-12-21 the owner accepted a further scoped `EVID-6` waiver under `ADOPT-2`, for the first illustrated hand of Poker Unfolded, the eighth game. It does not edit the constitution. Its authoritative text is the [owner's decision](https://github.com/joeloverbeck/poker-unfolded/issues/36#issuecomment-7923497462) on Poker spec [#36](https://github.com/joeloverbeck/poker-unfolded/issues/36); this is its record here.
@@ -276,7 +257,6 @@ Each row names the boundary of the newest game that uses its mechanism, which un
 | `drawable_text` | Baseball Highlights extension for normalizing externally authored UTF-8 talk text to printable ASCII for Bevy's built-in default typeface in Arkham Unfolded's table talk and Baseball Highlights' Combined Press Box | [Baseball Highlights #264](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/264) |
 | `unfolded_dev_tools::shared_pins` | Baseball Highlights extension; [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Poker Unfolded window waiver](#poker-unfolded-window-waiver); [Shared-pins waiver](#shared-pins-waiver), for Netrunner Unfolded and Cuba Libre Unfolded ([history](governance-history.md#unfolded_dev_toolsshared_pins)) | [Baseball Highlights #273](https://github.com/joeloverbeck/baseball-highlights-unfolded/issues/273), #234 |
 | `unfolded_dev_tools::bevy_version` | Written here for #197 under [ADR 0001](adr/0001-keep-every-game-on-the-newest-bevy.md): [Poker Unfolded window waiver](#poker-unfolded-window-waiver); [Campaign Unfolded waiver](#campaign-unfolded-waiver); [Baseball Highlights extension](#baseball-highlights-extension) ([history](governance-history.md#unfolded_dev_toolsbevy_version)) | #197 |
-| `unfolded_dev_tools::planted_fault` and the `plant-fault` tool | [Planted-fault waiver](#planted-fault-waiver), for Campaign Unfolded, Cuba Libre Unfolded, Between Tides and Poker Unfolded, which all adopted it on 2026-12-21 ([history](governance-history.md#unfolded_dev_toolsplanted_fault-and-the-plant-fault-tool)) | #213 |
 | `unfolded_dev_tools::build_slot` and `unfolded-dev-tools build-slot` | [Build-slot waiver](#build-slot-waiver), for `unfolded-tabletop` and Baseball Highlights Unfolded, which adopted it on 2026-12-22 in [Baseball Highlights #355](https://github.com/joeloverbeck/baseball-highlights-unfolded/pull/355) (`ec428b3`) ([history](governance-history.md#unfolded_dev_toolsbuild_slot-and-unfolded-dev-tools-build-slot)) | #217, #219, #223 |
 | `unfolded-random`'s generator, index and shuffle | [Poker Unfolded waiver](#poker-unfolded-waiver); for Campaign Unfolded's use of the generator and index, also the [Campaign Unfolded waiver](#campaign-unfolded-waiver) as extended on 2026-12-21 ([history](governance-history.md#randomfresh_seed-and-unfolded-randoms-generator-index-and-shuffle)) | this file |
 | `capture` | [Campaign Unfolded waiver](#campaign-unfolded-waiver) as widened on 2026-12-15 | this file |
