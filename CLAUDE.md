@@ -1,21 +1,14 @@
 # Shared tabletop candidate
 
-Read `GLOSSARY.md` before work. Then read what the work touches, and of a file only
-the parts named here. A file's opening is what stands before its first `##`.
+Read `GLOSSARY.md` before work, then what the work touches:
 
-- Before work on a mechanism or a tool that games run: `README.md` and the
-  mechanism's rustdoc.
-- Before extracting a mechanism or adding a consumer: the opening of
-  `docs/governance.md`, the row of the mechanism, or of its module or package
-  (`grep '^| [^|]*<name>' docs/governance.md`), and each boundary that row names.
-  A new mechanism has no row: read the boundaries of the games that are to use it.
-- Before work in a consumer: the opening of `docs/agents/consumers.md`, that game's
-  section and the section for the kind of change.
-- Before running or changing tests, or publishing any change: the opening of
-  `docs/testing.md`, then its section for recording a check, a check that can outlast
-  the shell, a probe of this repository or with a game's dependencies, or a new host
-  or test requirement.
-- Before setting up Claude Code or Codex for an agent player: `docs/agents/clients.md`.
+- A mechanism or tool that games use: `README.md` and its rustdoc.
+- Sharing a new mechanism, or a new consumer: `docs/governance.md`.
+- Work that reaches a game: `docs/agents/consumers.md`.
+- Running or changing tests: `docs/testing.md`.
+- Setting up Claude Code or Codex for an agent player: `docs/agents/clients.md`.
+
+**No process machinery unasked** (Jon, 2026-12-26). When something snags, work around it and finish the task. Do not add, propose or open tickets for checks, scripts, hooks, tests of tooling, or skill and doc rules because of it. If it cost real time or risked data, say so in one sentence at the end. Never plant faults or run mutation tests unless Jon asks for that by name. Do not install or run a retrospective skill. A product bug found on the way still gets a ticket.
 
 Issues in this repository own current work. Preserve consumer rules, layout, asset
 policy and native-operation policy in their repositories.
@@ -72,7 +65,7 @@ If required text cannot be located or read, substantive work is unauthorized. Pr
 
 ### Issue tracker
 
-Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before any `gh` read, multiline body, source-link citation, pull-request open or merge, or issue close.
+Issues live in this repo's GitHub Issues, managed with `gh`. Read `docs/agents/issue-tracker.md` before you post, merge or close.
 
 ### Triage labels
 
@@ -81,6 +74,10 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/agents/domain.md`.
+
+### Skills
+
+The skills are those of `mattpocock/skills` at `688f28b`, with a few lines of this repository's own, and `bevy-pass`. When you take a newer version, leave out `/retro` and every mention of it.
 
 ### Standing choices for subagents
 
@@ -93,5 +90,4 @@ Jon's standing choice for `/code-review` in Claude Code (2026-12-13, naming the 
 Run `rule <ID>...` from inside this checkout, for example `rule BOUND-2 INT-1`.
 It prints this checkout's constitution revision and the exact text of each named
 rule. Print its whole output, three or four IDs a call: a read is complete when
-its last line is `End of rules`. If `rule` is unavailable or needs revision
-verification, follow [the constitution reader setup](docs/testing.md#constitution-reader).
+its last line is `End of rules`. If `rule` is unavailable, follow [the constitution reader setup](docs/testing.md#constitution-reader).

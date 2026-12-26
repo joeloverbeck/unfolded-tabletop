@@ -162,11 +162,11 @@ Run any of them with `--help` for its full description.
 ## Working on this repository
 
 Work is tracked in this repository's GitHub issues. Before publishing a change, run
-the check that `docs/testing.md` names for it.
+`scripts/check` as `docs/testing.md` says.
 
 - `CLAUDE.md`: the repository's constitution and the rules it adopts.
 - `CODING_STANDARDS.md`: the review rules, including what belongs in this README.
-- `docs/testing.md`: how to check this repository and record it, and what the tests need from a host.
+- `docs/testing.md`: how to check this repository, and what the tests need from a host.
 - `docs/governance.md`: the evidence boundaries under which each mechanism is shared.
 - `docs/provenance.md`: where each mechanism came from, and how to roll one back.
-- `docs/agents/consumers.md`: what each consumer needs from work that changes it.
+- `docs/agents/consumers.md`: what to know before work here reaches a consumer.
