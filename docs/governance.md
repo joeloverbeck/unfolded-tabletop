@@ -8,14 +8,16 @@ The constitution is `docs/principles/principles-for-repos.md`; `CLAUDE.md` names
 
 > Jon's games may share a concrete, game-neutral mechanism here once one game uses it and a second uses it or has an open ticket that needs it. No waiver or record per adoption. Each game runs its own check when it moves its pin. This ends if the code is published for general use.
 
-| Field | Boundary |
+| Field | Accepted boundary |
 | --- | --- |
 | Exact rule | `EVID-6` |
 | Scope | Concrete mechanisms that hold no game's rules, owned here and used by Jon's games |
 | Reason | The games are the only real products. A waiver, a reading and a history entry for each adoption cost more than they protected |
-| Risk | Two games can share a mistaken assumption that a later one exposes, so an interface may have to change or be taken back. **The agent's proposal; Jon has not confirmed it yet** |
-| Appetite | That of the ticket that shares the mechanism. **The agent's proposal; Jon has not confirmed it yet** |
+| Risk | Two games can share a mistaken assumption that a later one exposes, so an interface may have to change or be taken back |
+| Appetite | That of the ticket that shares the mechanism |
 | Ends | When the code is published for general use, as on crates.io |
+
+Jon accepted the risk and the appetite in a second answer the same day, since the first question had named neither.
 
 It replaces every earlier waiver, extension and reading recorded in this file and in `docs/governance-history.md`, both of which Git holds at `79c55da`. Their time limits and end conditions have lapsed, except where a game's own spec holds them.
 
