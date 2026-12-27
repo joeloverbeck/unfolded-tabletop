@@ -2,7 +2,7 @@
 
 While you work, run the tests of what you change. Run `scripts/check` once before merging, or let the hosted run be that check: CI runs the same script on Ubuntu, and it must pass on the pull request's head. A change to Markdown alone needs only `scripts/check-docs` locally.
 
-`scripts/check` checks formatting, the shell scripts, local Markdown links, Clippy, that no Bevy-free package reaches Bevy, rustdoc and the tests. It does not replace any consumer's own checks: assets, GPU, a real render through the seat and saved-game continuity stay with each game.
+`scripts/check` checks formatting, the shell scripts, local Markdown links, Clippy, that no Bevy-free package reaches Bevy, that the `waker` feature brings no renderer, rustdoc and the tests. It does not replace any consumer's own checks: assets, GPU, a real render through the seat and saved-game continuity stay with each game.
 
 Give each worktree or clone of this repository a Cargo target of its own. Two copies that share one can run each other's programs.
 

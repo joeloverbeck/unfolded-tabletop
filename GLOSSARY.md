@@ -44,6 +44,14 @@ _Avoid_: checkout, workspace
 The official program that an agent player's session runs in, Claude Code or Codex; "client" for short where nothing else is one. Its home is the folder of its own configuration and sign-in.
 _Avoid_: seat client (the program that drives an agent seat), consumer
 
+**Tool server**:
+The program that an agent client starts for its session, through which the session plays one player seat. The game's tools are all that it offers.
+_Avoid_: host (the part of the game that answers it), agent seat, bridge
+
+**Session record**:
+Everything that a player seat's sessions asked their tool server and were told, and how the last one was started, kept for the owner outside the player's folder. The game reads it to look for what the seat may not know.
+_Avoid_: log, transcript (the agent client's own file)
+
 **Launch profile**:
 Everything that a launch gives an agent client's session: its arguments, its environment and the files written for it. A game's client check holds for one launch profile, named by its fingerprint.
 _Avoid_: configuration, settings

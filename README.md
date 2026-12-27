@@ -27,6 +27,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-agent-players` | For a game's agent players, on Unix: the player's side of its socket, one request and one answer, the folders their sessions run in, and the table's record of who holds each seat and of what each session waits for | never |
 | `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
 | `unfolded-client-launch` | Starting an official Claude Code or Codex client in a game's seat, on Unix, with the owner's subscription: the checks before play, homes and folders apart from the owner's own setup, the launch profile, and a fresh or continued session run to its end | never |
+| `unfolded-tool-server` | A player seat's tool server, on Unix: the game's own tools for an agent client's session over MCP, calls that stay open until the game answers them, the seat left when the client ends, and the owner's record of what the session was sent | never |
 | `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, and X11 client geometry and pixels | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
@@ -48,7 +49,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-tabletop::label_anchor`, feature `render` | Keeping a UI node of your own over a world point or entity | yes |
 | `unfolded-tabletop::window_size`, feature `render` | A log line for each size the primary window settles at | yes |
 | `unfolded-tabletop::seat`, feature `seat` | The agent seat, in batch form or held on a local socket; enables `render` | yes |
-| `unfolded-tabletop::agent_transport`, feature `seat` | `unfolded-agent-transport`'s items under this path, and a waker for a table in a winit window | yes |
+| `unfolded-tabletop::agent_transport`, feature `waker` | `unfolded-agent-transport`'s items under this path, and a waker for a table in a winit window. `seat` enables it; alone it brings no renderer | yes |
 
 "Never" holds under every feature set, and `scripts/check` fails if Bevy appears
 below any of those packages. `unfolded-random` has no dependencies at all.
@@ -60,8 +61,8 @@ workspace, so that you read the revision you pin.
 ## Using it
 
 Depend on each package you use at one immutable `rev`. If you build Bevy rendering,
-through `unfolded-tabletop`'s `render` feature or `seat`, which enables it, also patch
-`wgpu-hal` at that `rev`:
+through `unfolded-tabletop`'s `render` feature or `seat`, which enables it, or draw your own
+way with `wgpu` beside the `waker` feature, also patch `wgpu-hal` at that `rev`:
 
 ```toml
 [dependencies]
@@ -85,8 +86,8 @@ wgpu-hal = { git = "https://github.com/joeloverbeck/unfolded-tabletop", rev = "<
 - **Keep Bevy out of crates without an interface.** A crate with no interface in it
   depends only on the Bevy-free packages it uses, so Cargo can never link Bevy into
   it. The crate that holds your interface also depends on `unfolded-tabletop`, which
-  brings none of the other packages except, under `seat`, `unfolded-seat-protocol` and
-  `unfolded-agent-transport`.
+  brings none of the other packages except, under `seat`, `unfolded-seat-protocol`, and,
+  under `seat` or `waker`, `unfolded-agent-transport`.
 - **Name each mechanism by its own package**: `unfolded_random::SeededRandom`, not
   a path through `unfolded_tabletop`.
 - **Moving your pin:** read `CHANGELOG.md` for what changed between the two

@@ -4841,6 +4841,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "unfolded-tool-server"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unfolded-agent-players",
+ "unfolded-agent-transport",
+ "unfolded-client-launch",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"

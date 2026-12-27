@@ -10,6 +10,14 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 # Only the table package has features.
 cargo clippy --locked -p unfolded-tabletop --all-targets --features render -- -D warnings
 cargo clippy --locked -p unfolded-tabletop --all-targets --features seat -- -D warnings
+cargo clippy --locked -p unfolded-tabletop --all-targets --features waker -- -D warnings
+# A window that draws its own way takes the waker without a renderer.
+waker_tree=$(cargo tree --locked -p unfolded-tabletop --features waker --target all -e normal,build \
+  --prefix none --format '{p}')
+if grep -E '^(bevy_render|bevy_pbr|wgpu) ' <<<"$waker_tree"; then
+  echo "error: the waker brings a renderer" >&2
+  exit 1
+fi
 # The Bevy-free packages. Features only add dependencies, so a graph without
 # Bevy under all features on all targets has none under any feature set. Each
 # package is also linted alone: in a workspace build another member's features
