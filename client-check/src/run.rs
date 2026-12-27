@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
 use unfolded_client_launch::{Client, Launcher, Machine, Seat, Session, Start};
 use unfolded_client_terminals::{Heard, Terminals, Window};
@@ -83,6 +83,8 @@ pub(crate) struct Run<'a> {
     model: Server,
     script: Arc<Mutex<Script>>,
     seen: Mutex<Vec<String>>,
+    /// Where the terminals' server listens, once it has started.
+    socket: OnceLock<PathBuf>,
     _tls: Option<Tls>,
 }
 
@@ -166,6 +168,7 @@ impl<'a> Run<'a> {
             model,
             script,
             seen: Mutex::default(),
+            socket: OnceLock::new(),
             _tls: tls,
         })
     }
@@ -275,6 +278,12 @@ impl<'a> Run<'a> {
                 marker: self.check.marker,
             })
             .map_err(|why| format!("no window for {name}: {why}"))?;
+        if let Some(socket) = tmux(
+            &self.terminals,
+            &["display-message", "-p", "#{socket_path}"],
+        ) {
+            self.socket.get_or_init(|| socket.trim_end().into());
+        }
         let open = Open {
             run: self,
             name: name.to_owned(),
@@ -304,14 +313,10 @@ impl<'a> Run<'a> {
 
 impl Drop for Run<'_> {
     fn drop(&mut self) {
-        let socket = tmux(
-            &self.terminals,
-            &["display-message", "-p", "#{socket_path}"],
-        );
         self.terminals.end();
         // tmux 3.6 leaves the socket of a server that has ended.
-        if let Some(socket) = socket {
-            let _ = std::fs::remove_file(socket.trim_end());
+        if let Some(socket) = self.socket.get() {
+            let _ = std::fs::remove_file(socket);
         }
     }
 }
