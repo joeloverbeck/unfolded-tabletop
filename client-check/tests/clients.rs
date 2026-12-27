@@ -3,12 +3,13 @@
 //! tools or models.
 //!
 //! ```sh
-//! cargo test -p unfolded-client-check --test clients -- claude codex
+//! cargo test -p unfolded-client-check --test clients -- check claude codex
 //! ```
 //!
-//! Without a client's name it does nothing, since it needs that client at the version below.
-//! It uses no sign-in and no allowance, and takes about two minutes. After `claude` or
-//! `codex`, the names of parts hold the client to those alone: `-- codex cloud-tasks`.
+//! Without `check` as its first word, or with `check` alone, it skips and exits as a
+//! success, since it needs that client at the version below. It uses no sign-in and no
+//! allowance, and takes about two minutes. After `check` and `claude` or `codex`, the names
+//! of parts hold the client to those alone: `-- check codex cloud-tasks`.
 //!
 //! This executable is also the game's launching program (`launch`) and its seats' tool
 //! server (`serve`).
@@ -24,7 +25,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use unfolded_agent_players::client::Unanswered;
 use unfolded_agent_transport::{Protocol as Transported, Reply, Transport};
-use unfolded_client_check::{Call, Check, Handed, Moment, Owner, Part, Stop, Stuck, Table};
+use unfolded_client_check::{Call, Check, Handed, Moment, Owner, Stuck, Table};
 use unfolded_client_launch::{Client, Example, Game, Launcher, Machine, Pin, Seat, Start};
 use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Served, Server, Tool};
 
@@ -322,21 +323,6 @@ impl Drop for Tonight {
     }
 }
 
-/// Every part's name, and the part.
-fn part(name: &str) -> Part {
-    [
-        Part::Seats,
-        Part::Sitting,
-        Part::Stopped(Stop::Limit),
-        Part::Stopped(Stop::SignIn),
-        Part::CloudTasks,
-        Part::LeftAlone,
-    ]
-    .into_iter()
-    .find(|part| part.name() == name)
-    .unwrap_or_else(|| panic!("{name} is no part of a check"))
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -355,19 +341,6 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    let mut asked: Vec<(Client, Vec<Part>)> = Vec::new();
-    // Cargo's own options, such as `-q`, are none of the check's.
-    for word in words.iter().filter(|word| !word.starts_with('-')) {
-        match (Client::named(word), asked.last_mut()) {
-            (Some(client), _) => asked.push((client, Vec::new())),
-            (None, Some((_, parts))) => parts.push(part(word)),
-            (None, None) => panic!("name a client first: claude or codex"),
-        }
-    }
-    if asked.is_empty() {
-        println!("clients: skipped. Name an installed client to check: claude, codex.");
-        return ExitCode::SUCCESS;
-    }
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("client-check");
     let call = |tool| Call {
         tool,
@@ -382,38 +355,9 @@ fn main() -> ExitCode {
         table: &|owner, client, _| Ok(Box::new(Tonight::open(owner, client))),
         kept: &kept,
     };
-    let failed = thread::scope(|scope| {
-        let running: Vec<_> = asked
-            .into_iter()
-            .map(|(client, parts)| {
-                let check = &check;
-                scope.spawn(move || {
-                    let found = if parts.is_empty() {
-                        check.run(client)
-                    } else {
-                        check.parts(client, &parts)
-                    };
-                    (client, found)
-                })
-            })
-            .collect();
-        let mut failed = false;
-        for running in running {
-            let (client, found) = running.join().unwrap();
-            for seen in found.seen {
-                println!("{}: {seen}", client.name());
-            }
-            for problem in &found.problems {
-                eprintln!("{} FAILS: {problem}", client.name());
-            }
-            println!("{}: {} problems", client.name(), found.problems.len());
-            failed |= !found.problems.is_empty();
-        }
-        failed
-    });
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    check
+        .command(&words, |_| {
+            Err("the night watch is an example and records no pass".to_owned())
+        })
+        .into()
 }

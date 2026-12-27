@@ -9,11 +9,12 @@
 //! past that proxy fails the check.
 //!
 //! A game describes itself as a [`Check`], with a [`Table`] of its own that the check plays
-//! at:
+//! at, and hands its test executable's words (after any of its own) to [`Check::command`]:
 //!
 //! ```no_run
 //! use serde_json::json;
 //! use std::path::Path;
+//! use std::process::ExitCode;
 //! use std::time::SystemTime;
 //! use unfolded_client_check::{Call, Check, Handed, Moment, Owner, Part, Stuck, Table};
 //! use unfolded_client_launch::{Client, Game, Launcher, Machine};
@@ -39,27 +40,34 @@
 //!
 //! # fn open(owner: &Owner, client: Client, part: Part) -> Result<Chess, Stuck> { todo!() }
 //! # fn chess() -> Game { todo!() }
-//! let game = chess();
-//! let look = Call { tool: "look", arguments: json!({}) };
-//! let wait = Call { tool: "wait", arguments: json!({}) };
-//! let check = Check {
-//!     game: &game,
-//!     data: ".local/share/chess",
-//!     marker: "Type this line: ",
-//!     look,
-//!     wait,
-//!     // Opens the table as the owner would, in `Owner::env` alone.
-//!     table: &|owner, client, part| Ok(Box::new(open(owner, client, part)?)),
-//!     kept: Path::new("target/tmp/client-check"),
-//! };
+//! fn main() -> ExitCode {
+//!     let args: Vec<String> = std::env::args().skip(1).collect();
+//!     // Handle the game's own words first (such as launching a client or serving a seat).
+//!     let game = chess();
+//!     let look = Call { tool: "look", arguments: json!({}) };
+//!     let wait = Call { tool: "wait", arguments: json!({}) };
+//!     let check = Check {
+//!         game: &game,
+//!         data: ".local/share/chess",
+//!         marker: "Type this line: ",
+//!         look,
+//!         wait,
+//!         // Opens the table as the owner would, in `Owner::env` alone.
+//!         table: &|owner, client, part| Ok(Box::new(open(owner, client, part)?)),
+//!         kept: Path::new("target/tmp/client-check"),
+//!     };
 //!
-//! let found = check.run(Client::Codex);
-//! found.problems.iter().for_each(|problem| eprintln!("{problem}"));
-//! if found.problems.is_empty() {
-//!     // On the owner's own machine: this version may now play with this launch profile.
-//!     let data = Path::new("/home/owner/.local/share/chess");
-//!     let launcher = Launcher { game, machine: Machine::this(data) };
-//!     launcher.record_check(Client::Codex, SystemTime::now()).expect("it is recorded");
+//!     // Run with `-- check claude codex` (or add `--record` to record each passing client).
+//!     check
+//!         .command(&args, |client| {
+//!             let data = Path::new("/home/owner/.local/share/chess");
+//!             let launcher = Launcher { game, machine: Machine::this(data) };
+//!             let checked = launcher
+//!                 .record_check(client, SystemTime::now())
+//!                 .map_err(|why| format!("could not record pass: {why:?}"))?;
+//!             Ok(format!("recorded for version {}", checked.version))
+//!         })
+//!         .into()
 //! }
 //! ```
 //!
@@ -107,8 +115,26 @@
 //!   own rules what a seat was told, and what it shows once a seat's client has stopped or
 //!   ended ([`Table::judge`]).
 //! - **What a pass is worth.** Only the game's launcher acts on it: record it with
-//!   `Launcher::record_check`, and only after [`Check::run`] found no problem. The record
-//!   holds for that version and launch profile alone.
+//!   `Launcher::record_check`, and only after [`Check::run`] found no problem. [`Check::command`]
+//!   calls the game's recorder only when `--record` is given and every part of that client
+//!   passed, refusing `--record` with any named part before anything runs. The record holds
+//!   for that version and launch profile alone.
+//!
+//! # Running the command
+//!
+//! [`Check::command`] runs only when the first word is `check` with something after it:
+//!
+//! ```sh
+//! cargo test --locked --test clients -- check claude codex
+//! cargo test --locked --test clients -- check claude codex --record
+//! cargo test --locked --test clients -- check codex sitting cloud-tasks
+//! ```
+//!
+//! Without `check` as the first word, or with `check` alone, nothing runs: the command prints
+//! that it was skipped and exits as a success, so Cargo's test filters and options never start
+//! a client or fail a suite. After `check`, every word counts, and unknown words, misplaced
+//! parts or `--record` with a named part fail before anything runs. [`Check::run`] and
+//! [`Check::parts`] remain available for direct calls.
 //!
 //! # What it needs
 //!
@@ -134,6 +160,7 @@
 
 mod claude;
 mod codex;
+mod command;
 mod dialect;
 mod owner;
 mod parts;
@@ -142,6 +169,7 @@ mod run;
 mod server;
 mod trace;
 
+pub use command::Outcome;
 pub use owner::Owner;
 use run::Run;
 use serde_json::Value;
@@ -286,6 +314,21 @@ impl Part {
         parts
     }
 
+    /// The part whose name is `name`: `seats`, `sitting`, `limit`, `sign-in`,
+    /// `cloud-tasks` or `left-alone`.
+    pub fn named(name: &str) -> Option<Self> {
+        [
+            Self::Seats,
+            Self::Sitting,
+            Self::Stopped(Stop::Limit),
+            Self::Stopped(Stop::SignIn),
+            Self::CloudTasks,
+            Self::LeftAlone,
+        ]
+        .into_iter()
+        .find(|part| part.name() == name)
+    }
+
     /// Its name, which its folder in [`Check::kept`] has.
     pub fn name(self) -> &'static str {
         match self {
@@ -310,6 +353,42 @@ impl Stop {
 }
 
 impl Check<'_> {
+    /// Run the client-check command from `words`, the arguments that the test executable was
+    /// started with after any of the game's own.
+    ///
+    /// Without `check` as the first word, or with `check` alone, nothing runs: it prints
+    /// that it was skipped and how to ask for it, and returns [`Outcome::Skipped`]
+    /// (`ExitCode::SUCCESS`). After `check`, every word counts: unknown clients, unknown or
+    /// misplaced parts, unknown options, repeated clients or parts, missing clients, and
+    /// `--record` with any named part are refused before anything runs (`Outcome::Failed`).
+    ///
+    /// Named clients (`claude`, `codex`) run side by side, each held to every required part
+    /// ([`Check::run`]) or to the parts named after it ([`Check::parts`]). Everything seen
+    /// and every problem is printed with its client's name. With `--record`, `record` is
+    /// called once for each client that passed every part, returning a confirmation line or
+    /// the game's words for what stood in the way. Without `--record`, nothing is recorded
+    /// and the output says so.
+    pub fn command<I, S>(
+        &self,
+        words: I,
+        record: impl FnMut(Client) -> Result<String, String>,
+    ) -> Outcome
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        command::run(
+            words,
+            |client, parts| match parts {
+                None => self.run(client),
+                Some(parts) => self.parts(client, parts),
+            },
+            record,
+            &mut command::Stdout,
+            &mut command::Stderr,
+        )
+    }
+
     /// Hold `client` to every part that it must pass before it may take a seat
     /// ([`Part::all`]). Only a pass of this, with no problem found, is one to record.
     pub fn run(&self, client: Client) -> Findings {
