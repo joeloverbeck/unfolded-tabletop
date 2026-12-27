@@ -22,7 +22,8 @@ fn a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it() {
     let runtime = session.runtime().to_owned();
     machine.set(
         "claude-session",
-        "trap 'touch interrupted' INT\n\
+        "PATH=/usr/bin:/bin\n\
+         trap 'touch interrupted' INT\n\
          touch \"$XDG_RUNTIME_DIR/left-behind\"\n\
          until grep -q '^SigIgn:.*[0-9a-f]*7$' /proc/$PPID/status; do sleep 0.01; done\n\
          kill -INT $PPID; kill -QUIT $PPID; kill -HUP $PPID; kill -INT $$\n\

@@ -133,9 +133,16 @@ fn written_in(game: &Game, client: Client, scratch: &Path) -> Result<Profile, Re
     let mut text = format!("{} launch profile\n", client.title());
     for example in (game.examples)(scratch) {
         let (name, seat) = (example.name, &example.seat);
-        let given = Given::of(game, seat)?;
+        let usable = Usable::of(game, seat)?;
+        // A profile is written to be read, never into a folder that a session runs in.
+        if !lies_in(&seat.folder, scratch) {
+            return Err(Refusal::Unusable {
+                what: Supplied::ExampleFolder,
+                given: usable.folder.to_owned(),
+            });
+        }
         private::folder(&seat.folder)?;
-        let args = write(game, client, seat, &given, &machine, "<admission>", || {
+        let args = write(client, usable, &machine, "<admission>", || {
             Ok(json!({"models": [{"slug": game.pin(client).model}]}).to_string())
         })?;
         for (start, word) in [(Start::Fresh, "fresh"), (Start::Continued, "resumed")] {
@@ -165,6 +172,16 @@ fn written_in(game: &Game, client: Client, scratch: &Path) -> Result<Profile, Re
         text: text
             .replace(&quoted[1..quoted.len() - 1], "<data>")
             .replace(path.as_ref(), "<data>"),
+    })
+}
+
+/// Whether `path` is inside `folder`, by its spelling alone.
+fn lies_in(path: &Path, folder: &Path) -> bool {
+    path.strip_prefix(folder).is_ok_and(|inside| {
+        inside.components().next().is_some()
+            && !inside
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
     })
 }
 
@@ -228,45 +245,39 @@ pub(crate) fn started(
     }
 }
 
-/// Write `seat`'s profile for `client` into its home and folder, and give the arguments
-/// that start its session. `bundled` gives the model catalog the Codex program ships.
+/// Write the profile of `usable`'s seat for `client` into its home and folder, and give the
+/// arguments that start its session. `bundled` gives the model catalog the Codex program
+/// ships.
 pub(crate) fn write(
-    game: &Game,
     client: Client,
-    seat: &Seat,
-    given: &Given,
+    usable: Usable,
     machine: &Machine,
     admission: &str,
     bundled: impl FnOnce() -> Result<String, Refusal>,
 ) -> Result<Vec<OsString>, Refusal> {
-    let home = machine.seat_home(client, &seat.key);
+    let home = machine.seat_home(client, &usable.seat.key);
     match client {
-        Client::ClaudeCode => claude(game, seat, given, &home, admission),
+        Client::ClaudeCode => claude(usable, &home, admission),
         Client::Codex => {
-            let catalog = models(game, &bundled()?)?;
-            codex(
-                game,
-                seat,
-                given,
-                &machine.home(client),
-                &home,
-                admission,
-                &catalog,
-            )
+            let models = models(usable.game, &bundled()?)?;
+            codex(usable, &machine.home(client), &home, admission, &models)
         }
     }
 }
 
-/// The seat's paths as text, once every value that the game supplied may stand in a
-/// profile: see [`Supplied`]. A line's end or a quote in the wrong place would otherwise
-/// write settings of its own, so nothing is written for a seat before this.
-pub(crate) struct Given<'a> {
+/// What a game supplied for one seat, once every value may stand in a profile: see
+/// [`Supplied`]. A line's end or a quote in the wrong place would otherwise write settings
+/// of its own, so nothing is written for a seat before this.
+#[derive(Clone, Copy)]
+pub(crate) struct Usable<'a> {
+    game: &'a Game,
+    seat: &'a Seat,
     folder: &'a str,
     command: &'a str,
 }
 
-impl<'a> Given<'a> {
-    pub(crate) fn of(game: &Game, seat: &'a Seat) -> Result<Self, Refusal> {
+impl<'a> Usable<'a> {
+    pub(crate) fn of(game: &'a Game, seat: &'a Seat) -> Result<Self, Refusal> {
         let one_line = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
         let made_of = |text: &str, others: &str| {
             !text.is_empty()
@@ -274,7 +285,7 @@ impl<'a> Given<'a> {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || others.contains(c))
         };
-        for (what, given, usable) in [
+        for (what, text, usable) in [
             (Supplied::Writer, game.writer, one_line(game.writer)),
             (
                 Supplied::Server,
@@ -290,7 +301,9 @@ impl<'a> Given<'a> {
             (
                 Supplied::Opening,
                 game.opening,
-                one_line(game.opening) && !game.opening.starts_with('-'),
+                one_line(game.opening)
+                    && game.opening.contains(' ')
+                    && !game.opening.starts_with('-'),
             ),
             (
                 Supplied::Returning,
@@ -300,7 +313,7 @@ impl<'a> Given<'a> {
             (
                 Supplied::Name,
                 &seat.name,
-                made_of(&seat.name, "._-") && !seat.name.starts_with(['.', '-']),
+                made_of(&seat.name, "_-") && !seat.name.starts_with('-'),
             ),
             (
                 Supplied::Key,
@@ -311,23 +324,27 @@ impl<'a> Given<'a> {
             if !usable {
                 return Err(Refusal::Unusable {
                     what,
-                    given: given.to_owned(),
+                    given: text.to_owned(),
                 });
             }
         }
         Ok(Self {
+            game,
+            seat,
             folder: absolute(Supplied::Folder, &seat.folder)?,
             command: text(Supplied::Command, &seat.command)?,
         })
     }
 }
 
-/// `path`, given as `what`, as text; a refusal when it is not UTF-8.
+/// `path`, given as `what`, as text; a refusal when it is empty or not UTF-8.
 fn text(what: Supplied, path: &Path) -> Result<&str, Refusal> {
-    path.to_str().ok_or_else(|| Refusal::Unusable {
-        what,
-        given: path.to_string_lossy().into_owned(),
-    })
+    path.to_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| Refusal::Unusable {
+            what,
+            given: path.to_string_lossy().into_owned(),
+        })
 }
 
 /// `path`, given as `what`, as text; a refusal when it is not UTF-8 or not absolute.
@@ -343,22 +360,22 @@ pub(crate) fn absolute(what: Supplied, path: &Path) -> Result<&str, Refusal> {
     }
 }
 
-/// Claude Code's profile for `seat`: its one tool server, its instructions, and the
+/// Claude Code's profile for a seat: its one tool server, its instructions, and the
 /// arguments that start it with nothing else on the pinned model and effort, before its
 /// first prompt.
-fn claude(
-    game: &Game,
-    seat: &Seat,
-    given: &Given,
-    home: &Path,
-    admission: &str,
-) -> Result<Vec<OsString>, Refusal> {
+fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>, Refusal> {
+    let Usable {
+        game,
+        seat,
+        folder,
+        command,
+    } = usable;
     private::folder(&home.join("profiles"))?;
     settings(&home.join("settings.json"))?;
-    first_run_answered(home, given.folder)?;
+    first_run_answered(home, folder)?;
     let server = json!({
         "type": "stdio",
-        "command": given.command,
+        "command": command,
         "args": seat.args,
         "env": {game.admission: admission},
         "timeout": TOOL_TIMEOUT_SECONDS * 1000,
@@ -467,18 +484,22 @@ fn models(game: &Game, bundled: &str) -> Result<String, Refusal> {
     Ok(serde_json::to_string(&json!({"models": [model]})).expect("JSON"))
 }
 
-/// Codex's profile for `seat`, layered on the clients' home's own configuration: the pinned
+/// Codex's profile for a seat, layered on the clients' home's own configuration: the pinned
 /// model and effort, the seats' model catalog, the seat's instructions and its one tool
 /// server.
 fn codex(
-    game: &Game,
-    seat: &Seat,
-    given: &Given,
+    usable: Usable,
     root: &Path,
     home: &Path,
     admission: &str,
     models: &str,
 ) -> Result<Vec<OsString>, Refusal> {
+    let Usable {
+        game,
+        seat,
+        command,
+        ..
+    } = usable;
     let base = format!(
         "# The seats' Codex home, written by {}.\n{CODEX_BASE}",
         game.writer
@@ -524,7 +545,7 @@ fn codex(
         instructions = toml_string(&seat.instructions),
         trusted = toml_string(&trusted.to_string_lossy()),
         server = game.server,
-        command = toml_string(given.command),
+        command = toml_string(command),
         args = quoted(&seat.args),
         variable = game.admission,
         admission = toml_string(admission),
@@ -548,13 +569,23 @@ fn codex(
 /// path, hence `cli_auth_credentials_store = "file"`. A home holding anything else there is
 /// refused, never replaced.
 fn share_sign_in(root: &Path, home: &Path) -> Result<(), Refusal> {
+    if signed_in(root, home)? {
+        return Ok(());
+    }
+    let link = home.join("auth.json");
+    std::os::unix::fs::symlink(root.join("auth.json"), &link)
+        .map_err(Refusal::file(Doing::Link, &link))
+}
+
+/// Whether the seat's Codex home `home` is signed in by the owner's one sign-in in `root`,
+/// through a link to it; a refusal when it is signed in by anything else. A home whose seat
+/// has not started yet holds no sign-in.
+pub(crate) fn signed_in(root: &Path, home: &Path) -> Result<bool, Refusal> {
     let link = home.join("auth.json");
     let sign_in = root.join("auth.json");
     match std::fs::read_link(&link) {
-        Ok(target) if target == sign_in => Ok(()),
-        Err(_) if std::fs::symlink_metadata(&link).is_err() => {
-            std::os::unix::fs::symlink(&sign_in, &link).map_err(Refusal::file(Doing::Link, &link))
-        }
+        Ok(target) if target == sign_in => Ok(true),
+        _ if std::fs::symlink_metadata(&link).is_err() => Ok(false),
         _ => Err(Refusal::SeatSignIn {
             home: home.to_owned(),
             link,

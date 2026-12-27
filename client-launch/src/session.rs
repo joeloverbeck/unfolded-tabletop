@@ -1,6 +1,6 @@
 //! One seat's session, from the checks to the end of its client.
 
-use crate::profile::Given;
+use crate::profile::Usable;
 use crate::refusal::{Readiness, Refusal};
 use crate::runtime::Runtime;
 use crate::{Client, Launcher, Seat, Start, checks, key, private, profile};
@@ -22,9 +22,15 @@ struct Admitted {
 /// Where the launcher records the admission of the last session it started in `folder`:
 /// beside that folder, where the session is not told of it.
 pub fn admission_path(folder: &Path) -> PathBuf {
-    let mut path = folder.as_os_str().to_owned();
+    let mut path = plain(folder).into_os_string();
     path.push(".admitted");
     path.into()
+}
+
+/// `folder` without a slash at its end, a doubled one or a `.` between two, so that one
+/// folder has one record, and one runtime folder, however the game spells it.
+fn plain(folder: &Path) -> PathBuf {
+    folder.components().collect()
 }
 
 /// Whether a seat's tool server may serve the session it was started by: `given` is the
@@ -38,8 +44,11 @@ pub fn admitted(client: Client, folder: &Path, given: Option<&str>) -> bool {
         .is_some_and(|recorded| recorded.client == client && Some(recorded.token.as_str()) == given)
 }
 
-/// One seat's session, ready to run in a terminal. It holds the seat's runtime folder: let
-/// it go by [`run`](Self::run)ning it to its end, or by dropping it.
+/// A session of one seat, checked and ready to run in a terminal. It holds the seat's
+/// runtime folder: let it go by [`run`](Self::run)ning it to its end, or by dropping it.
+///
+/// A Claude Code session has no slash commands, so `/exit` and `/quit` don't close it.
+/// Pressing Ctrl-C twice does. Tell the owner, in the game's words.
 #[derive(Debug)]
 pub struct Session {
     pub program: PathBuf,
@@ -127,14 +136,18 @@ fn prepare(
 ) -> Result<Session, Refusal> {
     let (game, machine, client) = (&launcher.game, &launcher.machine, ready.client);
     let program = machine.program(client).ok_or(Refusal::NotInstalled)?;
-    let given = Given::of(game, seat)?;
+    let seat = &Seat {
+        folder: plain(&seat.folder),
+        ..seat.clone()
+    };
+    let usable = Usable::of(game, seat)?;
     private::folder(&seat.folder)?;
     let admitted = Admitted {
         client,
         version: ready.version.clone().unwrap_or_default(),
         token: key::fresh::<32>()?,
     };
-    let mut args = profile::write(game, client, seat, &given, machine, &admitted.token, || {
+    let mut args = profile::write(client, usable, machine, &admitted.token, || {
         let own = machine.process_home(client);
         let env = machine.session_env(client, &machine.home(client), &own, &own);
         bundled_models(&program, &env, &seat.folder)

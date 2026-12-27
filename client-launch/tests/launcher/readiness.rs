@@ -146,6 +146,15 @@ fn a_sign_in_that_is_missing_unread_or_not_the_owners_subscription_is_refused() 
         )),
         &["OtherHome"],
     );
+    // Once it has said its version, this one can't be started any more.
+    let gone = "#!/bin/sh\nPATH=/usr/bin:/bin\nhere=${0%/*}\ncat \"$here/codex-version\"\n\
+                printf '#!/no/such/shell\\n' > \"$here/next\"; chmod 755 \"$here/next\"\n\
+                mv \"$here/next\" \"$0\"\n";
+    let machine = TestMachine::ready();
+    machine.set("codex", gone);
+    let unread = machine.launcher.readiness(Codex);
+    assert_eq!(machine.shown(&unread.refused), ["SignInUnread"]);
+    drop(machine);
     for (status, cause) in [
         ("Not logged in", "SignedOut"),
         ("Logged in using an API key - sk-proj-***abcd", "ApiKey"),
@@ -371,8 +380,9 @@ fn the_owners_records_hold_the_version_and_the_moment_and_are_the_owners_alone()
 
     assert_eq!(confirmed.unwrap(), "0.99.1");
     assert_eq!(checked.version, "0.99.1");
-    let profile = machine.launcher.game.profile(Codex).unwrap();
-    assert_eq!(checked.fingerprint, profile.fingerprint());
+    // `sha256sum tests/launcher/fixtures/codex-profile.txt`
+    let fingerprint = "60a40cebf34b9bdeb8804758996c3846871e096102c219dafa0647c957947f81";
+    assert_eq!(checked.fingerprint, fingerprint);
     for (file, wanted) in [
         (
             "no-extra-usage.json",
@@ -380,10 +390,7 @@ fn the_owners_records_hold_the_version_and_the_moment_and_are_the_owners_alone()
         ),
         (
             "client-check.json",
-            format!(
-                r#"{{"version":"0.99.1","fingerprint":"{}","seconds":1798000000}}"#,
-                checked.fingerprint
-            ),
+            format!(r#"{{"version":"0.99.1","fingerprint":"{fingerprint}","seconds":1798000000}}"#),
         ),
     ] {
         use std::os::unix::fs::PermissionsExt;
@@ -423,4 +430,45 @@ fn nothing_is_recorded_for_a_version_that_the_game_does_not_admit_or_nobody_said
     }
     assert!(!machine.data("clients/codex/no-extra-usage.json").exists());
     assert!(!machine.data("clients/codex/client-check.json").exists());
+}
+
+#[test]
+fn no_check_is_recorded_for_a_profile_that_cannot_be_made() {
+    let mut machine = TestMachine::new();
+    machine.launcher.game.server = "bell.seat";
+
+    let refused = machine.launcher.record_check(Codex, monday()).unwrap_err();
+
+    let NotRecorded::Refused(cause) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        machine.shown(&[cause]),
+        [r#"Unusable { what: Server, given: "bell.seat" }"#]
+    );
+    assert!(!machine.data("clients/codex/client-check.json").exists());
+}
+
+/// What the launcher wrote into the clients' homes at the first start is read back.
+#[test]
+fn codex_that_has_played_is_found_signed_in_at_every_seat_with_api_keys_forced_off() {
+    let machine = TestMachine::ready();
+    for name in ["keeper", "guest"] {
+        let seat = machine.seat(name);
+        drop(machine.launcher.start(Codex, &seat, Start::Fresh).unwrap());
+    }
+
+    let readiness = machine.launcher.readiness(Codex);
+
+    assert_eq!(
+        machine.shown(&readiness.found),
+        [
+            "Version",
+            "SeatsSignedIn { homes: 2 }",
+            "SignedIn { plan: None }",
+            "ApiKeysForcedOff",
+            "NoFurtherCharges",
+            "Checked"
+        ]
+    );
 }

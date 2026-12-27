@@ -59,11 +59,13 @@ pub fn seat(data: &Path, name: &str, server: &Path) -> Seat {
 }
 
 /// Each stand-in keeps the environment of its last version call and answers from files
-/// beside it. Started with other arguments, it is a session.
+/// beside it. Started with other arguments, it is a session. It names the programs it runs
+/// by their whole paths, since its `PATH` holds nothing but the stand-ins: a client that is
+/// installed on this machine is never found.
 const CLAUDE: &str = r#"#!/bin/sh
 here=${0%/*}
 case "$1" in
-  --version) export -p > "$here/claude-check-env"; exec cat "$here/claude-version" ;;
+  --version) export -p > "$here/claude-check-env"; exec /bin/cat "$here/claude-version" ;;
   auth) read -r status < "$here/claude-status"
     case "$status" in
       *'<home>'*) status="${status%%<home>*}$CLAUDE_CONFIG_DIR${status#*<home>}" ;;
@@ -77,9 +79,9 @@ esac
 const CODEX: &str = r#"#!/bin/sh
 here=${0%/*}
 case "$1" in
-  --version) export -p > "$here/codex-check-env"; exec cat "$here/codex-version" ;;
-  login) exec cat "$here/codex-status" >&2 ;;
-  debug) [ "$*" = "debug models --bundled" ] && exec cat "$here/codex-models" ;;
+  --version) export -p > "$here/codex-check-env"; exec /bin/cat "$here/codex-version" ;;
+  login) exec /bin/cat "$here/codex-status" >&2 ;;
+  debug) [ "$*" = "debug models --bundled" ] && exec /bin/cat "$here/codex-models" ;;
   *) . "$here/codex-session" ;;
 esac
 "#;
@@ -128,7 +130,7 @@ impl TestMachine {
         });
         std::fs::create_dir(root.join("tmp")).unwrap();
         let env = [
-            ("PATH", format!("{}:/usr/bin:/bin", bin.display())),
+            ("PATH", bin.display().to_string()),
             ("HOME", home.display().to_string()),
         ];
         let machine = Self {
@@ -217,7 +219,7 @@ impl TestMachine {
 
 /// What a stand-in's session does to leave the environment it was given in the file `env`
 /// of the folder it runs in.
-pub const LEAVES_ITS_ENVIRONMENT: &str = "env -0 > env\n";
+pub const LEAVES_ITS_ENVIRONMENT: &str = "/usr/bin/env -0 > env\n";
 
 /// The environment that the session in `folder` was given, by [`LEAVES_ITS_ENVIRONMENT`],
 /// in order of its names, without the three variables that the stand-in's shell adds.

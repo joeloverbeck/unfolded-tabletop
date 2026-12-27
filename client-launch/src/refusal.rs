@@ -116,7 +116,8 @@ pub enum Refusal {
     ModelMissing,
     /// Claude Code's own state in `file` can't be read, so it was left alone.
     StateUnread { file: PathBuf },
-    /// The seat's runtime folder is too deep for the socket that Claude Code keeps there.
+    /// The seat's runtime folder is too deep for the socket that Claude Code keeps there. In
+    /// `/tmp` it never is, so this needs another [`crate::Machine::root`].
     RuntimeTooDeep { folder: PathBuf },
     /// The seat's runtime folder is there already, and is not a folder that only the owner
     /// can open.
@@ -192,8 +193,10 @@ pub enum Risk {
     Organization,
 }
 
-/// A value that the game supplies and that stands in a launch profile, with what it may
-/// hold.
+/// A value that the game supplies and that must keep to a form, since a client's files and
+/// arguments would read another as something else. What isn't here is written as it is
+/// given: a [`crate::Seat`]'s instructions, arguments and tools may hold any text, and a
+/// [`crate::Pin`]'s model and effort go to the client as they are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Supplied {
@@ -206,19 +209,24 @@ pub enum Supplied {
     Server,
     /// [`crate::Game::admission`]: ASCII letters, digits and `_`, and no digit first.
     Admission,
-    /// [`crate::Game::opening`]: one line that does not begin with `-`.
+    /// [`crate::Game::opening`]: one line of two words or more that does not begin with `-`.
+    /// Codex takes a word alone for one of its commands, when it has one of that name.
     Opening,
     /// [`crate::Game::returning`]: one line.
     Returning,
-    /// [`crate::Seat::name`]: ASCII letters, digits, `.`, `_` and `-`, and neither `.` nor
-    /// `-` first.
+    /// [`crate::Seat::name`]: ASCII letters, digits, `_` and `-`, and no `-` first. Codex
+    /// 0.180.0 takes no other name for a profile.
     Name,
     /// [`crate::Seat::key`]: ASCII letters, digits, `.`, `_` and `-`, and no `.` first.
     Key,
     /// [`crate::Seat::folder`]: an absolute path in UTF-8.
     Folder,
-    /// [`crate::Seat::command`]: a path in UTF-8.
+    /// [`crate::Seat::command`]: a path in UTF-8 that is not empty. Give the whole path: a
+    /// relative one is the client's to find.
     Command,
+    /// [`crate::Seat::folder`] of one of the [`crate::Game::examples`]: inside the folder
+    /// that they are given.
+    ExampleFolder,
 }
 
 /// What was being done to a file or folder when the operating system refused.

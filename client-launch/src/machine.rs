@@ -114,8 +114,8 @@ impl Machine {
     /// sign-in file with its own at a refresh, and a refreshed token leaves another home's
     /// copy spent, so homes of their own could not share the owner's one sign-in. **A known
     /// limitation follows:** a Claude Code seat's client process can reach the transcripts
-    /// of every other Claude Code seat of the game, and only its tool list keeps the model
-    /// from them.
+    /// of every other Claude Code seat of the game, and the one history of the lines typed
+    /// into them. Only its tool list keeps the model from both.
     pub fn seat_home(&self, client: Client, key: &str) -> PathBuf {
         match client {
             Client::ClaudeCode => self.home(client),

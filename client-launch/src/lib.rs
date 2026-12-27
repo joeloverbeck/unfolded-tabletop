@@ -1,7 +1,7 @@
 //! Starts an official client, Claude Code or Codex, in one seat of a game, on Unix, with
-//! the owner's subscription: apart from the owner's own setup and from every other session,
-//! with the seat's tools and nothing else, and only once it is known that it may. Without
-//! Bevy.
+//! the owner's subscription: apart from the owner's own setup and from the other seats'
+//! sessions, with no other tool server than the seat's, and only once it is known that it
+//! may. Without Bevy.
 //!
 //! A game describes itself once as a [`Game`]: the client versions that it admits, the
 //! model and effort its seats play on, and what its tool server is called. A [`Launcher`]
@@ -32,7 +32,7 @@
 //!
 //! const CHESS: Game = Game {
 //!     claude_code: Pin { version: "2.1.358", model: "claude-opus-5-6", effort: "high" },
-//!     codex: Pin { version: "0.180.0", model: "gpt-5.6-sol", effort: "high" },
+//!     codex: Pin { version: "0.180.0", model: "gpt-6.2-sol", effort: "high" },
 //!     writer: "the chess table",
 //!     server: "chess",
 //!     admission: "CHESS_ADMISSION",
@@ -62,9 +62,11 @@
 //! - The client is installed, at the one version that the game admits.
 //! - Its home is signed in with the owner's subscription: a Claude subscription, or ChatGPT.
 //!   A key, a token, another provider and a sign-in that can't be read are refused.
-//! - No machine-wide setting, and none in the client's home, bills a session, routes it
-//!   elsewhere, or gives it commands, plugins or tool servers. Settings that can't be read
-//!   are refused, and so is any machine-wide Codex file.
+//! - No setting that is known to bill a Claude Code session, route it elsewhere, or give it
+//!   commands, plugins or tool servers stands in the machine-wide settings or in the
+//!   client's home. A settings file that can't be read is refused. For Codex, any
+//!   machine-wide `managed_config.toml`, `config.toml` or `requirements.toml` is refused,
+//!   whatever it says.
 //! - The owner confirmed for this version that the account allows no charges past the plan
 //!   ([`Launcher::confirm_no_charges`]). No client shows that to a program.
 //! - This version passed the game's own client check with the [`Profile`] that the game
@@ -82,19 +84,20 @@
 //!   that one sign-in. Claude Code's share one, a known limitation: see
 //!   [`Machine::seat_home`].
 //! - **The launch profile**: the game's model and effort, its instructions, its one tool
-//!   server with that server's tools approved, and none of the client's own tools, plugins,
-//!   connectors, memory, project files or recaps. Codex still offers its model a few tools
-//!   of its own at 0.180.0. What each setting does, and how it was measured, is in Campaign
-//!   Unfolded's [what clients do at a seat] and [Codex profile] at the revision that this
-//!   package came from.
+//!   server with that server's tools approved, and the client's own tools, plugins,
+//!   connectors, memory, project files and recaps turned off as far as it lets them be. A
+//!   few tools of the client's own remain: Claude Code adds `EndConversation` on the
+//!   subscription, and Codex 0.180.0 has some too. What each setting does, what remains, and
+//!   how it was measured, is in Campaign Unfolded's [what clients do at a seat] and [Codex
+//!   profile] at the revision that this package came from.
 //!
 //! # What stays in the game
 //!
 //! - **Versions, models and efforts**, and the check of a new version against a stand-in
 //!   model before the game admits it.
 //! - **Every word**: a cause here has no text of its own, not even in English, and nothing
-//!   is printed. The game also says how the owner signs in, confirms and runs its client
-//!   check.
+//!   is printed. The game also says how the owner signs in, confirms, runs its client
+//!   check, and closes a [`Session`].
 //! - **Roles, instructions and tools**, the tool server, and which seats there are. The
 //!   server asks [`admitted`] before it serves, so that a client started past the launcher
 //!   finds no tools.
@@ -107,6 +110,8 @@
 //! - **The real clients.** The tests run stand-ins, so they show what a client is given and
 //!   not what it does with it. Run your own check of each client, at the version that you
 //!   admit, before [`Launcher::record_check`].
+//! - **A setting that isn't known here.** Claude Code's settings are searched for the names
+//!   that this package knows, so one that a later version adds, or that was missed, passes.
 //! - **The account.** The owner's confirmation is taken at its word.
 //! - **The moment after a check.** A setting that changes while a session runs is not seen
 //!   until the next start.
@@ -185,7 +190,8 @@ pub struct Pin {
     pub effort: &'static str,
 }
 
-/// What one game supplies for all of its seats. [`Supplied`] says what each text may hold.
+/// What one game supplies for all of its seats. [`Supplied`] says which values must keep to
+/// a form.
 #[derive(Clone, Copy, Debug)]
 pub struct Game {
     pub claude_code: Pin,
@@ -202,8 +208,8 @@ pub struct Game {
     /// What a continued session is asked.
     pub returning: &'static str,
     /// One seat of every kind the game has, in the private folder it is given: the seats
-    /// that a [`Profile`] is written for, and so what a client check holds for. Let nothing
-    /// in them depend on the machine but that folder.
+    /// that a [`Profile`] is written for, and so what a client check holds for. Each runs in
+    /// a folder of its own inside that one. Let nothing else in them depend on the machine.
     pub examples: fn(&Path) -> Vec<Example>,
 }
 
@@ -230,8 +236,9 @@ pub struct Example {
     pub seat: Seat,
 }
 
-/// One seat's session: where it runs, what it is told and how its tool server is started.
-/// [`Supplied`] says what each text may hold.
+/// One seat, as a game describes it to have a session play it: where the session runs, what
+/// it is told and how its tool server is started. [`Supplied`] says which values must keep
+/// to a form.
 #[derive(Clone, Debug)]
 pub struct Seat {
     /// A name for the session's Codex profile. Keep it apart from that of every other
@@ -264,7 +271,7 @@ pub enum Start {
 }
 
 /// The keys that the launcher writes into the clients' own Claude Code settings. The owner
-/// may choose the last, a colour theme; any other key there that could bill a session,
+/// may choose the last, a colour theme. Another key there that is known to bill a session,
 /// route it elsewhere or run commands in it is refused ([`Refusal::Settings`]).
 pub const SETTINGS_WRITTEN: [&str; 4] = [
     "cleanupPeriodDays",
@@ -310,8 +317,8 @@ impl Launcher {
 
     /// Record the owner's confirmation that `client`'s account allows no charges past the
     /// plan, for the version installed now, which is returned. Neither client shows that
-    /// setting to a program, so ask the owner each time: a record holds until the version
-    /// changes, and not after the owner changes the account.
+    /// setting to a program. The record stands until the version changes, even when the owner
+    /// has changed the account since: ask them to confirm again whenever they do.
     pub fn confirm_no_charges(
         &self,
         client: Client,

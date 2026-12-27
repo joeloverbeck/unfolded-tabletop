@@ -1,7 +1,7 @@
 //! The checks before play, and the owner's two records that they read.
 
 use crate::machine::{Machine, ROUTES};
-use crate::profile::{KEEP_TRANSCRIPTS_DAYS, absolute, forces_chatgpt};
+use crate::profile::{KEEP_TRANSCRIPTS_DAYS, absolute, forces_chatgpt, signed_in};
 use crate::refusal::{Found, Readiness, Refusal, Risk, SettingsFault, SettingsOf, Supplied};
 use crate::{Checked, Client, Launcher, NotRecorded, private};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -54,14 +54,16 @@ pub(crate) fn readiness(launcher: &Launcher, client: Client) -> Readiness {
         found: Vec::new(),
         refused: Vec::new(),
     };
-    // What the first refusal here leaves unknown, the later checks need.
-    if let Err(refusal) = installed(launcher, client, &mut ready) {
+    // What this refusal leaves unknown, every later check needs.
+    if let Err(refusal) = check(launcher, client, &mut ready) {
         ready.refused.push(refusal);
     }
     ready
 }
 
-fn installed(launcher: &Launcher, client: Client, ready: &mut Readiness) -> Result<(), Refusal> {
+/// Make every check of `client`, adding to `ready` what each finds and refuses. An error is
+/// a cause after which no other check can be made.
+fn check(launcher: &Launcher, client: Client, ready: &mut Readiness) -> Result<(), Refusal> {
     let machine = &launcher.machine;
     absolute(Supplied::Data, &machine.data)?;
     let program = machine.program(client).ok_or(Refusal::NotInstalled)?;
@@ -305,7 +307,6 @@ fn codex(ready: &mut Readiness, machine: &Machine, home: &Path, status: Option<O
 /// Check that every Codex seat's home under `root` is signed in by the owner's one sign-in
 /// in `root`, through a link to it, and by nothing else.
 fn seat_sign_ins(ready: &mut Readiness, root: &Path) {
-    let sign_in = root.join("auth.json");
     let mut homes: Vec<PathBuf> = std::fs::read_dir(root.join("seats"))
         .into_iter()
         .flatten()
@@ -317,16 +318,10 @@ fn seat_sign_ins(ready: &mut Readiness, root: &Path) {
     let seats = homes.len();
     let mut linked = 0;
     for home in homes {
-        let link = home.join("auth.json");
-        match std::fs::read_link(&link) {
-            Ok(target) if target == sign_in => linked += 1,
-            // A home whose seat has not started yet holds no sign-in.
-            _ if std::fs::symlink_metadata(&link).is_err() => {}
-            _ => ready.refused.push(Refusal::SeatSignIn {
-                home,
-                link,
-                sign_in: sign_in.clone(),
-            }),
+        match signed_in(root, &home) {
+            Ok(true) => linked += 1,
+            Ok(false) => {}
+            Err(refusal) => ready.refused.push(refusal),
         }
     }
     if linked > 0 && linked == seats {

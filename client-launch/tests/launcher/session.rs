@@ -9,8 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unfolded_client_launch::{
-    Client, Game, Launcher, Refusal, Seat, Session, SignIn, Start, Supplied, admission_path,
-    admitted,
+    Client, Example, Game, Launcher, Refusal, Seat, Session, SignIn, Start, Supplied,
+    admission_path, admitted,
 };
 
 use Client::{ClaudeCode, Codex};
@@ -121,7 +121,7 @@ fn a_session_inherits_the_allowlist_of_the_owners_environment_and_nothing_else()
     ] {
         let session = start(&machine, client, &seat, Fresh);
         let runtime = session.runtime().display().to_string();
-        let path = format!("PATH={bin}:/usr/bin:/bin");
+        let path = format!("PATH={bin}");
         let mut expected: Vec<String> = own
             .iter()
             .copied()
@@ -232,7 +232,7 @@ fn two_sessions_side_by_side_each_have_what_is_theirs_alone() {
             .map(|seat| start(&machine, client, seat, Fresh));
 
         // Both run at once: each waits until the other has started.
-        let meets = "touch here; until [ -e ../keeper/here ] && [ -e ../guest/here ]; \
+        let meets = "PATH=/usr/bin:/bin; touch here; until [ -e ../keeper/here ] && [ -e ../guest/here ]; \
                      do sleep 0.01; done; env -0 > env\n";
         machine.set(&format!("{}-session", client.name()), meets);
         let running = sessions
@@ -363,6 +363,27 @@ fn a_tool_server_may_serve_only_the_last_session_started_for_its_client_and_seat
     let record = admission_path(&keeper.folder);
     assert_eq!(record, machine.data("sessions/keeper.admitted"));
     assert_eq!(mode(record), 0o600);
+}
+
+/// One folder is one seat's, however the game spells it.
+#[test]
+fn a_folder_spelled_another_way_is_the_same_seats() {
+    let machine = TestMachine::ready();
+    let seat = machine.seat("keeper");
+    let mut slashed = seat.clone();
+    slashed.folder = machine.data("sessions//./keeper/");
+
+    let session = start(&machine, Codex, &slashed, Fresh);
+
+    let record = machine.data("sessions/keeper.admitted");
+    assert_eq!(admission_path(&slashed.folder), record);
+    let recorded: serde_json::Value = serde_json::from_str(&text(record)).unwrap();
+    let given = recorded["token"].as_str();
+    for folder in [&seat.folder, &slashed.folder] {
+        assert!(admitted(Codex, folder, given), "{folder:?}");
+    }
+    let plain = start(&machine, Codex, &seat, Continued);
+    assert_eq!(plain.runtime(), session.runtime());
 }
 
 #[test]
@@ -510,7 +531,7 @@ fn a_codex_seat_is_given_the_pinned_model_alone_from_the_catalog_its_program_shi
     let refused = cause(&machine.launcher, Codex, &seat);
     assert!(matches!(refused, Refusal::CatalogRefused));
     // Once it has said that it is signed in, this one can't be started any more.
-    let gone = "#!/bin/sh\nhere=$(dirname \"$0\")\ncase \"$1\" in\n\
+    let gone = "#!/bin/sh\nPATH=/usr/bin:/bin\nhere=${0%/*}\ncase \"$1\" in\n\
                 --version) cat \"$here/codex-version\" ;;\n\
                 login) printf '#!/no/such/shell\\n' > \"$here/next\"; chmod 755 \"$here/next\"\n\
                 mv \"$here/next\" \"$0\"; cat \"$here/codex-status\" ;;\nesac\n";
@@ -574,7 +595,7 @@ fn a_value_of_the_games_that_cannot_stand_in_a_profile_is_refused_and_nothing_is
         (
             Supplied::Opening,
             |game, given| game.opening = given,
-            &["", "--help", "Look.\nLook."],
+            &["", "--help me", "Look now.\nLook.", "resume"],
         ),
         (
             Supplied::Returning,
@@ -584,7 +605,7 @@ fn a_value_of_the_games_that_cannot_stand_in_a_profile_is_refused_and_nothing_is
     ];
     type SeatChange = Box<dyn Fn(&mut Seat)>;
     let mut seats: Vec<(Supplied, String, SeatChange)> = Vec::new();
-    for given in ["", "../x", "a/b", ".x", "-x", "a b"] {
+    for given in ["", "../x", "a/b", "a.b", "-x", "a b"] {
         let change = move |seat: &mut Seat| seat.name = given.to_owned();
         seats.push((Supplied::Name, given.to_owned(), Box::new(change)));
     }
@@ -597,10 +618,11 @@ fn a_value_of_the_games_that_cannot_stand_in_a_profile_is_refused_and_nothing_is
         let change = move |seat: &mut Seat| seat.folder = given.clone();
         seats.push((Supplied::Folder, shown, Box::new(change)));
     }
-    let given = not_utf8("/opt/bell");
-    let shown = given.to_string_lossy().into_owned();
-    let change = move |seat: &mut Seat| seat.command = given.clone();
-    seats.push((Supplied::Command, shown, Box::new(change)));
+    for given in [PathBuf::new(), not_utf8("/opt/bell")] {
+        let shown = given.to_string_lossy().into_owned();
+        let change = move |seat: &mut Seat| seat.command = given.clone();
+        seats.push((Supplied::Command, shown, Box::new(change)));
+    }
 
     let mut machine = TestMachine::ready();
     for (what, change, unusable) in games {
@@ -631,6 +653,43 @@ fn a_value_of_the_games_that_cannot_stand_in_a_profile_is_refused_and_nothing_is
     ] {
         assert!(!machine.data(path).exists(), "{path}");
     }
+}
+
+/// A profile is written for the game's examples at every check, so one that named a real
+/// seat's folder would lose that seat its admission.
+#[test]
+fn an_example_outside_the_folder_it_is_given_is_refused_and_not_written() {
+    fn outside(data: &Path) -> Vec<Example> {
+        let mut seat = crate::support::seat(data, "keeper", Path::new("/opt/bell-seat"));
+        seat.folder = data.join("../bell-tower-outside");
+        vec![Example {
+            name: "keeper",
+            seat,
+        }]
+    }
+    fn the_folder_itself(data: &Path) -> Vec<Example> {
+        let mut examples = outside(data);
+        examples[0].seat.folder = data.to_owned();
+        examples
+    }
+    for examples in [outside, the_folder_itself] {
+        let mut game = BELL_TOWER;
+        game.examples = examples;
+        for client in Client::ALL {
+            let refused = game.profile(client).unwrap_err();
+            assert!(
+                matches!(
+                    &refused,
+                    Refusal::Unusable {
+                        what: Supplied::ExampleFolder,
+                        ..
+                    }
+                ),
+                "{refused:?}"
+            );
+        }
+    }
+    assert!(!std::env::temp_dir().join("bell-tower-outside").exists());
 }
 
 #[track_caller]
