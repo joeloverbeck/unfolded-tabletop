@@ -77,8 +77,10 @@ pub enum Refusal {
     /// The folder that a session looks for Anthropic profiles in holds some, and a profile
     /// can sign the session in another way.
     ProfilesHeld { folder: PathBuf },
-    /// `file`, the clients' home's own Claude Code settings, which every session loads, holds
-    /// something else than the launcher writes there.
+    /// `file`, the clients' home's own Claude Code settings, which every session loads, can't
+    /// be read, sets a key that the launcher doesn't write there, or asks for another sign-in
+    /// than the launcher does. The values of the other keys that it writes are let be: it
+    /// writes two of them anew at each start, and the third is a colour theme.
     HomeSettings { file: PathBuf, fault: SettingsFault },
     /// A machine-wide Claude Code settings file applies to every session, whatever the
     /// session is given. What it does to their route and tools can't be checked, so any is

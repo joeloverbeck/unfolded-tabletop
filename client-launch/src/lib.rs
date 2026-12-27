@@ -64,12 +64,13 @@
 //!   A key, a token, another provider and a sign-in that can't be read are refused.
 //! - No machine-wide settings file of the client's stands on the machine. Any is refused,
 //!   whatever it says, since it could bill a session, route it elsewhere or run commands in
-//!   it: for Claude Code `managed-settings.json`, `managed-mcp.json` and whatever is in
-//!   `managed-settings.d`, and for Codex `managed_config.toml`, `config.toml` and
+//!   it: in `/etc/claude-code`, `managed-settings.json`, `managed-mcp.json` and whatever is
+//!   in `managed-settings.d`, and in `/etc/codex`, `managed_config.toml`, `config.toml` and
 //!   `requirements.toml`. So a harmless one stops play too, until it is gone.
 //! - Claude Code's own settings in the client's home hold no other key than the launcher
-//!   writes there ([`SETTINGS_WRITTEN`]). An option that the client saves there itself stops
-//!   the next start, until the owner takes it out.
+//!   writes there ([`SETTINGS_WRITTEN`]), and ask for no other sign-in. Settings that can't
+//!   be read are refused. Any other option that the client itself saves there stops the next
+//!   start, until the owner takes it out.
 //! - The owner confirmed for this version that the account allows no charges past the plan
 //!   ([`Launcher::confirm_no_charges`]). No client shows that to a program.
 //! - This version passed the game's own client check with the [`Profile`] that the game
@@ -113,7 +114,8 @@
 //! - **The real clients.** The tests run stand-ins, so they show what a client is given and
 //!   not what it does with it. Run your own check of each client, at the version that you
 //!   admit, before [`Launcher::record_check`].
-//! - **Settings kept anywhere else** than in the files named above.
+//! - **Settings kept anywhere else** than in the files named above, such as the folder where
+//!   Claude Code has its machine-wide ones on macOS.
 //! - **The account.** The owner's confirmation is taken at its word.
 //! - **The moment after a check.** A setting that changes while a session runs is not seen
 //!   until the next start.

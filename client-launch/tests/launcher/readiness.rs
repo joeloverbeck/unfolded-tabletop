@@ -33,7 +33,7 @@ fn refused(client: Client, change: impl FnOnce(&TestMachine), causes: &[&str]) {
 /// The clients' home's own Claude Code settings, holding `text`, are refused for `faults`,
 /// whole and in order.
 #[track_caller]
-fn settings_refused(text: &str, faults: &[&str]) {
+fn home_settings_refused(text: &str, faults: &[&str]) {
     let causes: Vec<String> = faults
         .iter()
         .map(|fault| {
@@ -217,10 +217,10 @@ fn machine_wide_claude_code_settings_are_refused_whatever_they_say() {
 
 #[test]
 fn the_clients_own_claude_code_settings_are_refused_every_key_the_launcher_does_not_write() {
-    settings_refused("not JSON", &["Unreadable"]);
-    settings_refused(r#"["hooks"]"#, &["Unreadable"]);
+    home_settings_refused("not JSON", &["Unreadable"]);
+    home_settings_refused(r#"["hooks"]"#, &["Unreadable"]);
     // No version of Claude Code has the last of these.
-    settings_refused(
+    home_settings_refused(
         r#"{"cleanupPeriodDays": 7, "theme": "light", "env": {}, "hooks": {},
             "keyNobodyHasListed": null}"#,
         &[
@@ -229,7 +229,7 @@ fn the_clients_own_claude_code_settings_are_refused_every_key_the_launcher_does_
             r#"Sets { key: "keyNobodyHasListed" }"#,
         ],
     );
-    settings_refused(
+    home_settings_refused(
         r#"{"forceLoginMethod": "console", "verbose": true}"#,
         &[r#"Sets { key: "verbose" }"#, "OtherLogin"],
     );

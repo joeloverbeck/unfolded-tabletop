@@ -198,8 +198,8 @@ fn managed_files(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// What `file`, the clients' home's own Claude Code settings, holds that the launcher does
-/// not write there.
+/// What is wrong with `file`, the clients' home's own Claude Code settings: a key that the
+/// launcher does not write there, or another sign-in than it writes.
 fn home_faults(file: &Path) -> Vec<SettingsFault> {
     let Some(settings) = read::<Map<String, Value>>(file) else {
         return vec![SettingsFault::Unreadable];
