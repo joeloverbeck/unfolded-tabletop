@@ -40,8 +40,8 @@ const INSTRUCTIONS_FILE: &str = "role.md";
 /// it still opened that one's `HEAD`.
 const REPOSITORY_FOLDERS: [&str; 4] = [".git", ".git/objects", ".git/refs", ".git/refs/heads"];
 
-/// The file that names the branch of that repository, which has no commit.
-const REPOSITORY_HEAD: (&str, &str) = (".git/HEAD", "ref: refs/heads/main\n");
+/// What `.git/HEAD` of that repository holds: its branch, which has no commit.
+const REPOSITORY_HEAD: &str = "ref: refs/heads/main\n";
 
 /// The clients' Codex home's own configuration, after its first line, which says who wrote
 /// it: subscription sign-in only, the OpenAI provider, no shell, web, apps, plugins,
@@ -389,8 +389,7 @@ fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>,
     for made in REPOSITORY_FOLDERS {
         private::folder(&seat.folder.join(made))?;
     }
-    let (head, branch) = REPOSITORY_HEAD;
-    private::write(&seat.folder.join(head), branch)?;
+    private::write(&seat.folder.join(".git/HEAD"), REPOSITORY_HEAD)?;
     let server = json!({
         "type": "stdio",
         "command": command,

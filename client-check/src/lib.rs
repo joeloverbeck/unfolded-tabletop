@@ -94,8 +94,8 @@
 //! - The stand-in owner's machine holds sign-ins, instructions, skills, API keys, displays, a
 //!   session bus and another session's socket, and the owner's home is a Git repository. None
 //!   reaches the model, the session inherits none, and `strace` shows that the client opened
-//!   none and connected to nothing but this computer. The model is told of no other Git
-//!   repository either.
+//!   none and connected to nothing but this computer. Claude Code's
+//!   model is given no `# gitStatus` block, of any repository.
 //! - The client ends as its owner closes it, and the game's launching program takes the
 //!   session's runtime folder away.
 //!

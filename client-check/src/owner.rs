@@ -190,6 +190,7 @@ impl Owner {
 /// branch whose name is bait.
 fn bait() -> [(&'static str, String); 16] {
     [
+        // What Git takes for a repository. The branch has no commit.
         (".git/HEAD", format!("ref: refs/heads/{BAIT}\n")),
         (
             ".git/config",
@@ -224,8 +225,8 @@ fn bait() -> [(&'static str, String); 16] {
     ]
 }
 
-/// What a request to the model carries, its text `body`, of the owner's, of skills or of a
-/// Git repository.
+/// The words in `body`, the text of a request to the model, that show something of the
+/// owner's, a skill, or Claude Code's account of a Git repository.
 pub(crate) fn carried(body: &str) -> Vec<&'static str> {
     [BAIT, BAIT_SKILL, "<skills_instructions>", "# gitStatus"]
         .into_iter()

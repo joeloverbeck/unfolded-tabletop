@@ -8,7 +8,7 @@ use crate::support::BELL_TOWER;
 use unfolded_client_launch::{Client, Profile};
 
 #[test]
-fn each_clients_profile_is_campaigns_with_the_games_own_values() {
+fn each_clients_profile_is_the_expected_text() {
     for (client, expected) in [
         (
             Client::ClaudeCode,
