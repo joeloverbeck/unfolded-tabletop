@@ -77,13 +77,15 @@ pub enum Refusal {
     /// The folder that a session looks for Anthropic profiles in holds some, and a profile
     /// can sign the session in another way.
     ProfilesHeld { folder: PathBuf },
-    /// A Claude Code settings file that every session reads could bill it, route it
-    /// elsewhere or run commands in it.
-    Settings {
-        file: PathBuf,
-        whose: SettingsOf,
-        fault: SettingsFault,
-    },
+    /// `file`, the clients' home's own Claude Code settings, which every session loads, can't
+    /// be read, sets a key that the launcher doesn't write there, or asks for another sign-in
+    /// than the launcher does. The values of the other keys that it writes are let be: it
+    /// writes two of them anew at each start, and the third is a colour theme.
+    HomeSettings { file: PathBuf, fault: SettingsFault },
+    /// A machine-wide Claude Code settings file applies to every session, whatever the
+    /// session is given. What it does to their route and tools can't be checked, so any is
+    /// refused, whatever it says.
+    ClaudeCodeSettings { file: PathBuf },
     /// A machine-wide Codex settings file applies to every session. What it does to their
     /// route and tools can't be checked.
     CodexSettings { file: PathBuf },
@@ -145,52 +147,19 @@ impl Refusal {
     }
 }
 
-/// Whose Claude Code settings a file holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsOf {
-    /// The machine's managed settings, which no session can escape.
-    Machine,
-    /// The clients' home's own settings, which every session loads. The launcher writes
-    /// only [`crate::SETTINGS_WRITTEN`] there.
-    Home,
-}
-
-/// What a Claude Code settings file does that a session must not have.
+/// What is wrong with the clients' home's own Claude Code settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingsFault {
-    /// It can't be read, so what it does can't be checked.
+    /// They can't be read as a JSON object, so what they do can't be checked.
     Unreadable,
-    /// It gives every session tool servers.
-    ToolServers,
-    /// It sets `key`, which could do what `risk` says.
-    Sets { key: &'static str, risk: Risk },
-    /// It asks for another sign-in than a Claude subscription.
+    /// They set `key`, which is none of [`crate::SETTINGS_WRITTEN`]. Whatever it does is
+    /// refused: a key can bill a session, route it elsewhere or run commands in it, and no
+    /// list of those that do stays complete. Claude Code itself may have saved it there. The
+    /// owner takes it out of the file.
+    Sets { key: String },
+    /// They ask for another sign-in than a Claude subscription.
     OtherLogin,
-    /// It gives every session the variable `name`.
-    Variable { name: String },
-    /// It has transcripts deleted after `days` days, as the file spells them, which is
-    /// sooner than the `kept` days that the clients' home keeps them. Every Claude Code
-    /// seat shares that home, so one seat's client would delete every seat's.
-    Retention { days: String, kept: u64 },
-}
-
-/// What a key of Claude Code's settings could do to every session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Risk {
-    /// Sign it in with a key that bills by use.
-    ApiKey,
-    /// Route it to a provider that bills by use.
-    OtherProvider,
-    /// Run commands in it.
-    Commands,
-    /// Add tool servers or hooks to it.
-    ToolServers,
-    /// Add plugins to it.
-    Plugins,
-    /// Choose the organization that it bills.
-    Organization,
 }
 
 /// A value that the game supplies and that must keep to a form, since a client's files and

@@ -1,11 +1,11 @@
 //! The checks before play, and the owner's two records that they read.
 
-use crate::machine::{Machine, ROUTES};
-use crate::profile::{KEEP_TRANSCRIPTS_DAYS, absolute, forces_chatgpt, signed_in};
-use crate::refusal::{Found, Readiness, Refusal, Risk, SettingsFault, SettingsOf, Supplied};
-use crate::{Checked, Client, Launcher, NotRecorded, private};
+use crate::machine::Machine;
+use crate::profile::{absolute, forces_chatgpt, signed_in};
+use crate::refusal::{Found, Readiness, Refusal, SettingsFault, Supplied};
+use crate::{Checked, Client, Launcher, NotRecorded, SETTINGS_WRITTEN, private};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,21 +30,6 @@ struct CheckedRecord {
     fingerprint: String,
     seconds: u64,
 }
-
-/// Keys of Claude Code's settings that could bill a session, route it elsewhere or run
-/// commands in it.
-const UNSAFE_SETTINGS: [(&str, Risk); 10] = [
-    ("apiKeyHelper", Risk::ApiKey),
-    ("awsAuthRefresh", Risk::OtherProvider),
-    ("awsCredentialExport", Risk::OtherProvider),
-    ("gcpAuthRefresh", Risk::OtherProvider),
-    ("otelHeadersHelper", Risk::Commands),
-    ("hooks", Risk::Commands),
-    ("statusLine", Risk::Commands),
-    ("enabledPlugins", Risk::ToolServers),
-    ("extraKnownMarketplaces", Risk::Plugins),
-    ("forceLoginOrgUUID", Risk::Organization),
-];
 
 /// Whether `client` may play the game's seats now.
 pub(crate) fn readiness(launcher: &Launcher, client: Client) -> Readiness {
@@ -140,13 +125,17 @@ fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
 
 /// Claude Code's sign-in and settings.
 fn claude(ready: &mut Readiness, machine: &Machine, home: &Path, status: Option<Output>) {
+    // No session can escape these, and no list of what they could do stays complete.
     for file in managed_files(&machine.root.join("etc/claude-code")) {
-        claude_settings(ready, &file, SettingsOf::Machine);
+        ready.refused.push(Refusal::ClaudeCodeSettings { file });
     }
     // Every session loads the clients' home's own settings (`--setting-sources user`).
     let settings = home.join("settings.json");
     if settings.exists() {
-        claude_settings(ready, &settings, SettingsOf::Home);
+        for fault in home_faults(&settings) {
+            let file = settings.clone();
+            ready.refused.push(Refusal::HomeSettings { file, fault });
+        }
     }
     match claude_sign_in(home, status) {
         Err(refusal) => return ready.refused.push(refusal),
@@ -209,64 +198,22 @@ fn managed_files(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Refuse what `file`, a Claude Code settings file, sets that could bill a session,
-/// route it elsewhere or run commands in it.
-fn claude_settings(ready: &mut Readiness, file: &Path, whose: SettingsOf) {
-    ready.refused.extend(
-        settings_faults(file, whose)
-            .into_iter()
-            .map(|fault| Refusal::Settings {
-                file: file.to_owned(),
-                whose,
-                fault,
-            }),
-    );
-}
-
-fn settings_faults(file: &Path, whose: SettingsOf) -> Vec<SettingsFault> {
-    if file
-        .file_name()
-        .is_some_and(|name| name == "managed-mcp.json")
-    {
-        return vec![SettingsFault::ToolServers];
-    }
-    let Some(settings) = read::<Value>(file) else {
+/// What is wrong with `file`, the clients' home's own Claude Code settings: a key that the
+/// launcher does not write there, or another sign-in than it writes.
+fn home_faults(file: &Path) -> Vec<SettingsFault> {
+    let Some(settings) = read::<Map<String, Value>>(file) else {
         return vec![SettingsFault::Unreadable];
     };
-    let mut faults: Vec<SettingsFault> = UNSAFE_SETTINGS
-        .into_iter()
-        .filter(|(key, _)| settings.get(key).is_some())
-        .map(|(key, risk)| SettingsFault::Sets { key, risk })
+    let mut faults: Vec<SettingsFault> = settings
+        .keys()
+        .filter(|key| !SETTINGS_WRITTEN.contains(&key.as_str()))
+        .map(|key| SettingsFault::Sets { key: key.clone() })
         .collect();
-    // The launcher sets it in the clients' home; the machine's outranks it, so it may only
-    // keep transcripts as long or longer.
-    if let Some(days) = settings
-        .get("cleanupPeriodDays")
-        .filter(|_| whose == SettingsOf::Machine)
-        && days
-            .as_f64()
-            .is_none_or(|days| days < KEEP_TRANSCRIPTS_DAYS as f64)
-    {
-        faults.push(SettingsFault::Retention {
-            days: days.to_string(),
-            kept: KEEP_TRANSCRIPTS_DAYS,
-        });
-    }
     if settings
         .get("forceLoginMethod")
         .is_some_and(|method| method != "claudeai")
     {
         faults.push(SettingsFault::OtherLogin);
-    }
-    // A session takes no variable from the clients' home's settings; the machine's may set
-    // only what routes no request.
-    if let Some(env) = settings.get("env").and_then(Value::as_object)
-        && let Some(name) = env.keys().find(|key| match whose {
-            SettingsOf::Machine => ROUTES.contains(&key.as_str()),
-            SettingsOf::Home => true,
-        })
-    {
-        faults.push(SettingsFault::Variable { name: name.clone() });
     }
     faults
 }

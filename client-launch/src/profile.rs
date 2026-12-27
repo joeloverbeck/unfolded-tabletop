@@ -18,7 +18,7 @@ const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 /// (30 days by default). Claude Code 2.1.346 refuses 0 and suggests a large number to keep
 /// transcripts; `--no-session-persistence`, which it names to write none, would leave a
 /// seat nothing to continue.
-pub(crate) const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
+const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
 
 /// The file in a Claude Code seat's folder that holds its one tool server. The session's
 /// command line names it, and [`INSTRUCTIONS_FILE`], from that folder, where the session
@@ -415,8 +415,9 @@ fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>,
 /// home's own, which every session loads: a Claude subscription's sign-in alone, messages
 /// from other Claude Code sessions refused, and transcripts kept for
 /// [`KEEP_TRANSCRIPTS_DAYS`]. A colour theme is chosen unless the owner has, so the session
-/// asks for none. What else the file has is kept. It is read and replaced under its lock,
-/// so launchers running at once keep each other's changes.
+/// asks for none. Any other key, which the check before play refuses, is left as it is. The
+/// file is read and replaced under its lock, so launchers running at once keep each other's
+/// changes.
 fn settings(path: &Path) -> Result<(), Refusal> {
     let [cleanup, inbound, login, theme] = SETTINGS_WRITTEN;
     private::update(path, |text| {

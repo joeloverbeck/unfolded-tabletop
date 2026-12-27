@@ -62,11 +62,15 @@
 //! - The client is installed, at the one version that the game admits.
 //! - Its home is signed in with the owner's subscription: a Claude subscription, or ChatGPT.
 //!   A key, a token, another provider and a sign-in that can't be read are refused.
-//! - No setting that is known to bill a Claude Code session, route it elsewhere, or give it
-//!   commands, plugins or tool servers stands in the machine-wide settings or in the
-//!   client's home. A settings file that can't be read is refused. For Codex, any
-//!   machine-wide `managed_config.toml`, `config.toml` or `requirements.toml` is refused,
-//!   whatever it says.
+//! - No machine-wide settings file of the client's stands on the machine. Any is refused,
+//!   whatever it says, since it could bill a session, route it elsewhere or run commands in
+//!   it: in `/etc/claude-code`, `managed-settings.json`, `managed-mcp.json` and whatever is
+//!   in `managed-settings.d`, and in `/etc/codex`, `managed_config.toml`, `config.toml` and
+//!   `requirements.toml`. So a harmless one stops play too, until it is gone.
+//! - Claude Code's own settings in the client's home hold no other key than the launcher
+//!   writes there ([`SETTINGS_WRITTEN`]), and ask for no other sign-in. Settings that can't
+//!   be read are refused. Any other option that the client itself saves there stops the next
+//!   start, until the owner takes it out.
 //! - The owner confirmed for this version that the account allows no charges past the plan
 //!   ([`Launcher::confirm_no_charges`]). No client shows that to a program.
 //! - This version passed the game's own client check with the [`Profile`] that the game
@@ -110,8 +114,8 @@
 //! - **The real clients.** The tests run stand-ins, so they show what a client is given and
 //!   not what it does with it. Run your own check of each client, at the version that you
 //!   admit, before [`Launcher::record_check`].
-//! - **A setting that isn't known here.** Claude Code's settings are searched for the names
-//!   that this package knows, so one that a later version adds, or that was missed, passes.
+//! - **Settings kept anywhere else** than in the files named above, such as the folder where
+//!   Claude Code has its machine-wide ones on macOS.
 //! - **The account.** The owner's confirmation is taken at its word.
 //! - **The moment after a check.** A setting that changes while a session runs is not seen
 //!   until the next start.
@@ -136,7 +140,7 @@ mod session;
 
 pub use machine::{Machine, SignIn};
 pub use profile::Profile;
-pub use refusal::{Doing, Found, Readiness, Refusal, Risk, SettingsFault, SettingsOf, Supplied};
+pub use refusal::{Doing, Found, Readiness, Refusal, SettingsFault, Supplied};
 pub use session::{RunError, Session, admission_path, admitted};
 
 use serde::{Deserialize, Serialize};
@@ -270,9 +274,9 @@ pub enum Start {
     Continued,
 }
 
-/// The keys that the launcher writes into the clients' own Claude Code settings. The owner
-/// may choose the last, a colour theme. Another key there that is known to bill a session,
-/// route it elsewhere or run commands in it is refused ([`Refusal::Settings`]).
+/// The keys that the launcher writes into the clients' own Claude Code settings, and the
+/// only ones that may stand there: any other is refused ([`Refusal::HomeSettings`]). The
+/// owner may choose the last, a colour theme.
 pub const SETTINGS_WRITTEN: [&str; 4] = [
     "cleanupPeriodDays",
     "crossSessionInbound",

@@ -1,6 +1,7 @@
 //! Seam: whether a client may play, by [`Launcher::readiness`], and the two records that
 //! the owner's confirmation and the game's client check leave. Expected causes come from
-//! what Campaign Unfolded's launcher refused at `3081fcd`.
+//! what Campaign Unfolded's launcher refused at `3081fcd`, and those for Claude Code's
+//! settings from what #291 asks to be refused.
 
 use crate::support::{TestMachine, claude_status, monday};
 use unfolded_client_launch::{Client, NotRecorded, Refusal, Start};
@@ -29,21 +30,22 @@ fn refused(client: Client, change: impl FnOnce(&TestMachine), causes: &[&str]) {
     assert!(!seat.folder.exists(), "Something was written for the seat");
 }
 
-/// `file`, one of Claude Code's settings files, is refused for `faults`, whole and in order.
+/// The clients' home's own Claude Code settings, holding `text`, are refused for `faults`,
+/// whole and in order.
 #[track_caller]
-fn settings_refused(whose: &str, file: &str, text: &str, faults: &[&str]) {
+fn home_settings_refused(text: &str, faults: &[&str]) {
     let causes: Vec<String> = faults
         .iter()
         .map(|fault| {
-            format!("Settings {{ file: \"<dir>/{file}\", whose: {whose}, fault: {fault} }}")
+            format!("HomeSettings {{ file: \"<dir>/data/{CLAUDE_SETTINGS}\", fault: {fault} }}")
         })
         .collect();
     let causes: Vec<&str> = causes.iter().map(String::as_str).collect();
-    let change = |machine: &TestMachine| {
-        let folder = machine.home.parent().unwrap();
-        machine.put(folder.join(file), text);
-    };
-    refused(ClaudeCode, change, &causes);
+    refused(
+        ClaudeCode,
+        |machine| machine.put(machine.data(CLAUDE_SETTINGS), text),
+        &causes,
+    );
 }
 
 #[test]
@@ -169,79 +171,84 @@ fn a_sign_in_that_is_missing_unread_or_not_the_owners_subscription_is_refused() 
 }
 
 #[test]
-fn machine_wide_claude_code_settings_that_could_bill_or_reroute_a_session_are_refused() {
-    let folder = "root/etc/claude-code";
-    settings_refused(
-        "Machine",
-        &format!("{folder}/managed-mcp.json"),
-        "{}",
-        &["ToolServers"],
-    );
-    settings_refused(
-        "Machine",
-        &format!("{folder}/managed-settings.json"),
-        "not JSON",
-        &["Unreadable"],
-    );
-    settings_refused(
-        "Machine",
-        &format!("{folder}/managed-settings.d/10-route.json"),
-        r#"{"apiKeyHelper": "x", "awsAuthRefresh": "x", "awsCredentialExport": "x",
-            "gcpAuthRefresh": "x", "otelHeadersHelper": "x", "hooks": {}, "statusLine": {},
-            "enabledPlugins": {}, "extraKnownMarketplaces": {}, "forceLoginOrgUUID": "x",
-            "cleanupPeriodDays": 30, "forceLoginMethod": "console",
-            "env": {"DISABLE_TELEMETRY": "1", "ANTHROPIC_BASE_URL": "x"}}"#,
-        &[
-            r#"Sets { key: "apiKeyHelper", risk: ApiKey }"#,
-            r#"Sets { key: "awsAuthRefresh", risk: OtherProvider }"#,
-            r#"Sets { key: "awsCredentialExport", risk: OtherProvider }"#,
-            r#"Sets { key: "gcpAuthRefresh", risk: OtherProvider }"#,
-            r#"Sets { key: "otelHeadersHelper", risk: Commands }"#,
-            r#"Sets { key: "hooks", risk: Commands }"#,
-            r#"Sets { key: "statusLine", risk: Commands }"#,
-            r#"Sets { key: "enabledPlugins", risk: ToolServers }"#,
-            r#"Sets { key: "extraKnownMarketplaces", risk: Plugins }"#,
-            r#"Sets { key: "forceLoginOrgUUID", risk: Organization }"#,
-            r#"Retention { days: "30", kept: 36500 }"#,
-            "OtherLogin",
-            r#"Variable { name: "ANTHROPIC_BASE_URL" }"#,
-        ],
-    );
-}
-
-#[test]
-fn machine_wide_claude_code_settings_that_route_nothing_and_keep_transcripts_are_let_be() {
-    for days in [36_500, 50_000] {
-        let machine = TestMachine::ready();
-        machine.put(
-            machine.root("etc/claude-code/managed-settings.json"),
-            &format!(
-                r#"{{"cleanupPeriodDays": {days}, "forceLoginMethod": "claudeai",
-                     "env": {{"DISABLE_TELEMETRY": "1"}}}}"#
-            ),
+fn machine_wide_claude_code_settings_are_refused_whatever_they_say() {
+    let folder = "etc/claude-code";
+    for (file, text) in [
+        ("managed-settings.json", r#"{"apiKeyHelper": "x"}"#),
+        // Nothing in this one bills, routes or runs anything.
+        (
+            "managed-settings.json",
+            r#"{"cleanupPeriodDays": 36500, "forceLoginMethod": "claudeai",
+                "env": {"DISABLE_TELEMETRY": "1"}}"#,
+        ),
+        ("managed-settings.json", "not JSON"),
+        ("managed-mcp.json", "{}"),
+        ("managed-settings.d/10-telemetry.json", "{}"),
+    ] {
+        refused(
+            ClaudeCode,
+            |machine| machine.put(machine.root(folder).join(file), text),
+            &[&format!(
+                "ClaudeCodeSettings {{ file: \"<dir>/root/{folder}/{file}\" }}"
+            )],
         );
-
-        let readiness = machine.launcher.readiness(ClaudeCode);
-
-        assert!(readiness.ready(), "{:?}", readiness.refused);
     }
+
+    refused(
+        ClaudeCode,
+        |machine| {
+            for file in [
+                "managed-settings.d/20-b.json",
+                "managed-settings.d/10-a.json",
+                "managed-mcp.json",
+                "managed-settings.json",
+            ] {
+                machine.put(machine.root(folder).join(file), "{}");
+            }
+        },
+        &[
+            r#"ClaudeCodeSettings { file: "<dir>/root/etc/claude-code/managed-settings.json" }"#,
+            r#"ClaudeCodeSettings { file: "<dir>/root/etc/claude-code/managed-mcp.json" }"#,
+            r#"ClaudeCodeSettings { file: "<dir>/root/etc/claude-code/managed-settings.d/10-a.json" }"#,
+            r#"ClaudeCodeSettings { file: "<dir>/root/etc/claude-code/managed-settings.d/20-b.json" }"#,
+        ],
+    );
 }
 
 #[test]
-fn the_clients_own_claude_code_settings_are_refused_what_the_launcher_does_not_write_there() {
-    let file = format!("data/{CLAUDE_SETTINGS}");
-    settings_refused("Home", &file, "not JSON", &["Unreadable"]);
-    settings_refused(
-        "Home",
-        &file,
-        r#"{"cleanupPeriodDays": 7, "theme": "light", "hooks": {},
-            "forceLoginMethod": "console", "env": {"DISABLE_TELEMETRY": "1"}}"#,
+fn the_clients_own_claude_code_settings_are_refused_every_key_the_launcher_does_not_write() {
+    home_settings_refused("not JSON", &["Unreadable"]);
+    home_settings_refused(r#"["hooks"]"#, &["Unreadable"]);
+    // No version of Claude Code has the last of these.
+    home_settings_refused(
+        r#"{"cleanupPeriodDays": 7, "theme": "light", "env": {}, "hooks": {},
+            "keyNobodyHasListed": null}"#,
         &[
-            r#"Sets { key: "hooks", risk: Commands }"#,
-            "OtherLogin",
-            r#"Variable { name: "DISABLE_TELEMETRY" }"#,
+            r#"Sets { key: "env" }"#,
+            r#"Sets { key: "hooks" }"#,
+            r#"Sets { key: "keyNobodyHasListed" }"#,
         ],
     );
+    home_settings_refused(
+        r#"{"forceLoginMethod": "console", "verbose": true}"#,
+        &[r#"Sets { key: "verbose" }"#, "OtherLogin"],
+    );
+}
+
+#[test]
+fn the_clients_own_claude_code_settings_may_hold_what_the_launcher_writes_or_be_none() {
+    let machine = TestMachine::ready();
+    let settings = machine.data(CLAUDE_SETTINGS);
+    assert!(!settings.exists());
+    assert!(machine.launcher.readiness(ClaudeCode).ready());
+
+    machine.put(
+        settings,
+        r#"{"cleanupPeriodDays": 36500, "crossSessionInbound": "refuse",
+            "forceLoginMethod": "claudeai", "theme": "dark"}"#,
+    );
+    let readiness = machine.launcher.readiness(ClaudeCode);
+    assert!(readiness.ready(), "{:?}", readiness.refused);
 }
 
 #[test]
