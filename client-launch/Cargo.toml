@@ -16,3 +16,9 @@ sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
+
+# `Session::run` changes which signals this process answers, so its tests run one by one on
+# the main thread with no test harness threads beside them.
+[[test]]
+name = "run"
+harness = false

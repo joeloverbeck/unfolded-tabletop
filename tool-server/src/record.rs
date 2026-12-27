@@ -1,78 +1,25 @@
-//! What a seat's sessions asked and were told, and how the last of them was started, for
-//! the owner and the game to look in.
+//! What a seat's sessions asked and were told, for the owner and the game to look in.
 
 use crate::Unserved;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The record of the sessions that play one seat from one folder: two files beside that
-/// folder, which only the owner can read. The sessions run inside the folder and are not
-/// told of them.
+/// The record of what the sessions that play one seat from one folder asked and were told:
+/// a file beside that folder, which only the owner can read. The sessions run inside the
+/// folder and are not told of it.
 ///
 /// Each session adds to what the ones before it left. Give each hand-over of a seat a folder
-/// of its own to keep them apart.
+/// of its own to keep them apart. How the last session was started is recorded separately by
+/// `unfolded-client-launch` when it runs the client.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     /// The sessions' folder, without a slash at its end or a `.` inside it, so that the
-    /// files lie beside it.
+    /// file lies beside it.
     folder: PathBuf,
-}
-
-/// How a session was started.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Started {
-    /// When, in seconds since the Unix epoch.
-    pub at: u64,
-    pub program: String,
-    pub args: Vec<String>,
-    /// The names of the variables it was given, and not their values.
-    pub env: Vec<String>,
-    /// The folder it was started in.
-    pub folder: String,
-}
-
-/// Why the record of how a session was started doesn't tell it.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum StartUnknown {
-    /// The file at `path` could not be read.
-    Unreadable { path: PathBuf, error: io::Error },
-    /// The file at `path` holds something else.
-    Malformed {
-        path: PathBuf,
-        error: serde_json::Error,
-    },
-}
-
-impl fmt::Display for StartUnknown {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unreadable { path, error } => {
-                write!(f, "cannot read {}: {error}", path.display())
-            }
-            Self::Malformed { path, error } => {
-                let path = path.display();
-                write!(f, "{path} does not say how a session was started: {error}")
-            }
-        }
-    }
-}
-
-/// Each cause's text is this error's, so only the cause's own source is passed on.
-impl std::error::Error for StartUnknown {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Unreadable { error, .. } => error.source(),
-            Self::Malformed { error, .. } => error.source(),
-        }
-    }
 }
 
 /// One line of a record.
@@ -143,54 +90,13 @@ impl Record {
 
     /// The file that holds what the sessions asked and were told.
     pub fn path(&self) -> PathBuf {
-        self.beside(".jsonl")
-    }
-
-    /// The file that holds how the last session was started.
-    pub fn started_path(&self) -> PathBuf {
-        self.beside(".started.json")
-    }
-
-    fn beside(&self, ending: &str) -> PathBuf {
         let mut path = self.folder.clone().into_os_string();
-        path.push(ending);
+        path.push(".jsonl");
         path.into()
     }
 
-    /// Record, in place of what was recorded before, that a session starts now, as
-    /// `command`: the one that `unfolded_client_launch::Session::command` gives, whose
-    /// variables are the whole environment of the session. Call it before the session runs.
-    pub fn starting(&self, command: &Command, at: SystemTime) -> io::Result<()> {
-        let text = |text: &std::ffi::OsStr| text.to_string_lossy().into_owned();
-        let started = Started {
-            at: seconds(at),
-            program: text(command.get_program()),
-            args: command.get_args().map(text).collect(),
-            env: command.get_envs().map(|(name, _)| text(name)).collect(),
-            folder: command
-                .get_current_dir()
-                .map(|folder| text(folder.as_os_str()))
-                .unwrap_or_default(),
-        };
-        let path = self.started_path();
-        let folder = make_folder_of(&path)?;
-        // Only its owner can read a temporary file, and it takes the name once it is whole.
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        writeln!(file, "{}", json!(started))?;
-        file.persist(&path)?;
-        Ok(())
-    }
-
-    /// How the last session was started, `None` when none has been.
-    pub fn started(&self) -> Result<Option<Started>, StartUnknown> {
-        let path = self.started_path();
-        match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|error| StartUnknown::Malformed { path, error }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(StartUnknown::Unreadable { path, error }),
-        }
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// What the sessions asked and were told, in the order it was recorded. Where there is no

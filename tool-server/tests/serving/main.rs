@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod admitted;
 mod recorded;
 mod tools;
 mod waits;

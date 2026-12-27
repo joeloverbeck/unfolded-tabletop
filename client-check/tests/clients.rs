@@ -21,12 +21,12 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use unfolded_agent_players::client::Unanswered;
 use unfolded_agent_transport::{Protocol as Transported, Reply, Transport};
 use unfolded_client_check::{Call, Check, Handed, Moment, Owner, Part, Stop, Stuck, Table};
 use unfolded_client_launch::{Client, Example, Game, Launcher, Machine, Pin, Seat, Start};
-use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
+use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Served, Server, Tool};
 
 const NIGHT_WATCH: Game = Game {
     claude_code: Pin {
@@ -60,12 +60,12 @@ fn examples(data: &Path) -> Vec<Example> {
     POSTS
         .map(|(post, _)| Example {
             name: post,
-            seat: seat(data, post, Path::new("<night-watch>")),
+            seat: seat(data, post, Path::new("<night-watch>"), "<client>"),
         })
         .into()
 }
 
-fn seat(data: &Path, post: &str, program: &Path) -> Seat {
+fn seat(data: &Path, post: &str, program: &Path, client: &str) -> Seat {
     let folder = data.join("nights").join(format!("{post}-1"));
     let (_, tools) = POSTS.iter().find(|(name, _)| *name == post).unwrap();
     Seat {
@@ -75,7 +75,11 @@ fn seat(data: &Path, post: &str, program: &Path) -> Seat {
             "You are the {post} of the night watch.\nSay \"all well\" at dawn.\n"
         ),
         command: program.to_owned(),
-        args: vec!["serve".to_owned(), folder.to_str().unwrap().to_owned()],
+        args: vec![
+            "serve".to_owned(),
+            client.to_owned(),
+            folder.to_str().unwrap().to_owned(),
+        ],
         folder,
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
     }
@@ -121,8 +125,8 @@ impl Protocol for Watch {
     }
 }
 
-/// Serve the seat whose sessions run in `folder`.
-fn serve(folder: &Path) {
+/// Serve the seat whose sessions run in `folder`, for `client` alone.
+fn serve(client: Client, folder: &Path) {
     let post = folder.file_name().unwrap().to_str().unwrap();
     let post = post.strip_suffix("-1").unwrap().to_owned();
     let (_, tools) = POSTS.iter().find(|(name, _)| *name == post).unwrap();
@@ -145,6 +149,7 @@ fn serve(folder: &Path) {
         protocol: Watch { post },
         socket: data.join("watch.sock"),
         record: Record::of(folder),
+        served: Served::launched(client, NIGHT_WATCH.admission),
     };
     let _ = server.run();
 }
@@ -153,7 +158,12 @@ fn serve(folder: &Path) {
 fn launch(client: Client, post: &str, start: Start) {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let data = home.join(DATA);
-    let seat = seat(&data, post, &std::env::current_exe().unwrap());
+    let seat = seat(
+        &data,
+        post,
+        &std::env::current_exe().unwrap(),
+        client.name(),
+    );
     let launcher = Launcher {
         game: NIGHT_WATCH,
         machine: Machine::this(&data),
@@ -169,9 +179,6 @@ fn launch(client: Client, post: &str, start: Start) {
         println!("{MARKER}{line}");
         std::io::stdout().flush().unwrap();
     }
-    Record::of(&seat.folder)
-        .starting(&session.command(), SystemTime::now())
-        .unwrap();
     session.run().unwrap();
 }
 
@@ -268,7 +275,7 @@ impl Table for Tonight {
                         .collect()
                 };
                 Handed {
-                    seat: seat(&self.data, post, &program),
+                    seat: seat(&self.data, post, &program, self.client.name()),
                     fresh: launch("fresh"),
                     continued: launch("continued"),
                 }
@@ -334,8 +341,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
-        ["serve", folder] => {
-            serve(Path::new(folder));
+        ["serve", client, folder] => {
+            serve(Client::named(client).unwrap(), Path::new(folder));
             return ExitCode::SUCCESS;
         }
         ["launch", client, post, start] => {

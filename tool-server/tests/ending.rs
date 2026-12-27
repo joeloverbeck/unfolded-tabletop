@@ -10,8 +10,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio};
 use std::time::Instant;
-use support::{Client, PATIENCE, Table, server};
-use unfolded_tool_server::{Kept, Record};
+use support::{Client, PATIENCE, ReadyLauncher, Table, server};
+use unfolded_client_launch::{Client as AgentClient, Start};
+use unfolded_tool_server::{Kept, Record, Served, Unserved};
 
 const SIGNALS: [i32; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
 
@@ -25,9 +26,15 @@ fn main() -> ExitCode {
                 .tools
                 .iter_mut()
                 .for_each(|tool| tool.held = false);
+        } else if mode == "launched-claude" {
+            server.served = Served::launched(AgentClient::ClaudeCode, "QUIZ_ADMISSION");
         }
         return match server.run() {
             Ok(()) => ExitCode::SUCCESS,
+            Err(Unserved::NotAdmitted) => {
+                eprintln!("{}", Unserved::NotAdmitted);
+                ExitCode::from(4)
+            }
             Err(unserved) => {
                 eprintln!("{unserved}");
                 ExitCode::from(3)
@@ -70,6 +77,10 @@ fn main() -> ExitCode {
             gone,
         ),
         ("nothing_goes_out_that_cannot_be_recorded", unrecorded),
+        (
+            "a_launched_server_reads_session_admission_from_the_environment",
+            launched_from_env,
+        ),
     ] {
         test();
         println!("test {name} ... ok");
@@ -350,4 +361,64 @@ fn unrecorded() {
     assert!(recorded.starts_with(&told), "{recorded:?}");
     assert!(recorded.len() <= told.len() + 1, "{recorded:?}");
     assert_eq!(playing.table.master().log.last().unwrap(), "red left");
+}
+
+fn launched_from_env() {
+    let ready = ReadyLauncher::new();
+    let seat = ready.seat("red");
+    let _session = ready
+        .launcher
+        .start(AgentClient::ClaudeCode, &seat, Start::Fresh)
+        .unwrap();
+    let token = ready.claude_token(&seat);
+    let table = Table::open(ready.dir.path());
+    let credential = table.hands_over("red");
+    let record = Record::of(&seat.folder).path();
+
+    // Without the variable set, Server::run refuses before serving or recording.
+    let refused = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "launched-claude",
+            table.socket.to_str().unwrap(),
+            &credential,
+            seat.folder.to_str().unwrap(),
+        ])
+        .env_remove("QUIZ_ADMISSION")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(4));
+    assert!(refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("the session was not admitted by the seat's last launch")
+    );
+    assert!(!record.exists());
+
+    // With the variable set to the launcher's session admission, Server::run serves.
+    let mut admitted = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "launched-claude",
+            table.socket.to_str().unwrap(),
+            &credential,
+            seat.folder.to_str().unwrap(),
+        ])
+        .env("QUIZ_ADMISSION", &token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut client = Client::new(
+        admitted.stdin.take().unwrap(),
+        admitted.stdout.take().unwrap(),
+    );
+    assert_eq!(
+        client.calls("look", &json!({})),
+        ("What barks, red?".to_owned(), false)
+    );
+    drop(client);
+    assert!(admitted.wait().unwrap().success());
 }

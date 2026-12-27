@@ -7,17 +7,17 @@ license = "MIT"
 publish = false
 
 # A server leaves its seat when its client ends it with a signal, which it waits for with
-# `libc`. The record of how a session was started is written whole, through `tempfile`.
+# `libc`. Session admission comes from `unfolded-client-launch`.
 [dependencies]
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tempfile = "3"
 unfolded-agent-players = { path = "../agent-players" }
+unfolded-client-launch = { path = "../client-launch" }
 
 [dev-dependencies]
+tempfile = "3"
 unfolded-agent-transport = { path = "../agent-transport" }
-unfolded-client-launch = { path = "../client-launch" }
 
 # The test executable is also the tool server that it starts, ends and waits for, so it
 # supplies its own harness.

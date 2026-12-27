@@ -11,8 +11,10 @@
 //! use serde_json::{Value, json};
 //! use std::path::Path;
 //! use unfolded_agent_players::client::{self, Unanswered};
-//! use unfolded_client_launch::{Client, admitted};
-//! use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
+//! use unfolded_client_launch::Client;
+//! use unfolded_tool_server::{
+//!     Answer, Cancelled, Offer, Protocol, Record, Served, Server, Tool, Unserved,
+//! };
 //!
 //! /// Chess, as its table hears and answers it: one JSON object a line.
 //! struct Chess {
@@ -69,10 +71,6 @@
 //!
 //! /// The program that a chess seat's client starts, with what its seat's launch names.
 //! fn chess_seat(socket: &Path, credential: String, folder: &Path) -> Result<(), String> {
-//!     let given = std::env::var("CHESS_ADMISSION").ok();
-//!     if !admitted(Client::Codex, folder, given.as_deref()) {
-//!         return Err("Start this seat with chess-launch.".to_owned());
-//!     }
 //!     let nothing = json!({"type": "object", "properties": {}});
 //!     let to = json!({"type": "object", "properties": {"to": {"type": "string"}}});
 //!     Server {
@@ -88,9 +86,13 @@
 //!         protocol: Chess { credential },
 //!         socket: socket.to_owned(),
 //!         record: Record::of(folder),
+//!         served: Served::launched(Client::Codex, "CHESS_ADMISSION"),
 //!     }
 //!     .run()
-//!     .map_err(|unserved| unserved.to_string())
+//!     .map_err(|unserved| match unserved {
+//!         Unserved::NotAdmitted => "Start this seat with chess-launch.".to_owned(),
+//!         other => other.to_string(),
+//!     })
 //! }
 //! ```
 //!
@@ -130,24 +132,34 @@
 //! # The record
 //!
 //! A [`Record`] lies beside the folder that the seat's sessions run in, not in it, and only
-//! the owner can read it. It holds how the last session was started ([`Record::starting`],
-//! which the launching program calls), everything that a session asked, from the moment the
+//! the owner can read it. It holds everything that a session asked, from the moment the
 //! server reads it, and everything that it was told. A text is recorded before it goes out.
 //! When it can't be recorded it doesn't go out, and the server ends. So a session is told
 //! nothing that its record lacks. The game reads it back ([`Record::read`]) and looks in it
-//! for what the seat may not know: what that is, only the game can say.
+//! for what the seat may not know: what that is, only the game can say. How the last session
+//! was started is recorded beside it by `unfolded-client-launch` when it runs the client.
+//!
+//! # Session admission
+//!
+//! Each [`Server`] says who it serves in [`Server::served`], with no default. For a
+//! [launched client](Served::Launched), the server checks the session admission that
+//! `unfolded-client-launch` wrote for the seat's folder before it serves or records
+//! anything: a session with no admission, an earlier launch's, another seat's or another
+//! client's is refused with [`Unserved::NotAdmitted`]. A seat driven by hand is served only
+//! where the game names [`Served::ByHand`].
 //!
 //! # What stays in the game
 //!
-//! - **The tools, their descriptions and every word** that a call is answered. The server's
-//!   own words are JSON-RPC's errors: for a line that is no request, a request whose id a
-//!   call that is out still uses, a method that it doesn't have and a tool that the seat
-//!   doesn't have.
+//! - **The tools, their descriptions and every word** that a call is answered, and the words
+//!   for a refusal ([`Unserved::NotAdmitted`]). The server's own words are JSON-RPC's errors:
+//!   for a line that is no request, a request whose id a call that is out still uses, a
+//!   method that it doesn't have and a tool that the seat doesn't have.
 //! - **The table**: who may join, what a seat is shown, when a held call is answered, and
 //!   its words for a session that was replaced. `unfolded_agent_players::seats` keeps who
 //!   holds each seat. That the credential of an earlier hand-over opens nothing is the
 //!   table's to see to.
-//! - **Whether to serve at all**: ask `unfolded_client_launch::admitted` first.
+//! - **What a seat driven by hand refuses**, such as refusing an agent session when a stand-in
+//!   seat is for the owner alone.
 //! - **A tool that reads the record**: offer none.
 //!
 //! # What no test here holds
@@ -164,14 +176,16 @@ mod record;
 mod serving;
 mod signals;
 
-pub use record::{Entry, Kept, Record, StartUnknown, Started};
+pub use record::{Entry, Kept, Record};
 
+use serde::Deserialize;
 use serde_json::Value;
 use signals::Signals;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use unfolded_agent_players::client::Unanswered;
+use unfolded_client_launch::Client;
 
 /// What a server says of itself as its client connects.
 #[derive(Clone, Debug)]
@@ -253,6 +267,39 @@ impl fmt::Display for Cancelled {
     }
 }
 
+/// Who a [`Server`] serves, and how it knows the session may sit there. There is no default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Served {
+    /// A session of `client` that `unfolded-client-launch` started, with `given` from the
+    /// game's session-admission variable ([`unfolded_client_launch::Game::admission`]). The
+    /// server serves only the session that the seat's last launch admitted, and refuses every
+    /// other with [`Unserved::NotAdmitted`] before serving or recording anything.
+    Launched {
+        client: Client,
+        given: Option<String>,
+    },
+    /// A seat driven by hand, such as a stand-in, with no official client launched for it.
+    ByHand,
+}
+
+impl Served {
+    /// A session of `client`, reading its session admission from the environment variable
+    /// `variable` ([`unfolded_client_launch::Game::admission`]).
+    pub fn launched(client: Client, variable: &str) -> Self {
+        Self::Launched {
+            client,
+            given: std::env::var(variable).ok(),
+        }
+    }
+}
+
+/// What `unfolded-client-launch` wrote into the seat's `.admitted` file.
+#[derive(Deserialize)]
+struct Admitted {
+    client: Client,
+    token: String,
+}
+
 /// One seat's tool server, for one session.
 #[derive(Clone, Debug)]
 pub struct Server<P> {
@@ -261,6 +308,8 @@ pub struct Server<P> {
     /// Where the game's table listens, through `unfolded-agent-transport`.
     pub socket: PathBuf,
     pub record: Record,
+    /// Whether this seat is for a launched client or driven by hand.
+    pub served: Served,
 }
 
 impl<P: Protocol> Server<P> {
@@ -271,6 +320,7 @@ impl<P: Protocol> Server<P> {
     /// Call this last, in a program that only serves, and before it starts any thread: a
     /// thread that is there already would let the signals end the process at once.
     pub fn run(self) -> Result<(), Unserved> {
+        self.check_admission()?;
         let signals = Signals::hold().map_err(Unserved::Signals)?;
         serving::serve(self, io::stdin(), io::stdout(), Some(signals))
     }
@@ -282,7 +332,28 @@ impl<P: Protocol> Server<P> {
         input: impl Read + Send + 'static,
         output: impl Write + Send + 'static,
     ) -> Result<(), Unserved> {
+        self.check_admission()?;
         serving::serve(self, input, output, None)
+    }
+
+    fn check_admission(&self) -> Result<(), Unserved> {
+        let Served::Launched { client, given } = &self.served else {
+            return Ok(());
+        };
+        let admitted = given.as_deref().is_some_and(|given| {
+            !given.is_empty()
+                && std::fs::read_to_string(unfolded_client_launch::admission_path(
+                    self.record.folder(),
+                ))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Admitted>(&text).ok())
+                .is_some_and(|recorded| recorded.client == *client && recorded.token == given)
+        });
+        if admitted {
+            Ok(())
+        } else {
+            Err(Unserved::NotAdmitted)
+        }
     }
 }
 
@@ -291,6 +362,10 @@ impl<P: Protocol> Server<P> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Unserved {
+    /// The session was not admitted by the seat's last launch: it had no session admission,
+    /// an earlier session's, another seat's, or another client's. Nothing was served or
+    /// recorded.
+    NotAdmitted,
     /// The signals with which a client ends its server could not be held back. Nothing was
     /// served.
     Signals(io::Error),
@@ -303,6 +378,9 @@ pub enum Unserved {
 impl fmt::Display for Unserved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotAdmitted => {
+                f.write_str("the session was not admitted by the seat's last launch")
+            }
             Self::Signals(error) => {
                 write!(f, "cannot hold the signals that end a session: {error}")
             }
@@ -318,6 +396,7 @@ impl fmt::Display for Unserved {
 impl std::error::Error for Unserved {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::NotAdmitted => None,
             Self::Signals(error) | Self::Record { error, .. } | Self::Client(error) => {
                 error.source()
             }

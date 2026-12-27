@@ -52,6 +52,10 @@ _Avoid_: host (the part of the game that answers it), agent seat, bridge
 Everything that a player seat's sessions asked their tool server and were told, and how the last one was started, kept for the owner outside the player's folder. The game reads it to look for what the seat may not know.
 _Avoid_: log, transcript (the agent client's own file)
 
+**Session admission**:
+What a launch gives one session once its client has passed the checks before play, so that the seat's tool server serves that session and no other.
+_Avoid_: admission alone (whether a game lets its agent seat's table be played)
+
 **Launch profile**:
 Everything that a launch gives an agent client's session: its arguments, its environment and the files written for it. A game's client check holds for one launch profile, named by its fingerprint.
 _Avoid_: configuration, settings

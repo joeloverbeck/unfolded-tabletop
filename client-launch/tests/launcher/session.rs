@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unfolded_client_launch::{
     Client, Example, Game, Launcher, Refusal, Seat, Session, SignIn, Start, Supplied,
-    admission_path, admitted,
+    admission_path, started_path,
 };
 
 use Client::{ClaudeCode, Codex};
@@ -336,33 +336,29 @@ fn seats_that_start_at_once_keep_each_others_change_to_the_claude_code_home_they
 }
 
 #[test]
-fn a_tool_server_may_serve_only_the_last_session_started_for_its_client_and_seat() {
+fn a_launch_keeps_each_seats_session_admission_beside_its_folder_for_the_owner_alone() {
     let machine = TestMachine::ready();
-    let [keeper, guest] = ["keeper", "guest"].map(|name| machine.seat(name));
+    let seat = machine.seat("keeper");
     let given = |seat: &Seat| {
         let config: serde_json::Value =
             serde_json::from_str(&text(seat.folder.join("mcp.json"))).unwrap();
         let env = &config["mcpServers"]["bell-seat"]["env"];
         env["BELL_ADMISSION"].as_str().unwrap().to_owned()
     };
-    assert!(!admitted(ClaudeCode, &keeper.folder, None));
 
-    let _first = start(&machine, ClaudeCode, &keeper, Fresh);
-    let first = given(&keeper);
-    let _guest = start(&machine, ClaudeCode, &guest, Fresh);
-    assert!(admitted(ClaudeCode, &keeper.folder, Some(&first)));
-    assert!(!admitted(ClaudeCode, &keeper.folder, None));
-    assert!(!admitted(ClaudeCode, &keeper.folder, Some(&given(&guest))));
-    assert!(!admitted(Codex, &keeper.folder, Some(&first)));
-
-    let _second = start(&machine, ClaudeCode, &keeper, Continued);
-    assert!(admitted(ClaudeCode, &keeper.folder, Some(&given(&keeper))));
-    assert!(!admitted(ClaudeCode, &keeper.folder, Some(&first)));
-
-    // The record stands beside the folder that the session runs in, for the owner alone.
-    let record = admission_path(&keeper.folder);
+    let _first = start(&machine, ClaudeCode, &seat, Fresh);
+    let record = admission_path(&seat.folder);
     assert_eq!(record, machine.data("sessions/keeper.admitted"));
-    assert_eq!(mode(record), 0o600);
+    assert_eq!(mode(&record), 0o600);
+    let first: serde_json::Value = serde_json::from_str(&text(&record)).unwrap();
+    assert_eq!(first["client"], "claude");
+    assert_eq!(first["version"], "3.1.4");
+    assert_eq!(first["token"], given(&seat));
+
+    let _second = start(&machine, ClaudeCode, &seat, Continued);
+    let second: serde_json::Value = serde_json::from_str(&text(&record)).unwrap();
+    assert_eq!(second["token"], given(&seat));
+    assert_ne!(second["token"], first["token"]);
 }
 
 /// One folder is one seat's, however the game spells it.
@@ -377,11 +373,10 @@ fn a_folder_spelled_another_way_is_the_same_seats() {
 
     let record = machine.data("sessions/keeper.admitted");
     assert_eq!(admission_path(&slashed.folder), record);
-    let recorded: serde_json::Value = serde_json::from_str(&text(record)).unwrap();
-    let given = recorded["token"].as_str();
-    for folder in [&seat.folder, &slashed.folder] {
-        assert!(admitted(Codex, folder, given), "{folder:?}");
-    }
+    assert_eq!(
+        started_path(&slashed.folder),
+        machine.data("sessions/keeper.started.json")
+    );
     let plain = start(&machine, Codex, &seat, Continued);
     assert_eq!(plain.runtime(), session.runtime());
 }
