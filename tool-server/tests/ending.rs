@@ -4,14 +4,19 @@
 
 mod support;
 
-use serde_json::json;
+use serde_json::{Value, json};
+use std::ffi::OsString;
 use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use support::{Client, PATIENCE, Table, server};
-use unfolded_tool_server::{Kept, Record};
+use unfolded_client_launch::{
+    Client as AgentClient, Example, Game, Launcher, Machine, Pin, Seat, Start,
+};
+use unfolded_tool_server::{Kept, Record, Served, Unserved};
 
 const SIGNALS: [i32; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
 
@@ -25,9 +30,15 @@ fn main() -> ExitCode {
                 .tools
                 .iter_mut()
                 .for_each(|tool| tool.held = false);
+        } else if mode == "launched-claude" {
+            server.served = Served::launched(AgentClient::ClaudeCode, "QUIZ_ADMISSION");
         }
         return match server.run() {
             Ok(()) => ExitCode::SUCCESS,
+            Err(Unserved::NotAdmitted) => {
+                eprintln!("{}", Unserved::NotAdmitted);
+                ExitCode::from(4)
+            }
             Err(unserved) => {
                 eprintln!("{unserved}");
                 ExitCode::from(3)
@@ -70,6 +81,10 @@ fn main() -> ExitCode {
             gone,
         ),
         ("nothing_goes_out_that_cannot_be_recorded", unrecorded),
+        (
+            "a_launched_server_reads_session_admission_from_the_environment",
+            launched_from_env,
+        ),
     ] {
         test();
         println!("test {name} ... ok");
@@ -350,4 +365,132 @@ fn unrecorded() {
     assert!(recorded.starts_with(&told), "{recorded:?}");
     assert!(recorded.len() <= told.len() + 1, "{recorded:?}");
     assert_eq!(playing.table.master().log.last().unwrap(), "red left");
+}
+
+fn launched_from_env() {
+    const GAME: Game = Game {
+        claude_code: Pin {
+            version: "3.1.4",
+            model: "claude-of-the-quiz",
+            effort: "low",
+        },
+        codex: Pin {
+            version: "0.99.1",
+            model: "gpt-of-the-quiz",
+            effort: "medium",
+        },
+        writer: "the quiz",
+        server: "quiz-seat",
+        admission: "QUIZ_ADMISSION",
+        opening: "Step up: call look.",
+        returning: "Come back: call look.",
+        examples: |data| {
+            vec![Example {
+                name: "red",
+                seat: Seat {
+                    name: "quiz-red".to_owned(),
+                    key: "tonight.red".to_owned(),
+                    folder: data.join("sessions/red"),
+                    instructions: "You play red.\n".to_owned(),
+                    command: PathBuf::from("/opt/quiz-seat"),
+                    args: vec!["serve".to_owned()],
+                    tools: vec!["look".to_owned()],
+                },
+            }]
+        },
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let [bin, home, data, root] = ["bin", "home", "data", "root"].map(|name| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    });
+    std::fs::create_dir(root.join("tmp")).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncase \"$1\" in\n\
+         --version) printf '3.1.4 (Claude Code)\\n' ;;\n\
+         auth) printf '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"configDirectory\":\"%s\"}\\n' \"$CLAUDE_CONFIG_DIR\" ;;\n\
+         esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let launcher = Launcher {
+        game: GAME,
+        machine: Machine {
+            env: vec![
+                (OsString::from("PATH"), bin.into_os_string()),
+                (OsString::from("HOME"), home.into_os_string()),
+            ],
+            root,
+            data: data.clone(),
+        },
+    };
+    let at = UNIX_EPOCH + Duration::from_secs(1_798_000_000);
+    launcher
+        .confirm_no_charges(AgentClient::ClaudeCode, at)
+        .unwrap();
+    launcher.record_check(AgentClient::ClaudeCode, at).unwrap();
+    let seat = (GAME.examples)(&data).remove(0).seat;
+    let _session = launcher
+        .start(AgentClient::ClaudeCode, &seat, Start::Fresh)
+        .unwrap();
+    let mcp: Value =
+        serde_json::from_str(&std::fs::read_to_string(seat.folder.join("mcp.json")).unwrap())
+            .unwrap();
+    let token = mcp["mcpServers"]["quiz-seat"]["env"]["QUIZ_ADMISSION"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let table = Table::open(dir.path());
+    let credential = table.hands_over("red");
+    let record = Record::of(&seat.folder).path();
+
+    // Without the variable set, Server::run refuses before serving or recording.
+    let refused = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "launched-claude",
+            table.socket.to_str().unwrap(),
+            &credential,
+            seat.folder.to_str().unwrap(),
+        ])
+        .env_remove("QUIZ_ADMISSION")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(4));
+    assert!(refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("the session was not admitted by the seat's last launch")
+    );
+    assert!(!record.exists());
+
+    // With the variable set to the launcher's session admission, Server::run serves.
+    let mut admitted = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "launched-claude",
+            table.socket.to_str().unwrap(),
+            &credential,
+            seat.folder.to_str().unwrap(),
+        ])
+        .env("QUIZ_ADMISSION", &token)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut client = Client::new(
+        admitted.stdin.take().unwrap(),
+        admitted.stdout.take().unwrap(),
+    );
+    assert_eq!(
+        client.calls("look", &json!({})),
+        ("What barks, red?".to_owned(), false)
+    );
+    drop(client);
+    assert!(admitted.wait().unwrap().success());
 }

@@ -103,9 +103,10 @@
 //!   is printed. The game also says how the owner signs in, confirms, runs its client
 //!   check, and closes a [`Session`].
 //! - **Roles, instructions and tools**, the program that serves them, and which seats there
-//!   are. That program asks [`admitted`] before it serves, so that a client started past the
-//!   launcher finds no tools. `unfolded-tool-server` does the serving, and records how a
-//!   session was started.
+//!   are. `unfolded-tool-server` serves them and checks each session's admission before it
+//!   serves or records anything, so that a client started past the launcher finds no tools.
+//!   [`Session::run`] records how the last session was started, [`started`] reads it back,
+//!   and [`start_of`] says whether the next session is fresh or continued.
 //! - **Where a session runs**: in the owner's own terminal, or in one that nobody has to
 //!   look at, which `unfolded-client-terminals` holds, and types [`Session::typed`] into.
 //! - **Its private folder** and the names in it. Two seats with one [`Seat::key`] or one
@@ -140,7 +141,9 @@ mod session;
 pub use machine::{Machine, SignIn};
 pub use profile::Profile;
 pub use refusal::{Doing, Found, Readiness, Refusal, SettingsFault, Supplied};
-pub use session::{RunError, Session, admission_path, admitted};
+pub use session::{
+    RunError, Session, StartUnknown, Started, admission_path, start_of, started, started_path,
+};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -211,7 +214,8 @@ pub struct Game {
     pub writer: &'static str,
     /// The name of a seat's one tool server, under which the client shows its tools.
     pub server: &'static str,
-    /// The variable in which that server finds the admission that [`admitted`] asks for.
+    /// The variable in which that server finds the session admission that
+    /// `unfolded-tool-server` checks.
     pub admission: &'static str,
     /// What a fresh session is first asked.
     pub opening: &'static str,

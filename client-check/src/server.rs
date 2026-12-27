@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use unfolded_agent_players::client::Unanswered;
 use unfolded_client_launch::Seat;
-use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
+use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Served, Server, Tool};
 
 /// A table that is never there.
 struct NoTable;
@@ -83,6 +83,7 @@ impl Listening {
                     protocol: NoTable,
                     socket: nobody.clone(),
                     record: Record::of(&folder),
+                    served: Served::ByHand,
                 };
                 thread::spawn(move || server.serve(input, output));
             }

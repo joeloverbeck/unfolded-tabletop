@@ -9,7 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unfolded_client_launch::{Client, Start};
-use unfolded_client_terminals::{Arriving, Heard, Missing, Terminals, Unopened, Window, start_of};
+use unfolded_client_terminals::{Arriving, Heard, Missing, Terminals, Unopened, Window};
 
 /// What the stand-in shows before the line to type into it.
 const MARKER: &str = "It's #1, 100% sure; type: ";
@@ -361,6 +361,15 @@ fn a_game_that_gives_up_hears_nothing_more() {
     assert_eq!(heard, [Heard::Connected]);
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(typed(&table.log("red")), [""; 0]);
+
+    // Calling `arrive` again later types the line once.
+    assert_eq!(
+        table.arrives(&red, PATIENCE),
+        [Heard::Connected, Heard::Up(Some("Sit down.".to_owned()))]
+    );
+    table.until_logged("red", "typed");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Sit down."]);
 }
 
 #[test]
@@ -459,17 +468,6 @@ fn a_seat_has_one_window_with_a_plain_name() {
         assert!(matches!(opens(name), Err(Unopened::Name(_))), "{name:?}");
     }
     assert_eq!(table.terminals.seats(), ["red"]);
-}
-
-#[test]
-fn a_seats_session_is_continued_where_its_launcher_recorded_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("sessions/red");
-    assert_eq!(start_of(&folder), Start::Fresh);
-    std::fs::create_dir_all(&folder).unwrap();
-    assert_eq!(start_of(&folder), Start::Fresh);
-    std::fs::write(dir.path().join("sessions/red.started.json"), "{}").unwrap();
-    assert_eq!(start_of(&folder), Start::Continued);
 }
 
 #[test]

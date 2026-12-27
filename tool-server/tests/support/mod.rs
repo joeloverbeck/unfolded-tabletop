@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use unfolded_agent_players::client::Unanswered;
 use unfolded_agent_players::seats::{Event, Heard, Joining, Pending, Seats, Told, Waiting};
 use unfolded_agent_transport::{Protocol as Transported, Reply, Transport};
-use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Server, Tool};
+use unfolded_tool_server::{Answer, Cancelled, Offer, Protocol, Record, Served, Server, Tool};
 
 /// How long a test waits for what is to come. Everything here takes far less.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -124,7 +124,7 @@ pub fn offer() -> Offer {
 }
 
 /// The tool server of the player who was handed `credential`, whose session runs in
-/// `folder`.
+/// `folder`, driven by hand.
 pub fn server(socket: &Path, credential: &str, folder: &Path) -> Server<Quiz> {
     Server {
         offer: offer(),
@@ -133,6 +133,7 @@ pub fn server(socket: &Path, credential: &str, folder: &Path) -> Server<Quiz> {
         },
         socket: socket.to_owned(),
         record: Record::of(folder),
+        served: Served::ByHand,
     }
 }
 

@@ -10,8 +10,8 @@
 //! use std::ffi::OsString;
 //! use std::path::Path;
 //! use std::time::Duration;
-//! use unfolded_client_launch::Client;
-//! use unfolded_client_terminals::{Heard, Terminals, Window, start_of};
+//! use unfolded_client_launch::{Client, start_of};
+//! use unfolded_client_terminals::{Heard, Terminals, Window};
 //!
 //! let data = Path::new("/home/owner/.local/share/chess");
 //! let terminals = Terminals::of(&data.join("tonight.db"));
@@ -62,11 +62,12 @@
 //!   given its line at launch and has none to type.
 //! - **What the session does** is read in its `unfolded_tool_server::Record`: that it listed
 //!   its tools, and that it called one.
-//! - **Going on or starting afresh** is the game's choice, and [`start_of`] says whether
-//!   there is a session to go on with. [`Arriving::start`] says which it was, and
-//!   [`Heard::Ended`] that it failed. What a client does when the session it is to continue
-//!   is gone was read and not run: Claude Code 2.1.358 holds the words "No conversation found
-//!   to continue", and Codex 0.180.0 starts a fresh conversation.
+//! - **Going on or starting afresh** is the game's choice, and
+//!   `unfolded_client_launch::start_of` says whether there is a session to go on with.
+//!   [`Arriving::start`] says which it was, and [`Heard::Ended`] that it failed. What a
+//!   client does when the session it is to continue is gone was read and not run: Claude
+//!   Code 2.1.358 holds the words "No conversation found to continue", and Codex 0.180.0
+//!   starts a fresh conversation.
 //!
 //! # What the window shows
 //!
@@ -127,17 +128,6 @@ pub struct Window<'a> {
     pub launcher: &'a [OsString],
     /// What that program shows just before the line to type into the client, on one line.
     pub marker: &'a str,
-}
-
-/// How a seat's client starts whose sessions run in `folder`: its last session is continued
-/// where the launching program recorded one there (`Record::starting`), and a fresh one is
-/// started otherwise.
-pub fn start_of(folder: &Path) -> Start {
-    if Record::of(folder).started_path().exists() {
-        Start::Continued
-    } else {
-        Start::Fresh
-    }
 }
 
 /// A seat's client from the moment that its window opened, until it has called the game.
@@ -425,6 +415,10 @@ impl Terminals {
     /// [up](Heard::Up), that it [ended](Heard::Ended), or that it was [not
     /// ready](Heard::NotReady) within `patience`. Once `stopped` says so, this gives up and
     /// tells nothing more.
+    ///
+    /// A game may hold a client at its prompt by letting `stopped` return `true` once it
+    /// hears [`Heard::Connected`], and calling `arrive` again later with the same `arriving`:
+    /// that second call hears [`Heard::Connected`] and [`Heard::Up`] and types the line once.
     pub fn arrive(
         &self,
         arriving: &Arriving,
