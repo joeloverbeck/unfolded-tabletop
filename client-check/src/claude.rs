@@ -69,10 +69,6 @@ fn beside(body: &Value) -> Option<&'static str> {
 }
 
 impl Dialect for ClaudeCode {
-    fn needs(&self) -> &'static [&'static str] {
-        &["socat", "openssl"]
-    }
-
     /// The launch profile turns prompt suggestions and the title off. What is left beside
     /// the turns is one token before a session's first turn, for the quota.
     fn asked(&self, request: &Request, instructions: &[String]) -> Option<Asked> {

@@ -153,8 +153,8 @@
 //! # What no test here holds
 //!
 //! - **The real clients**: what they ask of a server, what they show their model of it, and
-//!   how they end one. Run your own check of each client against your server, at the version
-//!   that you admit.
+//!   how they end one. `unfolded-client-check` holds each client to that, with your server,
+//!   at the version that you admit.
 //! - **A later revision of MCP.** The server speaks 2025-11-25, 2025-06-18 and 2025-03-26. A
 //!   client that also speaks a later one, which has no `initialize`, falls back to these. It
 //!   refuses a batch of requests in one line, which only 2025-03-26 has.

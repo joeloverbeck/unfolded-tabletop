@@ -40,9 +40,6 @@ pub(crate) enum Step {
 }
 
 pub(crate) trait Dialect: Sync {
-    /// The programs that it needs besides the client, `strace` and `tmux`.
-    fn needs(&self) -> &'static [&'static str];
-
     /// What `request` asks a model for, in a check of seats with these `instructions`;
     /// `None` where it asks no model for anything.
     fn asked(&self, request: &Request, instructions: &[String]) -> Option<Asked>;

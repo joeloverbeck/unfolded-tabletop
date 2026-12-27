@@ -92,13 +92,12 @@
 //!   connectors, memory, project files and recaps turned off as far as it lets them be. A
 //!   few tools of the client's own remain: Claude Code adds `EndConversation` on the
 //!   subscription, and Codex 0.180.0 has some too. What each setting does, what remains, and
-//!   how it was measured, is in Campaign Unfolded's [what clients do at a seat] and [Codex
-//!   profile] at the revision that this package came from.
+//!   how it was measured, is in `docs/agents/clients.md`.
 //!
 //! # What stays in the game
 //!
-//! - **Versions, models and efforts**, and the check of a new version against a stand-in
-//!   model before the game admits it.
+//! - **Versions, models and efforts.** `unfolded-client-check` checks a new version against
+//!   a fake model before the game admits it.
 //! - **Every word**: a cause here has no text of its own, not even in English, and nothing
 //!   is printed. The game also says how the owner signs in, confirms, runs its client
 //!   check, and closes a [`Session`].
@@ -106,15 +105,16 @@
 //!   are. That program asks [`admitted`] before it serves, so that a client started past the
 //!   launcher finds no tools. `unfolded-tool-server` does the serving, and records how a
 //!   session was started.
-//! - **Where a session runs**: its terminal, and typing [`Session::typed`] into it.
+//! - **Where a session runs**: in the owner's own terminal, or in one that nobody has to
+//!   look at, which `unfolded-client-terminals` holds, and types [`Session::typed`] into.
 //! - **Its private folder** and the names in it. Two seats with one [`Seat::key`] or one
 //!   [`Seat::folder`] are not kept apart.
 //!
 //! # What is not checked, and what no test here holds
 //!
 //! - **The real clients.** The tests run stand-ins, so they show what a client is given and
-//!   not what it does with it. Run your own check of each client, at the version that you
-//!   admit, before [`Launcher::record_check`].
+//!   not what it does with it. Hold each client to `unfolded-client-check`, at the version
+//!   that you admit, before [`Launcher::record_check`].
 //! - **Settings kept anywhere else** than in the files named above, such as the folder where
 //!   Claude Code has its machine-wide ones on macOS.
 //! - **The account.** The owner's confirmation is taken at its word.
@@ -125,9 +125,6 @@
 //!   its permissions.
 //! - [`RunError::Lost`], and most of what the operating system can refuse
 //!   ([`Refusal::File`]).
-//!
-//! [what clients do at a seat]: https://github.com/joeloverbeck/campaign-unfolded/blob/3081fcd92579f2bbc12839f03d61da9bbb6722fb/docs/what-clients-do-at-a-seat.md
-//! [Codex profile]: https://github.com/joeloverbeck/campaign-unfolded/blob/3081fcd92579f2bbc12839f03d61da9bbb6722fb/docs/agents/codex-profile.md
 #![cfg(unix)]
 
 mod checks;

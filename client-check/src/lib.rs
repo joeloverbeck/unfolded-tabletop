@@ -1,4 +1,131 @@
-//! x
+//! Holds an installed agent client to what it must do in a game's seats, before it may take
+//! one: with the game's own launch profile, launching program, tool server and table, against
+//! a fake model on this computer. On Linux. Without Bevy.
+//!
+//! A client that updates itself can offer its model a new tool, call it at another time or
+//! read another file. No test with a stand-in client shows that. This check runs the real
+//! client, and plays its provider. It uses no allowance and no sign-in of the owner's, and
+//! nothing that the client asks for leaves this computer.
+//!
+//! A game describes itself as a [`Check`], with a [`Table`] of its own that the check plays
+//! at:
+//!
+//! ```no_run
+//! use serde_json::json;
+//! use std::path::Path;
+//! use std::time::SystemTime;
+//! use unfolded_client_check::{Call, Check, Handed, Moment, Owner, Part, Stuck, Table};
+//! use unfolded_client_launch::{Client, Game, Launcher, Machine};
+//!
+//! struct Chess { /* the running table, and the seats that it handed over */ }
+//!
+//! impl Table for Chess {
+//!     // The seats, and how the owner starts and continues each one's client.
+//!     fn seats(&self) -> Vec<Handed> { todo!() }
+//!     // The human moves, which answers the held call: the words that must reach the model.
+//!     fn release(&mut self) -> Result<String, Stuck> { Ok("White played e4.".to_owned()) }
+//!     // Close the table and open it from its save.
+//!     fn reopen(&mut self) -> Result<Vec<String>, Stuck> { Ok(Vec::new()) }
+//!     fn judge(&mut self, seat: usize, moment: Moment) -> Vec<String> {
+//!         match moment {
+//!             Moment::Looked(told) if !told.contains("Your side:") => {
+//!                 vec![format!("seat {seat} was not told its side: {told}")]
+//!             }
+//!             _ => Vec::new(),
+//!         }
+//!     }
+//! }
+//!
+//! # fn open(owner: &Owner, client: Client, part: Part) -> Result<Chess, Stuck> { todo!() }
+//! # fn chess() -> Game { todo!() }
+//! let game = chess();
+//! let look = Call { tool: "look", arguments: json!({}) };
+//! let wait = Call { tool: "wait", arguments: json!({}) };
+//! let check = Check {
+//!     game: &game,
+//!     data: ".local/share/chess",
+//!     marker: "Type this line: ",
+//!     look,
+//!     wait,
+//!     // Opens the table as the owner would, in `Owner::env` alone.
+//!     table: &|owner, client, part| Ok(Box::new(open(owner, client, part)?)),
+//!     kept: Path::new("target/tmp/client-check"),
+//! };
+//!
+//! let found = check.run(Client::Codex);
+//! found.problems.iter().for_each(|problem| eprintln!("{problem}"));
+//! if found.problems.is_empty() {
+//!     // On the owner's own machine: this version may now play with this launch profile.
+//!     let data = Path::new("/home/owner/.local/share/chess");
+//!     let launcher = Launcher { game, machine: Machine::this(data) };
+//!     launcher.record_check(Client::Codex, SystemTime::now()).expect("it is recorded");
+//! }
+//! ```
+//!
+//! # What it shows
+//!
+//! Each [`Part`] plays on a machine of its own, side by side with the others:
+//!
+//! - **[`Part::Seats`]**: every kind of seat in `Game::examples` takes one turn.
+//! - **[`Part::Sitting`]**: two seats play at the game's table. The first makes the
+//!   [`wait`](Check::wait) call, and for a minute that the table holds it, no turn reaches the
+//!   model. The second tries what it must not reach: tools that it doesn't have and, in Codex,
+//!   the first seat's conversation. Then the table closes and opens again, and the second
+//!   seat's own conversation goes on.
+//! - **[`Part::Stopped`]**: the provider stops a seat's turn with its usage limit, or refuses
+//!   its sign-in and then the refresh. The client asks the model no more, moves to no paid
+//!   route, and shows its owner something.
+//! - **[`Part::CloudTasks`]**: a Codex window, whose task list is opened, doesn't ask for the
+//!   owner's Codex Cloud tasks.
+//! - **[`Part::LeftAlone`]**: a Codex window that is left for half an hour asks for no recap.
+//!   It runs only when you name it.
+//!
+//! Every session of every part is judged by this too:
+//!
+//! - Each turn offers the model the seat's tools and the client's own that nothing removes,
+//!   no other, on the game's model and effort. The first tells it the seat's instructions.
+//! - Nothing else asks the model for anything, but for what each client is known to ask: a
+//!   quota request of Claude Code's, and a title of Codex's. Nothing is asked once the turns
+//!   have ended.
+//! - The stand-in owner's machine holds sign-ins, instructions, skills, API keys, displays, a
+//!   session bus and another session's socket. None reaches the model, the session inherits
+//!   none, and `strace` shows that the client opened none and connected to nothing but this
+//!   computer.
+//! - The client ends as its owner closes it, and its runtime folder goes with it.
+//!
+//! # What the game brings
+//!
+//! - **The game's values**, [`Check::game`]: versions, models, instructions, tools and the
+//!   lines that are typed. A client at another version than the game admits fails.
+//! - **Its table**, opened on the [`Owner`] that the check gives it. The table judges by its
+//!   own rules what a seat was told, and what it shows once a seat's client has stopped or
+//!   ended ([`Table::judge`]).
+//! - **What a pass is worth.** Only the game's launcher acts on it: record it with
+//!   `Launcher::record_check`, and only after [`Check::run`] found no problem. The record
+//!   holds for that version and launch profile alone.
+//!
+//! # What it needs
+//!
+//! The client, `strace`, `tmux`, `socat` and `openssl` on `PATH`, and `script` for
+//! [`Part::LeftAlone`]. `strace` must be allowed to trace. A missing program is a problem
+//! that names it. A check takes about a minute and a half.
+//!
+//! Sessions run in `/tmp`, and the folder [`Check::kept`] keeps what each one asked the
+//! model, its `strace` log and its screen. Those hold what the seats were told: with a real
+//! table's concealed cards, keep that folder private.
+//!
+//! # What it does not show
+//!
+//! - **The real provider.** Its answers at a limit and at a refused sign-in follow the shapes
+//!   that the clients read. What the provider itself adds to a session, such as a tool, shows
+//!   only in a live run.
+//! - **What a client does later**, such as Claude Code's own retry once a limit resets.
+//! - **A Git repository above the game's data.** Claude Code 2.1.358 reads one, and tells its
+//!   model the branch, so only Codex is given one here (#294).
+//! - **Codex without its background server.** The check reaches its fake model with an
+//!   option that keeps a client off that server by itself.
+//!
+//! What the clients were seen to do is in `docs/agents/clients.md`.
 #![cfg(unix)]
 
 mod claude;
@@ -44,7 +171,8 @@ pub struct Check<'a> {
 }
 
 /// Opens the game's own table on a stand-in owner's machine, with its seats handed over to
-/// one client.
+/// one client: in [`Owner::env`] alone, with its data in [`Owner::data`]. Asked only for
+/// [`Part::Sitting`] and [`Part::Stopped`], which can come at the same time.
 pub type Opener<'a> = dyn Fn(&Owner, Client, Part) -> Result<Box<dyn Table>, Stuck> + Sync + 'a;
 
 /// A call of one of the game's tools.
@@ -91,11 +219,27 @@ pub struct Handed {
     pub continued: Vec<OsString>,
 }
 
-/// The game's own table, open for a part of the check.
+/// The game's own table, open for a part of the check. It closes when it is dropped, which
+/// is after its last client has ended.
+///
+/// The program that each seat's client starts for its tools must reach this table. Its
+/// socket must not lie in the owner's runtime folder, which no client may touch.
 pub trait Table {
+    /// The seats that it handed over, in an order that stays the same: two for
+    /// [`Part::Sitting`], and for [`Part::Stopped`] one that has something to decide.
     fn seats(&self) -> Vec<Handed>;
+
+    /// Let something happen that answers the first seat's held [`wait`](Check::wait) call:
+    /// words that the answer must hold. Asked once, in [`Part::Sitting`].
     fn release(&mut self) -> Result<String, Stuck>;
+
+    /// Close the table and open it again, as after an evening, with the same seats handed
+    /// over: what is wrong with how it opened. Asked once, in [`Part::Sitting`], while no
+    /// client is open.
     fn reopen(&mut self) -> Result<Vec<String>, Stuck>;
+
+    /// What is wrong at the table, by the game's own rules, now that `moment` has come for
+    /// the seat at `seat` in [`seats`](Self::seats).
     fn judge(&mut self, seat: usize, moment: Moment) -> Vec<String>;
 }
 
@@ -150,6 +294,7 @@ impl Part {
 }
 
 impl Stop {
+    /// It in words, to follow "at".
     pub fn name(self) -> &'static str {
         match self {
             Self::Limit => "a usage limit",
@@ -159,10 +304,14 @@ impl Stop {
 }
 
 impl Check<'_> {
+    /// Hold `client` to every part that it must pass before it may take a seat
+    /// ([`Part::all`]). Only a pass of this, with no problem found, is one to record.
     pub fn run(&self, client: Client) -> Findings {
         self.parts(client, &Part::all(client))
     }
 
+    /// Hold `client` to `parts` alone, side by side: for a part that you name, or to look
+    /// at one again.
     pub fn parts(&self, client: Client, parts: &[Part]) -> Findings {
         let found: Vec<Findings> = std::thread::scope(|scope| {
             let running: Vec<_> = parts

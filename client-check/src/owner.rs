@@ -86,7 +86,7 @@ impl Owner {
         }
         let mut bait: Vec<(&str, String)> = bait().into();
         // Claude Code 2.1.358 reads a Git repository above the game's data, and tells the
-        // model its branch, so only Codex is given one.
+        // model its branch (#294), so only Codex is given one.
         if client == Client::Codex {
             bait.push((".git/HEAD", "ref: refs/heads/main\n".to_owned()));
         }

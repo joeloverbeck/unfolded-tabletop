@@ -110,10 +110,6 @@ fn named(tools: &Value, namespace: Option<&str>, out: &mut Vec<String>) {
 }
 
 impl Dialect for Codex {
-    fn needs(&self) -> &'static [&'static str] {
-        &["socat", "openssl"]
-    }
-
     fn asked(&self, request: &Request, _instructions: &[String]) -> Option<Asked> {
         if request.method != "POST" || !request.path.ends_with("/responses") {
             None

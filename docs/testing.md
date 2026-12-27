@@ -11,7 +11,7 @@ Give each worktree or clone of this repository a Cargo target of its own. Two co
 The default tests need no graphics adapter, desktop, game assets or sibling checkout. Run them as an ordinary user on Linux, where Unix-domain sockets, `ptrace` of a child process and `/proc` work. A sandbox that refuses one of these fails the tests that use it: run them outside it.
 
 - **Rust** comes from `rust-toolchain.toml` through Rustup, and the locked dependencies need the network on a cold Cargo cache.
-- **On `PATH`:** `git`, ShellCheck, and Lychee 0.24.2 (`cargo install lychee --locked --version 0.24.2`).
+- **On `PATH`:** `git`, ShellCheck, Bash, `tmux`, and Lychee 0.24.2 (`cargo install lychee --locked --version 0.24.2`). The tests of `unfolded-client-terminals` start `tmux` servers of their own, and end them.
 - **A plain temporary directory:** its path is short, since a socket's must stay within 107 bytes, and holds only ASCII letters, digits, `/`, `.`, `_` and `-`. Programs can run from it.
 - **Memory:** `.cargo/config.toml` sets four build jobs and no debug info, since unbounded links of the Bevy tests can exhaust a session's memory.
 
@@ -21,6 +21,14 @@ Two ignored tests need a Vulkan device. Run them after a change to `pipeline` or
 cargo test --locked --features render --test pipeline -- --ignored
 cargo test --locked --features render --test image_set -- --ignored
 ```
+
+The check of the installed agent clients runs only when you name one. Run it after a change to `client-launch`, `client-terminals`, `client-check` or `tool-server`:
+
+```bash
+cargo test --locked -p unfolded-client-check --test clients -- claude codex
+```
+
+It needs Claude Code and Codex at the versions that `client-check/tests/clients.rs` names, `strace`, `socat` and `openssl`. It uses no sign-in and no allowance, and takes about two minutes. Name a part after a client to run that alone, as `-- codex sitting`. `left-alone` runs only when it is named: it takes half an hour, and needs `script`.
 
 `dev-tools/tests/window_geometry.rs` needs an X server with two screens. CI runs it under Xvfb (`.github/workflows/check.yml`).
 
