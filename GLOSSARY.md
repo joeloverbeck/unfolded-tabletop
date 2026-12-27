@@ -40,6 +40,14 @@ _Avoid_: server, seat host, transport
 The folder outside a game's checkout where one tool's sessions of an agent player run. It holds the player's instructions, that tool's permission for the one client program, and the session's notes.
 _Avoid_: checkout, workspace
 
+**Agent client**:
+The official program that an agent player's session runs in, Claude Code or Codex; "client" for short where nothing else is one. Its home is the folder of its own configuration and sign-in.
+_Avoid_: seat client (the program that drives an agent seat), consumer
+
+**Launch profile**:
+Everything that a launch gives an agent client's session: its arguments, its environment and the files written for it. A game's client check holds for one launch profile, named by its fingerprint.
+_Avoid_: configuration, settings
+
 **Held start**:
 A start of the agent seat whose session is kept open on a local socket across shell commands, rather than answered on standard input and output.
 _Avoid_: daemon, server mode

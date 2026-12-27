@@ -9,6 +9,10 @@ before you build or change a client's launch profile, its folder or its instruct
 you start from what is already known instead of measuring it again. Record a new finding
 here, with its source, in the pull request that relies on it.
 
+`unfolded-client-launch` starts a client with a launch profile that rests on these
+findings, and on those that Campaign Unfolded still keeps in its own
+[account of what each client does](https://github.com/joeloverbeck/campaign-unfolded/blob/3081fcd92579f2bbc12839f03d61da9bbb6722fb/docs/what-clients-do-at-a-seat.md).
+
 Each fact holds for the version it names, on the machine it was found on. After a client
 update, check again before relying on it. Each fact says how it was found:
 

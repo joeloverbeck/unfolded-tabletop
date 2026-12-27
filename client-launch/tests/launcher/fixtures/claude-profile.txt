@@ -1,0 +1,211 @@
+Claude Code launch profile
+keeper fresh: typed Some("Come in: call look.")
+  "--model"
+  "claude-of-the-bell"
+  "--effort"
+  "low"
+  "--strict-mcp-config"
+  "--mcp-config"
+  "mcp.json"
+  "--tools"
+  ""
+  "--allowedTools"
+  "mcp__bell-seat"
+  "--permission-mode"
+  "dontAsk"
+  "--setting-sources"
+  "user"
+  "--disable-slash-commands"
+  "--append-system-prompt-file"
+  "role.md"
+keeper resumed: typed Some("Come back in: call look.")
+  "--model"
+  "claude-of-the-bell"
+  "--effort"
+  "low"
+  "--strict-mcp-config"
+  "--mcp-config"
+  "mcp.json"
+  "--tools"
+  ""
+  "--allowedTools"
+  "mcp__bell-seat"
+  "--permission-mode"
+  "dontAsk"
+  "--setting-sources"
+  "user"
+  "--disable-slash-commands"
+  "--append-system-prompt-file"
+  "role.md"
+  "--continue"
+keeper environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CLAUDE_CONFIG_DIR=<data>/clients/claude
+  HOME=<data>/sessions/keeper
+  XDG_CONFIG_HOME=<data>/sessions/keeper/.config
+  XDG_DATA_HOME=<data>/sessions/keeper/.local/share
+  XDG_STATE_HOME=<data>/sessions/keeper/.local/state
+  XDG_CACHE_HOME=<data>/sessions/keeper/.cache
+  GIT_CEILING_DIRECTORIES=<data>/sessions
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+  ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  ENABLE_CLAUDEAI_MCP_SERVERS=false
+  DISABLE_AUTOUPDATER=1
+  CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
+  ENABLE_TOOL_SEARCH=false
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+  CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
+  CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
+guest fresh: typed Some("Come in: call look.")
+  "--model"
+  "claude-of-the-bell"
+  "--effort"
+  "low"
+  "--strict-mcp-config"
+  "--mcp-config"
+  "mcp.json"
+  "--tools"
+  ""
+  "--allowedTools"
+  "mcp__bell-seat"
+  "--permission-mode"
+  "dontAsk"
+  "--setting-sources"
+  "user"
+  "--disable-slash-commands"
+  "--append-system-prompt-file"
+  "role.md"
+guest resumed: typed Some("Come back in: call look.")
+  "--model"
+  "claude-of-the-bell"
+  "--effort"
+  "low"
+  "--strict-mcp-config"
+  "--mcp-config"
+  "mcp.json"
+  "--tools"
+  ""
+  "--allowedTools"
+  "mcp__bell-seat"
+  "--permission-mode"
+  "dontAsk"
+  "--setting-sources"
+  "user"
+  "--disable-slash-commands"
+  "--append-system-prompt-file"
+  "role.md"
+  "--continue"
+guest environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CLAUDE_CONFIG_DIR=<data>/clients/claude
+  HOME=<data>/sessions/guest
+  XDG_CONFIG_HOME=<data>/sessions/guest/.config
+  XDG_DATA_HOME=<data>/sessions/guest/.local/share
+  XDG_STATE_HOME=<data>/sessions/guest/.local/state
+  XDG_CACHE_HOME=<data>/sessions/guest/.cache
+  GIT_CEILING_DIRECTORIES=<data>/sessions
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+  ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  ENABLE_CLAUDEAI_MCP_SERVERS=false
+  DISABLE_AUTOUPDATER=1
+  CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
+  ENABLE_TOOL_SEARCH=false
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+  CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
+  CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
+folder clients 700
+folder clients/claude 700
+file clients/claude/.claude.json 600
+{
+  "hasCompletedOnboarding": true,
+  "projects": {
+    "<data>/sessions/guest": {
+      "hasTrustDialogAccepted": true
+    },
+    "<data>/sessions/keeper": {
+      "hasTrustDialogAccepted": true
+    }
+  }
+}
+folder clients/claude/profiles 700
+file clients/claude/settings.json 600
+{
+  "cleanupPeriodDays": 36500,
+  "crossSessionInbound": "refuse",
+  "forceLoginMethod": "claudeai",
+  "theme": "dark"
+}
+folder sessions 700
+folder sessions/guest 700
+file sessions/guest/mcp.json 600
+{
+  "mcpServers": {
+    "bell-seat": {
+      "args": [
+        "serve",
+        "<data>/guest.json"
+      ],
+      "command": "<bell-seat>",
+      "env": {
+        "BELL_ADMISSION": "<admission>"
+      },
+      "timeout": 86400000,
+      "type": "stdio"
+    }
+  }
+}
+file sessions/guest/role.md 600
+You are a guest at the bell.
+
+folder sessions/keeper 700
+file sessions/keeper/mcp.json 600
+{
+  "mcpServers": {
+    "bell-seat": {
+      "args": [
+        "serve",
+        "<data>/keeper.json"
+      ],
+      "command": "<bell-seat>",
+      "env": {
+        "BELL_ADMISSION": "<admission>"
+      },
+      "timeout": 86400000,
+      "type": "stdio"
+    }
+  }
+}
+file sessions/keeper/role.md 600
+You keep the bell.
+Call "look" first.
+
