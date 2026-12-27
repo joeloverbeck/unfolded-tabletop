@@ -220,12 +220,16 @@ impl Dialect for ClaudeCode {
         }
     }
 
+    fn looks_above(&self) -> &'static [&'static str] {
+        &["HEAD", ".git", ".git/HEAD"]
+    }
+
     fn offered(&self, body: &Value) -> Vec<String> {
         body["tools"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .map(|tool| tool["name"].as_str().unwrap_or("?").to_owned())
             .collect()
     }
 

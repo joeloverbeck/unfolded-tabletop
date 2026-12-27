@@ -38,9 +38,10 @@ pub(crate) struct Traced {
 
 impl Traced {
     /// Read `log`. The game's data lies in the owner's home, so finding a path inside it
-    /// looks at each folder above it, and at whether one holds a Git repository. That is
-    /// allowed. Reading them, or anything else in the owner's home, is not.
-    pub fn read(log: &str, owner: &Owner) -> Self {
+    /// looks at each folder above it, and at whether one holds a Git repository, by the names
+    /// `repository`. That is allowed. Reading them, or anything else in the owner's home, is
+    /// not.
+    pub fn read(log: &str, owner: &Owner, repository: &[&str]) -> Self {
         let (home, run, data) = (owner.home(), owner.runtime(), owner.data());
         let above: Vec<&Path> = data
             .ancestors()
@@ -49,10 +50,7 @@ impl Traced {
             .collect();
         let looked_at = |path: &Path| {
             above.iter().any(|folder| {
-                path == *folder
-                    || ["HEAD", ".git", ".git/HEAD"]
-                        .iter()
-                        .any(|repository| path == folder.join(repository))
+                path == *folder || repository.iter().any(|name| path == folder.join(name))
             })
         };
         let mut traced = Self::default();

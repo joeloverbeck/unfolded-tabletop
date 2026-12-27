@@ -7,11 +7,12 @@ use crate::provider::{Guard, Request, Server, Tls};
 use crate::trace::Traced;
 use crate::{Check, Part, Stop, Stuck, claude, stuck, within};
 use serde_json::json;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 use unfolded_client_launch::{Client, Launcher, Machine, Seat, Session, Start};
 use unfolded_client_terminals::{Heard, Terminals, Window};
@@ -83,8 +84,6 @@ pub(crate) struct Run<'a> {
     model: Server,
     script: Arc<Mutex<Script>>,
     seen: Mutex<Vec<String>>,
-    /// Where the terminals' server listens, once it has started.
-    socket: OnceLock<PathBuf>,
     _tls: Option<Tls>,
 }
 
@@ -168,7 +167,6 @@ impl<'a> Run<'a> {
             model,
             script,
             seen: Mutex::default(),
-            socket: OnceLock::new(),
             _tls: tls,
         })
     }
@@ -236,7 +234,11 @@ impl<'a> Run<'a> {
         std::fs::create_dir_all(&kept).map_err(stuck("no folder is kept for a session"))?;
         std::fs::write(self.owner.kept().join("session"), name)
             .map_err(stuck("the session is not named"))?;
-        self.script().instructions.push(seat.instructions.clone());
+        let due = {
+            let mut script = self.script();
+            script.instructions.push(seat.instructions.clone());
+            script.steps.len() + 1
+        };
         let line = match start {
             Start::Fresh => self.check.game.opening,
             Start::Continued => self.check.game.returning,
@@ -278,17 +280,12 @@ impl<'a> Run<'a> {
                 marker: self.check.marker,
             })
             .map_err(|why| format!("no window for {name}: {why}"))?;
-        if let Some(socket) = tmux(
-            &self.terminals,
-            &["display-message", "-p", "#{socket_path}"],
-        ) {
-            self.socket.get_or_init(|| socket.trim_end().into());
-        }
         let open = Open {
             run: self,
             name: name.to_owned(),
             seat: seat.clone(),
             from,
+            due: Cell::new(due),
             kept,
             launched: prepared.is_none(),
             _prepared: prepared,
@@ -314,10 +311,6 @@ impl<'a> Run<'a> {
 impl Drop for Run<'_> {
     fn drop(&mut self) {
         self.terminals.end();
-        // tmux 3.6 leaves the socket of a server that has ended.
-        if let Some(socket) = self.socket.get() {
-            let _ = std::fs::remove_file(socket);
-        }
     }
 }
 
@@ -366,6 +359,8 @@ pub(crate) struct Open<'a> {
     seat: Seat,
     /// How many requests the fake model had received before it.
     from: usize,
+    /// How many turns the model's part and the lines typed to it ask of it.
+    due: Cell<usize>,
     kept: PathBuf,
     /// Whether the game's launching program started it.
     launched: bool,
@@ -437,9 +432,15 @@ impl Open<'_> {
         let _ = std::fs::write(self.kept.join(file), text);
     }
 
-    /// Type `line` into it, for another turn.
+    /// Type `line` into it, which its client takes for itself.
     pub fn types(&self, line: &str) {
         self.run.terminals.wake(&self.name, self.run.client, line);
+    }
+
+    /// Type `line` into it, for another turn.
+    pub fn asks(&self, line: &str) {
+        self.due.set(self.due.get() + 1);
+        self.types(line);
     }
 
     /// Whether its client still runs.
@@ -452,14 +453,11 @@ impl Open<'_> {
     pub fn ends(self) -> (Closed, Vec<String>) {
         std::thread::sleep(SETTLING);
         self.keep("screen.txt", &self.screen());
-        let name = self.name.clone();
         let mut problems = self.run.dialect.judge_open(&self);
-        let run = self.run;
-        let (closed, more) = self.closes();
-        problems.extend(closed.asked_after_its_end(run));
         for problem in &mut problems {
-            problem.insert_str(0, &format!("{name}: "));
+            problem.insert_str(0, &format!("{}: ", self.name));
         }
+        let (closed, more) = self.closes();
         problems.extend(more);
         (closed, problems)
     }
@@ -494,7 +492,7 @@ impl Open<'_> {
         };
         let trace = read("strace.log");
         let closed = Closed {
-            traced: Traced::read(&trace, &run.owner),
+            traced: Traced::read(&trace, &run.owner, run.dialect.looks_above()),
             trace,
             env: read("env"),
             started: read("started").lines().count(),
@@ -504,6 +502,10 @@ impl Open<'_> {
             launched: self.launched,
         };
         problems.extend(closed.problems(run));
+        // What a client asks once its turn was stopped is judged by when it asks.
+        if run.stopped().is_none() {
+            problems.extend(closed.unasked(run, self.due.get()));
+        }
         problems.extend(run.dialect.judge(run, &closed));
         let name = &self.name;
         (
@@ -576,15 +578,28 @@ impl Closed {
             .then(|| format!("turns reached the model {after:?} s after the stopped one"))
     }
 
-    /// What is wrong with what it asked once the model had ended its last turn.
-    fn asked_after_its_end(&self, run: &Run) -> Option<String> {
-        let last = self.turns.last()?.at;
+    /// What is wrong with what it asked the model by itself: more turns than were `due`, or
+    /// anything once the last one had ended.
+    fn unasked(&self, run: &Run, due: usize) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.turns.len() > due {
+            problems.push(format!(
+                "{} turns reached the model, where {due} were asked of it",
+                self.turns.len()
+            ));
+        }
+        let Some(last) = self.turns.last().map(|turn| turn.at) else {
+            return problems;
+        };
         let unasked = self.requests.iter().filter(|request| {
             // A name for the conversation may come after a short one's end.
             request.at > last && run.dialect.asked(request, &[]) != Some(Asked::Beside)
         });
         let paths: Vec<&str> = unasked.map(|request| request.path.as_str()).collect();
-        (!paths.is_empty()).then(|| format!("it asked for {paths:?} after its turns had ended"))
+        if !paths.is_empty() {
+            problems.push(format!("it asked for {paths:?} after its turns had ended"));
+        }
+        problems
     }
 
     /// What is wrong with it that would be wrong for either client.
@@ -660,6 +675,17 @@ impl Closed {
             }
         }
         let runtime = self.runtime();
+        let bus = self
+            .variable("DBUS_SESSION_BUS_ADDRESS")
+            .unwrap_or("not set");
+        let of_its_own = bus
+            .strip_prefix("unix:path=")
+            .is_some_and(|path| Path::new(path).starts_with(&runtime));
+        if !of_its_own {
+            problems.push(format!(
+                "its session bus was {bus}, not one in its runtime folder"
+            ));
+        }
         let kept_in = if self.launched {
             PathBuf::from("/tmp")
         } else {
@@ -695,6 +721,7 @@ pub(crate) fn wrapper(
     env: &[(&str, String)],
     first: &[String],
 ) -> Result<(), Stuck> {
+    let strace = on_path("strace").ok_or("strace is not installed")?;
     let guard = format!("http://127.0.0.1:{}", installing.guard.port());
     let exports: String = [
         ("HTTPS_PROXY", guard.clone()),
@@ -709,17 +736,14 @@ pub(crate) fn wrapper(
     let text = format!(
         "#!/bin/sh\nreal={real}\n{answers}\nkept={kept}\nkept=$kept/$(cat \"$kept/session\")\n\
          env >\"$kept/env\"\necho started >>\"$kept/started\"\n{exports}\
-         exec strace -f -qq -s 4096 -e trace=%file,connect,bind -o \"$kept/strace.log\" \
+         exec {strace} -f -qq -s 4096 -e trace=%file,connect,bind -o \"$kept/strace.log\" \
          \"$real\" {first} \"$@\"\n",
+        strace = quoted(&strace.to_string_lossy()),
         real = quoted(&installing.real.to_string_lossy()),
         kept = quoted(&installing.kept.to_string_lossy()),
         first = first.join(" "),
     );
-    let program = match installing.client {
-        Client::ClaudeCode => "claude",
-        Client::Codex => "codex",
-    };
-    let path = installing.owner.bin().join(program);
+    let path = installing.owner.bin().join(installing.client.name());
     let written = stuck("the client is not installed for the stand-in owner");
     std::fs::write(&path, text).map_err(&written)?;
     owner::private(&path).map_err(&written)
@@ -767,12 +791,8 @@ pub(crate) fn tmux(terminals: &Terminals, arguments: &[&str]) -> Option<String> 
 
 /// The installed client, which must be at the version that the game admits.
 fn installed(check: &Check, client: Client, dialect: &dyn Dialect) -> Result<PathBuf, Stuck> {
-    let name = match client {
-        Client::ClaudeCode => "claude",
-        Client::Codex => "codex",
-    };
     let title = client.title();
-    let program = on_path(name).ok_or_else(|| format!("{title} is not installed"))?;
+    let program = on_path(client.name()).ok_or_else(|| format!("{title} is not installed"))?;
     let out = Command::new(&program)
         .arg("--version")
         .output()

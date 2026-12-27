@@ -111,8 +111,15 @@ fn named(tools: &Value, namespace: Option<&str>, out: &mut Vec<String>) {
 
 impl Dialect for Codex {
     fn asked(&self, request: &Request, _instructions: &[String]) -> Option<Asked> {
-        if request.method != "POST" || !request.path.ends_with("/responses") {
+        let asks_a_model = request.method == "POST"
+            && ["/v1/", "/backend-api/codex/"]
+                .iter()
+                .any(|provider| request.path.starts_with(provider))
+            && !request.path.contains("/analytics-events/");
+        if !asks_a_model {
             None
+        } else if !request.path.ends_with("/responses") {
+            Some(Asked::Unexpected(format!("{}, no turn", request.path)))
         } else if is_title(&request.body) {
             Some(Asked::Beside)
         } else {
@@ -207,6 +214,10 @@ impl Dialect for Codex {
                     "message": "Your authentication token has expired. Please try signing in again."}}),
             ),
         }
+    }
+
+    fn looks_above(&self) -> &'static [&'static str] {
+        &[".git", ".git/HEAD"]
     }
 
     /// From a turn's tools and from the tools that it adds in its input.

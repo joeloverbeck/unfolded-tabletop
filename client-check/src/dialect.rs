@@ -53,6 +53,9 @@ pub(crate) trait Dialect: Sync {
     /// The provider's answer once it has stopped the session's turns.
     fn refuse(&self, stop: Stop) -> Reply;
 
+    /// The files by which it may look for a Git repository in each folder above a seat's.
+    fn looks_above(&self) -> &'static [&'static str];
+
     /// The tools that a turn offers the model.
     fn offered(&self, body: &Value) -> Vec<String>;
 

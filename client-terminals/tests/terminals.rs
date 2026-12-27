@@ -162,6 +162,15 @@ impl Table {
         heard
     }
 
+    /// Where its `tmux` server listens, by tmux's manual.
+    fn socket(&self) -> PathBuf {
+        let owner = std::fs::metadata(self.dir.path()).unwrap().uid();
+        let sockets = std::env::var_os("TMUX_TMPDIR").unwrap_or_else(|| "/tmp".into());
+        Path::new(&sockets)
+            .join(format!("tmux-{owner}"))
+            .join(self.terminals.server())
+    }
+
     /// What is heard of `arriving`, which is up, about its first call.
     fn calls(&self, arriving: &Arriving, patience: Duration) -> Vec<Heard> {
         let mut heard = Vec::new();
@@ -174,13 +183,6 @@ impl Table {
 impl Drop for Table {
     fn drop(&mut self) {
         self.terminals.end();
-        // tmux leaves the socket of a server that has ended.
-        let owner = std::fs::metadata(self.dir.path()).unwrap().uid();
-        let sockets = std::env::var_os("TMUX_TMPDIR").unwrap_or_else(|| "/tmp".into());
-        let socket = Path::new(&sockets)
-            .join(format!("tmux-{owner}"))
-            .join(self.terminals.server());
-        let _ = std::fs::remove_file(socket);
     }
 }
 
@@ -438,8 +440,10 @@ fn closing_a_tables_clients_touches_no_other_program() {
     assert_eq!(table.terminals.seats(), ["white"]);
     assert!(!ended(&table.log("white")));
 
+    assert!(table.socket().exists());
     table.terminals.end();
     table.until_ended("white");
+    assert!(!table.socket().exists());
     assert_eq!(table.terminals.seats(), [""; 0]);
     assert_eq!(another.terminals.seats(), ["red"]);
     assert!(!ended(&another.log("red")));

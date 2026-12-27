@@ -87,6 +87,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -546,12 +547,15 @@ impl Terminals {
     /// This takes up to 14 seconds.
     pub fn close(&self, seats: &[String]) -> Vec<String> {
         let mut closing = seats.to_vec();
-        for seconds in [3, 10] {
-            for seat in &closing {
-                self.does(["send-keys", "-t", &target(seat), "C-c"]);
-                std::thread::sleep(Duration::from_millis(300));
+        let interrupt = |seats: &[String]| {
+            for seat in seats {
                 self.does(["send-keys", "-t", &target(seat), "C-c"]);
             }
+        };
+        for seconds in [3, 10] {
+            interrupt(&closing);
+            std::thread::sleep(Duration::from_millis(300));
+            interrupt(&closing);
             let deadline = Instant::now() + Duration::from_secs(seconds);
             loop {
                 let open = self.seats();
@@ -571,9 +575,23 @@ impl Terminals {
         closing
     }
 
-    /// End the server, and every window still on it.
+    /// End the server, and every window still on it. Nothing of it is left.
     pub fn end(&self) {
         self.does(["kill-server"]);
+        // tmux 3.6 leaves the socket of a server that has ended.
+        if let Some(socket) = self.socket() {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+
+    /// Where `tmux` has this server listen.
+    fn socket(&self) -> Option<PathBuf> {
+        let owner = tempfile::tempfile().ok()?.metadata().ok()?.uid();
+        let sockets = std::env::var_os("TMUX_TMPDIR")
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or_else(|| "/tmp".into());
+        let folder = Path::new(&sockets).join(format!("tmux-{owner}"));
+        Some(folder.join(&self.server))
     }
 
     /// Run `tmux` on this server with `arguments`: what it printed, or `None` where it

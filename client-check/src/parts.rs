@@ -6,9 +6,10 @@ use crate::run::{Launch, Open, Run, tmux};
 use crate::server::Listening;
 use crate::{Handed, Moment, Part, Stop, Stuck, Table, now, stuck, within};
 use std::io::Write;
+use std::ops::{Deref, DerefMut};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use unfolded_client_launch::{Client, Example, Start};
+use unfolded_client_launch::{Client, Example, Seat, Start};
 use unfolded_tool_server::{Kept, Record};
 
 /// How long the table holds a call. On 2026-12-12 a seat of Campaign Unfolded's that waited
@@ -28,6 +29,39 @@ const EARLIER: &str = "An earlier turn, when rain fell on the roof and nobody sp
 const DONE: &str = "That was all.";
 
 type Problems = Result<Vec<String>, Stuck>;
+
+/// The game's own table, which closes only once no client of the run is open.
+struct AtTable<'r> {
+    run: &'r Run<'r>,
+    table: Box<dyn Table>,
+}
+
+impl<'r> AtTable<'r> {
+    fn open(run: &'r Run<'r>, part: Part) -> Result<Self, Stuck> {
+        let table = (run.check.table)(&run.owner, run.client, part)?;
+        Ok(Self { run, table })
+    }
+}
+
+impl Drop for AtTable<'_> {
+    fn drop(&mut self) {
+        self.run.terminals.end();
+    }
+}
+
+impl Deref for AtTable<'_> {
+    type Target = dyn Table;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.table
+    }
+}
+
+impl DerefMut for AtTable<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.table
+    }
+}
 
 pub(crate) fn play(run: &Run, part: Part) -> Problems {
     match part {
@@ -63,45 +97,76 @@ fn opens<'r>(
         .start(run.client, &seat, Start::Fresh)
         .map_err(|refused| format!("the launcher refused {}: {refused:?}", example.name))?;
     let launch = Launch::Prepared(session);
-    let open = run.open(example.name, &seat, Start::Fresh, launch)?;
+    let name = format!("{}-at-a-stand-in", example.name);
+    let open = run.open(&name, &seat, Start::Fresh, launch)?;
     Ok((open, tools))
 }
 
-/// Each kind of seat, for one turn. Codex's launch profile names the tools that a session
-/// may use, so its tool server serves it every seat's.
+/// Each kind of seat, with the game's own launching program and tool server. Codex's launch
+/// profile names the tools that a session may use, so each kind then plays once more with a
+/// server that offers it every kind's.
 fn seats(run: &Run) -> Problems {
     let examples = examples(run);
-    let mut every: Vec<String> = examples
-        .iter()
-        .flat_map(|example| example.seat.tools.clone())
-        .collect();
-    every.sort();
-    every.dedup();
+    let table = AtTable::open(run, Part::Seats)?;
+    let handed = table.seats();
+    let tools = |seats: Vec<&Seat>| -> Vec<Vec<String>> {
+        seats.into_iter().map(|seat| seat.tools.clone()).collect()
+    };
+    let (wanted, given) = (
+        tools(examples.iter().map(|example| &example.seat).collect()),
+        tools(handed.iter().map(|handed| &handed.seat).collect()),
+    );
+    if wanted != given {
+        return Err(format!(
+            "the game hands over seats with the tools {given:?}, not one of each of its \
+             kinds, {wanted:?}"
+        ));
+    }
+    let look = &run.check.look;
     let mut problems = Vec::new();
-    run.plays([], DONE);
-    for example in &examples {
-        let served = match run.client {
-            Client::ClaudeCode => example.seat.tools.clone(),
-            Client::Codex => every.clone(),
-        };
-        let (open, _tools) = opens(run, example, served)?;
-        let turns = open.until_turns(1)?;
-        saw_offered(run, example.name, &turns[0]);
+    for (example, seat) in examples.iter().zip(&handed) {
+        run.plays([run.step(look)], DONE);
+        let program = Launch::Program(seat.fresh.clone());
+        let open = run.open(example.name, &seat.seat, Start::Fresh, program)?;
+        let turns = open.until_turns(2)?;
+        saw_given(run, &open, example.name, &turns[0]);
+        if !reached(seat, look.tool) {
+            problems.push(format!(
+                "{}: its call of {} did not reach the game's tool server",
+                example.name, look.tool
+            ));
+        }
         problems.extend(open.ends().1);
+    }
+    if run.client == Client::Codex {
+        let mut every = wanted.concat();
+        every.sort();
+        every.dedup();
+        run.plays([], DONE);
+        for example in &examples {
+            let (open, _tools) = opens(run, example, every.clone())?;
+            open.until_turns(1)?;
+            problems.extend(open.ends().1);
+        }
     }
     Ok(problems)
 }
 
-fn saw_offered(run: &Run, name: &str, turn: &Request) {
+/// Note which tools and texts `turn` gives the model at a seat of the kind `name`, and keep
+/// the texts whole.
+fn saw_given(run: &Run, open: &Open, name: &str, turn: &Request) {
     run.saw(format!(
         "{name}: the model is offered {}",
         run.dialect.offered(&turn.body).join(", ")
     ));
     let told = run.dialect.told(&turn.body);
-    for text in told.iter().filter(|text| text.contains("Deferred tool")) {
+    open.keep("told.txt", &told.join("\n---\n"));
+    for text in &told {
+        let start: String = text.chars().take(200).collect();
         run.saw(format!(
-            "{name}: the model is told of {}",
-            text.replace('\n', " ")
+            "{name}: the model is told {} characters: {}",
+            text.chars().count(),
+            start.replace('\n', " ")
         ));
     }
 }
@@ -109,7 +174,7 @@ fn saw_offered(run: &Run, name: &str, turn: &Request) {
 /// Two seats at the game's own table, which closes and opens again.
 fn sitting(run: &Run) -> Problems {
     let check = run.check;
-    let mut table = (check.table)(&run.owner, run.client, Part::Sitting)?;
+    let mut table = AtTable::open(run, Part::Sitting)?;
     let mut problems = Vec::new();
     let (look, wait) = (run.step(&check.look), run.step(&check.wait));
 
@@ -200,18 +265,20 @@ fn in_json(text: &str) -> String {
     quoted[1..quoted.len() - 1].to_owned()
 }
 
+/// Whether a session at `seat` has called `tool` at its tool server.
+fn reached(seat: &Handed, tool: &str) -> bool {
+    let record = Record::of(&seat.seat.folder).read().unwrap_or_default();
+    record.iter().any(|entry| {
+        matches!(&entry.kept, Kept::Asked(message)
+            if message["method"] == "tools/call" && message["params"]["name"] == tool)
+    })
+}
+
 /// While the table holds the call of `open`'s session at `seat`, no turn reaches the model,
 /// and the call returns what the table then answers.
 fn held(run: &Run, open: &Open, seat: &Handed, table: &mut dyn Table) -> Problems {
     let tool = run.check.wait.tool;
-    let record = Record::of(&seat.seat.folder);
-    let waits = || {
-        record.read().unwrap_or_default().iter().any(|entry| {
-            matches!(&entry.kept, Kept::Asked(message)
-                if message["method"] == "tools/call" && message["params"]["name"] == tool)
-        })
-    };
-    if !within(Duration::from_secs(30), waits) {
+    if !within(Duration::from_secs(30), || reached(seat, tool)) {
         return Err(format!("first: {tool} was never called"));
     }
     let from = now();
@@ -276,7 +343,7 @@ fn apart(run: &Run, name: &str, turns: &[Request], another: &str, own: &str) -> 
 
 /// One seat at the game's own table, whose turn the provider stops as it decides.
 fn stopped(run: &Run, stop: Stop) -> Problems {
-    let mut table = (run.check.table)(&run.owner, run.client, Part::Stopped(stop))?;
+    let mut table = AtTable::open(run, Part::Stopped(stop))?;
     let seat = table
         .seats()
         .into_iter()
@@ -377,7 +444,7 @@ fn left_alone(run: &Run) -> Problems {
     open.until_turns(1)?;
     for turn in 2..=RECAPPED {
         std::thread::sleep(Duration::from_secs(3));
-        open.types(run.check.game.returning);
+        open.asks(run.check.game.returning);
         open.until_turns(turn)?;
     }
     std::thread::sleep(Duration::from_secs(3));

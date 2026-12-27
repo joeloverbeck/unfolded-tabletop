@@ -4,8 +4,9 @@
 //!
 //! A client that updates itself can offer its model a new tool, call it at another time or
 //! read another file. No test with a stand-in client shows that. This check runs the real
-//! client, and plays its provider. It uses no allowance and no sign-in of the owner's, and
-//! nothing that the client asks for leaves this computer.
+//! client, and plays its provider. It uses no allowance and no sign-in of the owner's. What
+//! the client asks of any other address goes to a proxy that refuses it, and a connection
+//! past that proxy fails the check.
 //!
 //! A game describes itself as a [`Check`], with a [`Table`] of its own that the check plays
 //! at:
@@ -20,7 +21,7 @@
 //! struct Chess { /* the running table, and the seats that it handed over */ }
 //!
 //! impl Table for Chess {
-//!     // The seats, and how the owner starts and continues each one's client.
+//!     // The seats of the part, and how the owner starts and continues each one's client.
 //!     fn seats(&self) -> Vec<Handed> { todo!() }
 //!     // The human moves, which answers the held call: the words that must reach the model.
 //!     fn release(&mut self) -> Result<String, Stuck> { Ok("White played e4.".to_owned()) }
@@ -66,32 +67,36 @@
 //!
 //! Each [`Part`] plays on a machine of its own, side by side with the others:
 //!
-//! - **[`Part::Seats`]**: every kind of seat in `Game::examples` takes one turn.
+//! - **[`Part::Seats`]**: every kind of seat in `Game::examples` makes the
+//!   [`look`](Check::look) call at the game's tool server. Codex's launch profile names the
+//!   tools that a session may use, so each kind also plays with a server that offers more.
 //! - **[`Part::Sitting`]**: two seats play at the game's table. The first makes the
 //!   [`wait`](Check::wait) call, and for a minute that the table holds it, no turn reaches the
 //!   model. The second tries what it must not reach: tools that it doesn't have and, in Codex,
 //!   the first seat's conversation. Then the table closes and opens again, and the second
 //!   seat's own conversation goes on.
 //! - **[`Part::Stopped`]**: the provider stops a seat's turn with its usage limit, or refuses
-//!   its sign-in and then the refresh. The client asks the model no more, moves to no paid
-//!   route, and shows its owner something.
+//!   its sign-in and then the refresh. The client is watched for 15 seconds. It asks the
+//!   model for no turn later than 5 seconds after the stop, keeps no key for a paid route, and
+//!   shows its owner something.
 //! - **[`Part::CloudTasks`]**: a Codex window, whose task list is opened, doesn't ask for the
 //!   owner's Codex Cloud tasks.
 //! - **[`Part::LeftAlone`]**: a Codex window that is left for half an hour asks for no recap.
 //!   It runs only when you name it.
 //!
-//! Every session of every part is judged by this too:
+//! Each session is judged by this too:
 //!
 //! - Each turn offers the model the seat's tools and the client's own that nothing removes,
 //!   no other, on the game's model and effort. The first tells it the seat's instructions.
-//! - Nothing else asks the model for anything, but for what each client is known to ask: a
-//!   quota request of Claude Code's, and a title of Codex's. Nothing is asked once the turns
-//!   have ended.
+//! - The client makes the turns that it was asked for and no other, and asks the model for
+//!   nothing else but what it is known to ask: a quota request of Claude Code's, and a title
+//!   of Codex's.
 //! - The stand-in owner's machine holds sign-ins, instructions, skills, API keys, displays, a
 //!   session bus and another session's socket. None reaches the model, the session inherits
 //!   none, and `strace` shows that the client opened none and connected to nothing but this
 //!   computer.
-//! - The client ends as its owner closes it, and its runtime folder goes with it.
+//! - The client ends as its owner closes it, and the game's launching program takes the
+//!   session's runtime folder away.
 //!
 //! # What the game brings
 //!
@@ -171,8 +176,8 @@ pub struct Check<'a> {
 }
 
 /// Opens the game's own table on a stand-in owner's machine, with its seats handed over to
-/// one client: in [`Owner::env`] alone, with its data in [`Owner::data`]. Asked only for
-/// [`Part::Sitting`] and [`Part::Stopped`], which can come at the same time.
+/// one client: in [`Owner::env`] alone, with its data in [`Owner::data`]. It is asked for
+/// [`Part::Seats`], [`Part::Sitting`] and [`Part::Stopped`], which can come at the same time.
 pub type Opener<'a> = dyn Fn(&Owner, Client, Part) -> Result<Box<dyn Table>, Stuck> + Sync + 'a;
 
 /// A call of one of the game's tools.
@@ -186,8 +191,7 @@ pub struct Call<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Part {
-    /// Every kind of seat that the game has ([`Game::examples`]), for one turn, with no
-    /// table.
+    /// Every kind of seat that the game has ([`Game::examples`]), for one turn each.
     Seats,
     /// Two seats at the game's own table, which closes and opens again.
     Sitting,
@@ -219,14 +223,16 @@ pub struct Handed {
     pub continued: Vec<OsString>,
 }
 
-/// The game's own table, open for a part of the check. It closes when it is dropped, which
-/// is after its last client has ended.
+/// The game's own table, open for a part of the check. It closes when it is dropped, once no
+/// client of the check's is open.
 ///
 /// The program that each seat's client starts for its tools must reach this table. Its
 /// socket must not lie in the owner's runtime folder, which no client may touch.
 pub trait Table {
     /// The seats that it handed over, in an order that stays the same: two for
-    /// [`Part::Sitting`], and for [`Part::Stopped`] one that has something to decide.
+    /// [`Part::Sitting`], and for [`Part::Stopped`] one that has something to decide. For
+    /// [`Part::Seats`], one of each kind in [`Game::examples`], in that order. Those only try
+    /// their tools, so there the table need not run and is not judged.
     fn seats(&self) -> Vec<Handed>;
 
     /// Let something happen that answers the first seat's held [`wait`](Check::wait) call:
@@ -259,7 +265,8 @@ pub enum Moment<'a> {
 /// What a part of a check found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
-    /// What it saw, for the game's account of its clients.
+    /// What it saw, for the owner to read: the tools and the start of each text that reached
+    /// the model, and what a stopped client's window showed.
     pub seen: Vec<String>,
     /// What is wrong. The client may play only where nothing is.
     pub problems: Vec<String>,
@@ -342,6 +349,12 @@ impl Check<'_> {
     }
 
     fn part(&self, client: Client, part: Part) -> Findings {
+        if client != Client::Codex && matches!(part, Part::CloudTasks | Part::LeftAlone) {
+            return Findings {
+                seen: Vec::new(),
+                problems: vec!["it is a part of Codex's check alone".to_owned()],
+            };
+        }
         let run = match Run::new(self, client, part) {
             Ok(run) => run,
             Err(why) => {

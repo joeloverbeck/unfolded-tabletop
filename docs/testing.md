@@ -28,7 +28,7 @@ The check of the installed agent clients runs only when you name one. Run it aft
 cargo test --locked -p unfolded-client-check --test clients -- claude codex
 ```
 
-It needs Claude Code and Codex at the versions that `client-check/tests/clients.rs` names, `strace`, `socat` and `openssl`. It uses no sign-in and no allowance, and takes about two minutes. Name a part after a client to run that alone, as `-- codex sitting`. `left-alone` runs only when it is named: it takes half an hour, and needs `script`.
+It needs Claude Code and Codex at the versions that `client-check/tests/clients.rs` names, `strace`, `socat` and `openssl`. It uses no sign-in and no allowance, and takes about two minutes for both. Name a part after a client to run that alone, as `-- codex sitting`. `left-alone` runs only when it is named: it takes half an hour, and needs `script`.
 
 `dev-tools/tests/window_geometry.rs` needs an X server with two screens. CI runs it under Xvfb (`.github/workflows/check.yml`).
 
