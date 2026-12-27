@@ -1,0 +1,499 @@
+//! Seam: [`Terminals`], on real `tmux` servers, with a stand-in for a game's launcher and
+//! the client that it runs. The stand-in writes the seat's record as `unfolded-tool-server`
+//! does, shows the prompt that each client was seen to show, and logs what is typed into it
+//! and whether it was ready for that.
+
+use std::cell::Cell;
+use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use unfolded_client_launch::{Client, Start};
+use unfolded_client_terminals::{Arriving, Heard, Missing, Terminals, Unopened, Window, start_of};
+
+/// What the stand-in shows before the line to type into it.
+const MARKER: &str = "It's #1, 100% sure; type: ";
+
+/// Longer than any stand-in takes for what it does.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A stand-in for a launcher and its client, whose arguments are its log, its record,
+/// its marker and then its part, one step a word:
+///
+/// - `line=TEXT` shows the marker and the line to type, as a launcher does, and clears the
+///   screen, as a client that redraws does;
+/// - `list` and `call` add the session's requests to the record; `prompt=GLYPH` shows a
+///   prompt; `works` redraws for the rest of its life; `end` ends it;
+/// - a number waits that many tenths of a second; `busy` takes the next Ctrl-C to end a
+///   turn, and `deaf` takes no notice of any.
+///
+/// Once its part is over it reads what is typed. Ctrl-C twice within a second ends it.
+const STAND_IN: &str = r#"#!/usr/bin/env bash
+log=$1 record=$2 marker=$3
+shift 3
+listed='' shown='' last=0 busy='' deaf=''
+echo "pid $$" >>"$log"
+interrupted() {
+  [[ -n $deaf ]] && return
+  if [[ -n $busy ]]; then busy=''; echo 'turn ended' >>"$log"; return; fi
+  local now=$((${EPOCHREALTIME//[.,]/} / 1000))
+  if ((now - last < 1000)); then echo 'closed by Ctrl-C' >>"$log"; exit 0; fi
+  last=$now
+}
+trap interrupted INT
+asked() { printf '{"received":{"jsonrpc":"2.0","id":1,"method":"%s"}}\n' "$1" >>"$record"; }
+part=''
+hear() {
+  typed=''
+  if ! IFS= read -r -t "$1" typed; then part+=$typed; return; fi
+  local state='when ready'
+  [[ -n $shown ]] || state='before its prompt'
+  [[ -n $listed ]] || state='before its tools'
+  echo "typed $state: $part$typed" >>"$log"
+  part=''
+}
+for step; do
+  case $step in
+    line=*) printf '%s%s\n' "$marker" "${step#line=}"; printf '\033[2J\033[H' ;;
+    list) asked tools/list; listed=1 ;;
+    call) asked tools/call ;;
+    prompt=*) printf '%s ' "${step#prompt=}"; shown=1 ;;
+    busy) busy=1 ;;
+    deaf) deaf=1 ;;
+    end) exit 3 ;;
+    works) while :; do printf '\r%s %s' '❯' "$EPOCHREALTIME"; hear 0.1; done ;;
+    *) for ((tenth = 0; tenth < step; tenth++)); do hear 0.1; done ;;
+  esac
+done
+while :; do hear 0.1; done
+"#;
+
+/// A table of a test's own, whose terminals end with it.
+struct Table {
+    dir: tempfile::TempDir,
+    terminals: Terminals,
+}
+
+impl Table {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("stand-in"), STAND_IN).unwrap();
+        Self {
+            terminals: Terminals::of(&dir.path().join("table.db")),
+            dir,
+        }
+    }
+
+    fn folder(&self, seat: &str) -> PathBuf {
+        self.dir.path().join("sessions").join(seat)
+    }
+
+    /// Open `seat`'s window on a stand-in for `client` that plays `part`.
+    fn opens(
+        &self,
+        seat: &str,
+        client: Client,
+        start: Start,
+        part: &[&str],
+    ) -> Result<Arriving, Unopened> {
+        let folder = self.folder(seat);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut launcher: Vec<OsString> = vec![
+            "bash".into(),
+            self.dir.path().join("stand-in").into(),
+            self.log_path(seat).into(),
+            folder.with_extension("jsonl").into(),
+            MARKER.into(),
+        ];
+        launcher.extend(part.iter().map(OsString::from));
+        self.terminals.open(&Window {
+            seat,
+            client,
+            start,
+            folder: &folder,
+            launcher: &launcher,
+            marker: MARKER,
+        })
+    }
+
+    fn log_path(&self, seat: &str) -> PathBuf {
+        self.dir.path().join(format!("{seat}.log"))
+    }
+
+    fn log(&self, seat: &str) -> String {
+        std::fs::read_to_string(self.log_path(seat)).unwrap_or_default()
+    }
+
+    /// Wait until `seat`'s stand-in has logged `line`.
+    fn until_logged(&self, seat: &str, line: &str) {
+        let start = Instant::now();
+        while !self.log(seat).contains(line) {
+            assert!(
+                start.elapsed() < PATIENCE,
+                "never {line}: {}",
+                self.log(seat)
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn until_closed(&self, seat: &str) {
+        let start = Instant::now();
+        while self.terminals.is_open(seat) {
+            assert!(start.elapsed() < PATIENCE, "{seat} stays open");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait until `seat`'s stand-in no longer runs.
+    fn until_ended(&self, seat: &str) {
+        let start = Instant::now();
+        while !ended(&self.log(seat)) {
+            assert!(start.elapsed() < PATIENCE, "{seat} still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// What is heard of `arriving` until it is up or is given up on.
+    fn arrives(&self, arriving: &Arriving, patience: Duration) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        self.terminals
+            .arrive(arriving, patience, &|| false, &mut |news| heard.push(news));
+        heard
+    }
+
+    /// Where its `tmux` server listens, by tmux's manual.
+    fn socket(&self) -> PathBuf {
+        let owner = std::fs::metadata(self.dir.path()).unwrap().uid();
+        let sockets = std::env::var_os("TMUX_TMPDIR").unwrap_or_else(|| "/tmp".into());
+        Path::new(&sockets)
+            .join(format!("tmux-{owner}"))
+            .join(self.terminals.server())
+    }
+
+    /// What is heard of `arriving`, which is up, about its first call.
+    fn calls(&self, arriving: &Arriving, patience: Duration) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        self.terminals
+            .first_call(arriving, patience, &|| false, &mut |news| heard.push(news));
+        heard
+    }
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        self.terminals.end();
+    }
+}
+
+fn typed(log: &str) -> Vec<&str> {
+    log.lines()
+        .filter(|line| line.starts_with("typed "))
+        .collect()
+}
+
+fn ended(log: &str) -> bool {
+    let pid = log.lines().find_map(|line| line.strip_prefix("pid "));
+    !Path::new("/proc").join(pid.expect("a process id")).exists()
+}
+
+#[test]
+fn a_line_is_typed_once_when_the_tools_are_listed_and_the_prompt_shows() {
+    let table = Table::new();
+    let prompt_first = ["line=Sit down.", "prompt=❯", "10", "list"];
+    let tools_first = ["line=Sit down again.", "list", "10", "prompt=›"];
+    let red = table
+        .opens("red", Client::ClaudeCode, Start::Fresh, &prompt_first)
+        .unwrap();
+    let blue = table
+        .opens("blue", Client::Codex, Start::Continued, &tools_first)
+        .unwrap();
+
+    assert_eq!(
+        table.arrives(&red, PATIENCE),
+        [Heard::Connected, Heard::Up(Some("Sit down.".to_owned()))]
+    );
+    assert_eq!(
+        table.arrives(&blue, PATIENCE),
+        [
+            Heard::Connected,
+            Heard::Up(Some("Sit down again.".to_owned()))
+        ]
+    );
+
+    table.until_logged("blue", "typed");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Sit down."]);
+    assert_eq!(
+        typed(&table.log("blue")),
+        ["typed when ready: Sit down again."]
+    );
+}
+
+#[test]
+fn a_fresh_codex_session_is_up_with_nothing_typed_and_its_first_call_is_heard() {
+    let table = Table::new();
+    let part = ["prompt=›", "list", "20", "call"];
+    let red = table
+        .opens("red", Client::Codex, Start::Fresh, &part)
+        .unwrap();
+
+    assert_eq!(
+        table.arrives(&red, PATIENCE),
+        [Heard::Connected, Heard::Up(None)]
+    );
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+    assert_eq!(typed(&table.log("red")), [""; 0]);
+}
+
+#[test]
+fn a_client_that_is_not_up_in_time_is_told_with_what_it_lacks_and_stays_open() {
+    let table = Table::new();
+    let patience = Duration::from_secs(3);
+    let opens = |seat, part: &[&str]| {
+        table
+            .opens(seat, Client::ClaudeCode, Start::Fresh, part)
+            .unwrap()
+    };
+    let no_tools = opens("no-tools", &["line=Sit down.", "prompt=❯"]);
+    let no_line = opens("no-line", &["prompt=❯", "list"]);
+    let no_prompt = opens("no-prompt", &["line=Sit down.", "prompt=›", "list"]);
+
+    let heard = |arriving| {
+        // Each has its time from here, whichever is looked at first.
+        table.arrives(arriving, patience)
+    };
+    assert_eq!(heard(&no_tools), [Heard::NotReady(Missing::Tools)]);
+    assert_eq!(
+        heard(&no_line),
+        [Heard::Connected, Heard::NotReady(Missing::Line)]
+    );
+    assert_eq!(
+        heard(&no_prompt),
+        [Heard::Connected, Heard::NotReady(Missing::Prompt)]
+    );
+    for seat in ["no-tools", "no-line", "no-prompt"] {
+        assert!(table.terminals.is_open(seat), "{seat}");
+        assert_eq!(typed(&table.log(seat)), [""; 0], "{seat}");
+    }
+}
+
+#[test]
+fn a_client_that_ends_before_it_calls_the_game_is_told() {
+    let table = Table::new();
+    let refused = table
+        .opens("red", Client::ClaudeCode, Start::Continued, &["end"])
+        .unwrap();
+    let left = ["list", "10", "end"];
+    let left = table
+        .opens("blue", Client::Codex, Start::Fresh, &left)
+        .unwrap();
+    let called_and_left = ["list", "10", "call", "end"];
+    let called_and_left = table
+        .opens("green", Client::Codex, Start::Fresh, &called_and_left)
+        .unwrap();
+
+    assert_eq!(refused.start, Start::Continued);
+    assert_eq!(table.arrives(&refused, PATIENCE), [Heard::Ended]);
+    assert_eq!(
+        table.arrives(&left, PATIENCE),
+        [Heard::Connected, Heard::Up(None)]
+    );
+    assert_eq!(table.calls(&left, PATIENCE), [Heard::Ended]);
+    assert_eq!(
+        table.arrives(&called_and_left, PATIENCE),
+        [Heard::Connected, Heard::Up(None)]
+    );
+    table.until_closed("green");
+    assert_eq!(table.calls(&called_and_left, PATIENCE), [Heard::Called]);
+}
+
+#[test]
+fn a_session_that_stays_silent_is_told_and_what_an_earlier_one_did_does_not_count() {
+    let table = Table::new();
+    let earlier = r#"{"session":1}
+{"received":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}
+{"received":{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"look"}}}
+"#;
+    std::fs::create_dir_all(table.folder("red")).unwrap();
+    std::fs::write(table.folder("red").with_extension("jsonl"), earlier).unwrap();
+    let part = ["line=You sit again.", "prompt=›", "10", "list"];
+    let red = table
+        .opens("red", Client::Codex, Start::Continued, &part)
+        .unwrap();
+
+    assert_eq!(
+        table.arrives(&red, PATIENCE),
+        [
+            Heard::Connected,
+            Heard::Up(Some("You sit again.".to_owned()))
+        ]
+    );
+    let patience = Duration::from_secs(5);
+    assert_eq!(table.calls(&red, patience), [Heard::Silent]);
+    assert!(table.terminals.is_open("red"));
+}
+
+#[test]
+fn a_game_that_gives_up_hears_nothing_more() {
+    let table = Table::new();
+    let part = ["line=Sit down.", "prompt=❯", "list", "call"];
+    let red = table
+        .opens("red", Client::ClaudeCode, Start::Fresh, &part)
+        .unwrap();
+    let mut heard = Vec::new();
+    let mut hear = |news| heard.push(news);
+    table.terminals.arrive(&red, PATIENCE, &|| true, &mut hear);
+    table
+        .terminals
+        .first_call(&red, PATIENCE, &|| true, &mut hear);
+    assert_eq!(heard, []);
+
+    // It gives up as it hears that the client is connected.
+    let stopped = Cell::new(false);
+    let mut heard = Vec::new();
+    table
+        .terminals
+        .arrive(&red, PATIENCE, &|| stopped.get(), &mut |news| {
+            heard.push(news);
+            stopped.set(true);
+        });
+    assert_eq!(heard, [Heard::Connected]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(typed(&table.log("red")), [""; 0]);
+}
+
+#[test]
+fn a_client_whose_window_is_open_goes_on_with_a_line_typed_into_it() {
+    let table = Table::new();
+    let part = ["list", "call", "prompt=›"];
+    let red = table
+        .opens("red", Client::Codex, Start::Fresh, &part)
+        .unwrap();
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+    assert_eq!(table.terminals.folder("red"), Some(table.folder("red")));
+
+    let again = table
+        .terminals
+        .wake("red", Client::Codex, "Go on; wait;")
+        .unwrap();
+    table.until_logged("red", "typed");
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Go on; wait;"]);
+    assert_eq!(
+        table.calls(&again, Duration::from_secs(1)),
+        [Heard::Silent],
+        "its earlier call does not count"
+    );
+    assert_eq!(table.terminals.folder("blue"), None);
+    let nobody = table.terminals.wake("blue", Client::Codex, "Go on.");
+    assert!(nobody.is_none());
+}
+
+#[test]
+fn a_client_is_idle_while_it_shows_its_prompt_and_nothing_moves() {
+    let table = Table::new();
+    let opens = |seat, part: &[&str]| {
+        table
+            .opens(seat, Client::ClaudeCode, Start::Fresh, part)
+            .unwrap();
+    };
+    opens("waits", &["prompt=❯"]);
+    opens("works", &["works"]);
+    opens("starts", &[]);
+    std::thread::sleep(Duration::from_secs(1));
+
+    let idle = |seat| table.terminals.is_idle(seat, Client::ClaudeCode);
+    assert!(idle("waits"));
+    assert!(!idle("works"));
+    assert!(!idle("starts"));
+    assert!(!idle("nobody"));
+}
+
+#[test]
+fn closing_a_tables_clients_touches_no_other_program() {
+    let table = Table::new();
+    let another = Table::new();
+    let opens = |table: &Table, seat, part: &[&str]| {
+        table
+            .opens(seat, Client::Codex, Start::Fresh, part)
+            .unwrap();
+        table.until_logged(seat, "pid ");
+    };
+    opens(&table, "red", &["prompt=›"]);
+    opens(&table, "blue", &["busy", "prompt=›"]);
+    opens(&table, "green", &["deaf", "prompt=›"]);
+    opens(&table, "white", &["prompt=›"]);
+    opens(&another, "red", &["prompt=›"]);
+    std::thread::sleep(Duration::from_secs(1));
+    let mut open = table.terminals.seats();
+    open.sort();
+    assert_eq!(open, ["blue", "green", "red", "white"]);
+
+    let seats = ["red", "blue", "green"].map(str::to_owned);
+    assert_eq!(table.terminals.close(&seats), ["green"]);
+
+    assert!(table.log("red").contains("closed by Ctrl-C"));
+    let blue = table.log("blue");
+    assert!(blue.contains("turn ended"), "{blue}");
+    assert!(blue.contains("closed by Ctrl-C"), "{blue}");
+    table.until_ended("green");
+    assert_eq!(table.terminals.seats(), ["white"]);
+    assert!(!ended(&table.log("white")));
+
+    assert!(table.socket().exists());
+    table.terminals.end();
+    table.until_ended("white");
+    assert!(!table.socket().exists());
+    assert_eq!(table.terminals.seats(), [""; 0]);
+    assert_eq!(another.terminals.seats(), ["red"]);
+    assert!(!ended(&another.log("red")));
+}
+
+#[test]
+fn a_seat_has_one_window_with_a_plain_name() {
+    let table = Table::new();
+    let opens = |seat| table.opens(seat, Client::Codex, Start::Fresh, &["prompt=›"]);
+    opens("red").unwrap();
+    assert!(matches!(opens("red"), Err(Unopened::Open)));
+    for name in ["", "red.1", "red:1", "-red", "red 1"] {
+        assert!(matches!(opens(name), Err(Unopened::Name(_))), "{name:?}");
+    }
+    assert_eq!(table.terminals.seats(), ["red"]);
+}
+
+#[test]
+fn a_seats_session_is_continued_where_its_launcher_recorded_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("sessions/red");
+    assert_eq!(start_of(&folder), Start::Fresh);
+    std::fs::create_dir_all(&folder).unwrap();
+    assert_eq!(start_of(&folder), Start::Fresh);
+    std::fs::write(dir.path().join("sessions/red.started.json"), "{}").unwrap();
+    assert_eq!(start_of(&folder), Start::Continued);
+}
+
+#[test]
+fn a_tables_server_is_named_by_its_path_with_links_followed() {
+    // `printf %s /data/campaign-unfolded/free-play.sqlite | sha256sum | cut -c1-8`
+    assert_eq!(
+        Terminals::of(Path::new("/data/campaign-unfolded/free-play.sqlite")).server(),
+        "seats-free-play-56c1709d"
+    );
+    // `printf %s '/data/my table.v2.sqlite' | sha256sum | cut -c1-8`
+    assert_eq!(
+        Terminals::of(Path::new("/data/my table.v2.sqlite")).server(),
+        "seats-my-table-v2-ee090670"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("tables")).unwrap();
+    std::os::unix::fs::symlink("tables", dir.path().join("mine")).unwrap();
+    assert_eq!(
+        Terminals::of(&dir.path().join("mine/one.db")),
+        Terminals::of(&dir.path().join("tables/one.db"))
+    );
+    assert_ne!(
+        Terminals::of(&dir.path().join("tables/one.db")),
+        Terminals::of(&dir.path().join("tables/two.db"))
+    );
+}

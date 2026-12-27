@@ -28,6 +28,8 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
 | `unfolded-client-launch` | Starting an official Claude Code or Codex client in a game's seat, on Unix, with the owner's subscription: the checks before play, homes and folders apart from the owner's own setup, the launch profile, and a fresh or continued session run to its end | never |
 | `unfolded-tool-server` | A player seat's tool server, on Unix: the game's own tools for an agent client's session over MCP, calls that stay open until the game answers them, the seat left when the client ends, and the owner's record of what the session was sent | never |
+| `unfolded-client-terminals` | The agent clients of a table's seats in terminals that nobody has to look at, on Unix with `tmux`: opened on a server of the table's own, typed their first line once they are ready, heard as they arrive, end or stay silent, and closed | never |
+| `unfolded-client-check` | Holding an installed Claude Code or Codex to what it must do in a game's seats, on Linux, before it may take one: the game's own launch profile, tool server and table against a fake model on the same computer, with no allowance or sign-in used | never |
 | `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, and X11 client geometry and pixels | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
@@ -126,7 +128,8 @@ Some calls still return text:
 - the seat's start and serving calls (`seat::start`, `Seat::open`, `Seat::serve`
   and the `socket` launch calls): the `refused` start line's error, or your
   table's exit reason;
-- `loading::required_assets`, whose failures and pending assets are lines.
+- `loading::required_assets`, whose failures and pending assets are lines;
+- `unfolded-client-check`, whose problems are for its owner to read.
 
 `unfolded-dev-tools` reports to the person running a tool.
 

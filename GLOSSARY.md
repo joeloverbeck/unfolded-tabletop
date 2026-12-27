@@ -56,6 +56,10 @@ _Avoid_: log, transcript (the agent client's own file)
 Everything that a launch gives an agent client's session: its arguments, its environment and the files written for it. A game's client check holds for one launch profile, named by its fingerprint.
 _Avoid_: configuration, settings
 
+**Client check**:
+A run of an installed agent client, with one game's launch profile, tool server and table, against a fake model on the same computer. A client may take a seat only at the version and launch profile that passed one.
+_Avoid_: live check (nothing reaches the provider), test
+
 **Held start**:
 A start of the agent seat whose session is kept open on a local socket across shell commands, rather than answered on standard input and output.
 _Avoid_: daemon, server mode

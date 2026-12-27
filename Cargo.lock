@@ -4757,6 +4757,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "unfolded-client-check"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "unfolded-agent-players",
+ "unfolded-agent-transport",
+ "unfolded-client-launch",
+ "unfolded-client-terminals",
+ "unfolded-tool-server",
+]
+
+[[package]]
 name = "unfolded-client-launch"
 version = "0.1.0"
 dependencies = [
@@ -4765,6 +4778,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "unfolded-client-terminals"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+ "tempfile",
+ "unfolded-client-launch",
+ "unfolded-tool-server",
 ]
 
 [[package]]

@@ -1,0 +1,15 @@
+[package]
+name = "unfolded-client-terminals"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+# A table's tmux server is named by the SHA-256 digest of its path. The line that a launcher
+# shows is kept in a temporary file, through `tempfile`.
+[dependencies]
+sha2 = "0.10"
+tempfile = "3"
+unfolded-client-launch = { path = "../client-launch" }
+unfolded-tool-server = { path = "../tool-server" }
