@@ -41,7 +41,7 @@ const XDG_FOLDERS: [(&str, &str); 4] = [
 
 /// Variables that choose who a request bills or where it goes: named when the owner's
 /// environment has them, and never inherited.
-pub(crate) const ROUTES: [&str; 22] = [
+const ROUTES: [&str; 22] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",

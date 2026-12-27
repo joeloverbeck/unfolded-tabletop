@@ -305,7 +305,7 @@ fn seats_that_start_at_once_keep_each_others_change_to_the_claude_code_home_they
     );
     machine.put(
         machine.data("clients/claude/settings.json"),
-        r#"{"theme": "light", "verbose": true}"#,
+        r#"{"theme": "light"}"#,
     );
     let seats: Vec<Seat> = (0..6).map(|n| machine.seat(&format!("seat-{n}"))).collect();
 
@@ -329,8 +329,7 @@ fn seats_that_start_at_once_keep_each_others_change_to_the_claude_code_home_they
   "cleanupPeriodDays": 36500,
   "crossSessionInbound": "refuse",
   "forceLoginMethod": "claudeai",
-  "theme": "light",
-  "verbose": true
+  "theme": "light"
 }"#
     );
 }

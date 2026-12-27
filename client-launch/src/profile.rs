@@ -18,7 +18,7 @@ const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 /// (30 days by default). Claude Code 2.1.346 refuses 0 and suggests a large number to keep
 /// transcripts; `--no-session-persistence`, which it names to write none, would leave a
 /// seat nothing to continue.
-pub(crate) const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
+const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
 
 /// The file in a Claude Code seat's folder that holds its one tool server. The session's
 /// command line names it, and [`INSTRUCTIONS_FILE`], from that folder, where the session
