@@ -1,138 +1,14 @@
 //! Session admission: a tool server serves a launched client's seat only to the session that
 //! the seat's last launch admitted, and refuses every other before serving or recording.
 
-use crate::support::{Client as McpClient, PATIENCE, Quiz, Table, offer};
-use serde_json::{Value, json};
-use std::ffi::OsString;
+use crate::support::{Client as McpClient, PATIENCE, Quiz, ReadyLauncher, Table, offer};
+use serde_json::json;
 use std::net::Shutdown;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
-use unfolded_client_launch::{Client, Example, Game, Launcher, Machine, Pin, Seat, Start};
+use unfolded_client_launch::{Client, Start};
 use unfolded_tool_server::{Record, Served, Server, Unserved};
-
-const QUIZ_GAME: Game = Game {
-    claude_code: Pin {
-        version: "3.1.4",
-        model: "claude-of-the-quiz",
-        effort: "low",
-    },
-    codex: Pin {
-        version: "0.99.1",
-        model: "gpt-of-the-quiz",
-        effort: "medium",
-    },
-    writer: "the quiz",
-    server: "quiz-seat",
-    admission: "QUIZ_ADMISSION",
-    opening: "Step up: call look.",
-    returning: "Come back: call look.",
-    examples,
-};
-
-fn examples(data: &Path) -> Vec<Example> {
-    vec![Example {
-        name: "red",
-        seat: quiz_seat(data, "red"),
-    }]
-}
-
-fn quiz_seat(data: &Path, name: &str) -> Seat {
-    Seat {
-        name: format!("quiz-{name}"),
-        key: format!("tonight.{name}"),
-        folder: data.join("sessions").join(name),
-        instructions: format!("You play {name} at the quiz.\n"),
-        command: PathBuf::from("/opt/quiz-seat"),
-        args: vec!["serve".to_owned(), name.to_owned()],
-        tools: vec!["look".to_owned(), "guess".to_owned(), "listen".to_owned()],
-    }
-}
-
-const CLAUDE: &str = r#"#!/bin/sh
-case "$1" in
-  --version) printf '3.1.4 (Claude Code)\n' ;;
-  auth) printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","configDirectory":"%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
-esac
-"#;
-
-const CODEX: &str = r#"#!/bin/sh
-case "$1" in
-  --version) printf 'codex-cli 0.99.1\n' ;;
-  login) printf 'Logged in using ChatGPT\n' >&2 ;;
-  debug) printf '{"models":[{"slug":"gpt-of-the-quiz"}]}\n' ;;
-esac
-"#;
-
-struct ReadyLauncher {
-    dir: tempfile::TempDir,
-    launcher: Launcher,
-}
-
-impl ReadyLauncher {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let [bin, home, data, root] = ["bin", "home", "data", "root"].map(|name| {
-            let path = dir.path().join(name);
-            std::fs::create_dir(&path).unwrap();
-            path
-        });
-        std::fs::create_dir(root.join("tmp")).unwrap();
-        for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-            let path = bin.join(name);
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let launcher = Launcher {
-            game: QUIZ_GAME,
-            machine: Machine {
-                env: vec![
-                    (OsString::from("PATH"), bin.into_os_string()),
-                    (OsString::from("HOME"), home.into_os_string()),
-                ],
-                root,
-                data,
-            },
-        };
-        let at = UNIX_EPOCH + Duration::from_secs(1_798_000_000);
-        for client in Client::ALL {
-            launcher.confirm_no_charges(client, at).unwrap();
-            launcher.record_check(client, at).unwrap();
-        }
-        Self { dir, launcher }
-    }
-
-    fn seat(&self, name: &str) -> Seat {
-        quiz_seat(&self.launcher.machine.data, name)
-    }
-
-    fn claude_token(&self, seat: &Seat) -> String {
-        let text = std::fs::read_to_string(seat.folder.join("mcp.json")).unwrap();
-        let config: Value = serde_json::from_str(&text).unwrap();
-        config["mcpServers"]["quiz-seat"]["env"]["QUIZ_ADMISSION"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    fn codex_token(&self, seat: &Seat) -> String {
-        let profile = self
-            .launcher
-            .machine
-            .seat_home(Client::Codex, &seat.key)
-            .join(format!("{}.config.toml", seat.name));
-        let text = std::fs::read_to_string(profile).unwrap();
-        let line = text
-            .lines()
-            .find(|line| line.starts_with("env = "))
-            .expect("env line in Codex profile");
-        let (_, value) = line.split_once("QUIZ_ADMISSION = ").unwrap();
-        let token = value.trim().trim_end_matches('}').trim();
-        serde_json::from_str(token).unwrap()
-    }
-}
 
 fn start_server(
     table: &Table,

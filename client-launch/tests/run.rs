@@ -1,17 +1,18 @@
-//! Seam: [`Session::run`], in a test executable of its own, since it changes which signals
-//! its process answers.
+//! Seam: [`Session::run`], in a test executable of its own with no test harness, since it
+//! changes which signals this process answers.
 
 mod support;
 
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
+use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 use support::TestMachine;
 use unfolded_client_launch::{
     Client, RunError, Start, StartUnknown, Started, start_of, started, started_path,
 };
 
-/// Restore default dispositions for the signals [`Session::run`] ignores, since the tests in
-/// this executable run one at a time inside one process.
+/// Restore default dispositions for the signals [`Session::run`] ignores.
 fn restore_signals() {
     // SAFETY: setting a signal's disposition to default is always sound.
     unsafe {
@@ -21,11 +22,35 @@ fn restore_signals() {
     }
 }
 
+fn main() -> ExitCode {
+    for (name, test) in [
+        (
+            "a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it",
+            a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it as fn(),
+        ),
+        (
+            "a_session_records_how_it_was_started_without_the_values_it_inherited",
+            a_session_records_how_it_was_started_without_the_values_it_inherited,
+        ),
+        (
+            "a_session_whose_start_cannot_be_recorded_starts_no_client",
+            a_session_whose_start_cannot_be_recorded_starts_no_client,
+        ),
+        (
+            "a_client_that_cannot_be_started_leaves_the_seats_last_start_record_alone",
+            a_client_that_cannot_be_started_leaves_the_seats_last_start_record_alone,
+        ),
+    ] {
+        restore_signals();
+        test();
+        println!("test {name} ... ok");
+    }
+    ExitCode::SUCCESS
+}
+
 /// The stand-in is interrupted and hung up on as a terminal would, with its launcher, and
 /// ends as it likes.
-#[test]
 fn a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it() {
-    restore_signals();
     let machine = TestMachine::ready();
     let seat = machine.seat("keeper");
     let start = || {
@@ -47,7 +72,6 @@ fn a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it() {
     );
 
     let ended = session.run().unwrap();
-    restore_signals();
 
     assert_eq!(ended.code(), Some(7));
     assert!(seat.folder.join("interrupted").exists());
@@ -59,10 +83,13 @@ fn a_client_runs_to_its_own_end_and_takes_its_runtime_folder_with_it() {
     assert!(!runtime.exists());
 }
 
-#[test]
 fn a_session_records_how_it_was_started_without_the_values_it_inherited() {
-    restore_signals();
-    let machine = TestMachine::ready();
+    let mut machine = TestMachine::ready();
+    machine
+        .launcher
+        .machine
+        .env
+        .push((OsString::from("TERM"), OsString::from("canary-term-value")));
     let seat = machine.seat("keeper");
     let slashed = machine.data("sessions//./keeper/");
     let path = machine.data("sessions/keeper.started.json");
@@ -87,7 +114,6 @@ fn a_session_records_how_it_was_started_without_the_values_it_inherited() {
         "starting a session prepares it; running it records the start"
     );
     assert!(first.run().unwrap().success());
-    restore_signals();
     let after = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -136,28 +162,38 @@ fn a_session_records_how_it_was_started_without_the_values_it_inherited() {
         "GIT_CEILING_DIRECTORIES",
         "HOME",
         "PATH",
+        "TERM",
         "XDG_CACHE_HOME",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_RUNTIME_DIR",
         "XDG_STATE_HOME",
     ];
+    let program = machine.bin.join("claude").display().to_string();
+    let folder = seat.folder.display().to_string();
     assert_eq!(
         recorded,
         Started {
             at: recorded.at,
-            program: machine.bin.join("claude").display().to_string(),
+            program: program.clone(),
             args: expected_args.map(str::to_owned).into(),
             env: expected_env.map(str::to_owned).into(),
-            folder: seat.folder.display().to_string(),
+            folder: folder.clone(),
         }
     );
     let raw = std::fs::read_to_string(&path).unwrap();
-    assert!(raw.ends_with('\n'), "{raw:?}");
+    let expected_raw = format!(
+        r#"{{"args":{args},"at":{at},"env":{env},"folder":{folder},"program":{program}}}"#,
+        args = serde_json::to_string(&expected_args).unwrap(),
+        at = recorded.at,
+        env = serde_json::to_string(&expected_env).unwrap(),
+        folder = serde_json::to_string(&folder).unwrap(),
+        program = serde_json::to_string(&program).unwrap(),
+    ) + "\n";
+    assert_eq!(raw, expected_raw);
     assert!(
-        !raw.contains(&machine.bin.display().to_string().replace("claude", "bin"))
-            || !raw.contains("XDG_RUNTIME_DIR="),
-        "environment values are never recorded: {raw}"
+        !raw.contains("canary-term-value"),
+        "inherited values are never recorded: {raw}"
     );
     assert!(!raw.contains("seat-"), "runtime path is not in env: {raw}");
 
@@ -167,7 +203,6 @@ fn a_session_records_how_it_was_started_without_the_values_it_inherited() {
         .start(Client::ClaudeCode, &seat, Start::Continued)
         .unwrap();
     assert!(second.run().unwrap().success());
-    restore_signals();
     let again = started(&slashed).unwrap().expect("the second start");
     assert_eq!(again.args.last().map(String::as_str), Some("--continue"));
 
@@ -185,9 +220,7 @@ fn a_session_records_how_it_was_started_without_the_values_it_inherited() {
     ));
 }
 
-#[test]
 fn a_session_whose_start_cannot_be_recorded_starts_no_client() {
-    restore_signals();
     let machine = TestMachine::ready();
     let seat = machine.seat("keeper");
     let ran = machine.data("client-ran");
@@ -232,9 +265,7 @@ fn a_session_whose_start_cannot_be_recorded_starts_no_client() {
     assert_eq!(start_of(&seat.folder), Start::Fresh);
 }
 
-#[test]
 fn a_client_that_cannot_be_started_leaves_the_seats_last_start_record_alone() {
-    restore_signals();
     let machine = TestMachine::ready();
     let fresh = machine.seat("guest");
     let kept = machine.seat("keeper");
@@ -245,7 +276,6 @@ fn a_client_that_cannot_be_started_leaves_the_seats_last_start_record_alone() {
         .start(Client::ClaudeCode, &kept, Start::Fresh)
         .unwrap();
     assert!(first.run().unwrap().success());
-    restore_signals();
     let before = std::fs::read_to_string(started_path(&kept.folder)).unwrap();
 
     // Prepare both a fresh seat and a continued one, then take the client binary away.

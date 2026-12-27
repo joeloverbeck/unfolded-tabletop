@@ -16,7 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What the launcher records when it admits a session for a seat: the client and version
 /// it checked, and the session admission it gives that session's tool server.
-#[derive(Serialize, Deserialize)]
+/// `unfolded-tool-server` reads `client` and `token` from [`admission_path`].
+#[derive(Serialize)]
 struct Admitted {
     client: Client,
     version: String,
@@ -138,8 +139,9 @@ impl Session {
     /// [`started_path`] once it starts, and then remove its runtime folder unless another
     /// session of the seat still runs in it.
     ///
-    /// If the start record can't be written, no client starts. If the client can't be started,
-    /// nothing is recorded and any earlier start record stays untouched.
+    /// If the start record can't be staged, no client starts; if replacing it fails once the
+    /// client has started, the client is ended. If the client can't be started, nothing is
+    /// recorded and any earlier start record stays untouched.
     ///
     /// Call this last, in a process that only launches: from here on the process ignores
     /// `SIGINT`, `SIGQUIT` and `SIGHUP`, which are the client's to answer. A process killed
@@ -210,7 +212,9 @@ fn seconds(at: SystemTime) -> u64 {
 /// Why a session's client did not run to its end.
 #[derive(Debug)]
 pub enum RunError {
-    /// How the session starts could not be recorded at `path`. No client was started.
+    /// How the session starts could not be recorded at `path`. No client is left running (none
+    /// starts when staging fails; if replacing the record fails after spawn, the client is
+    /// ended).
     Record { path: PathBuf, error: io::Error },
     /// It could not be started. What was recorded of the seat's last session stays.
     Start(io::Error),

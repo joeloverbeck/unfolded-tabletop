@@ -4,18 +4,14 @@
 
 mod support;
 
-use serde_json::{Value, json};
-use std::ffi::OsString;
+use serde_json::json;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio};
-use std::time::{Duration, Instant, UNIX_EPOCH};
-use support::{Client, PATIENCE, Table, server};
-use unfolded_client_launch::{
-    Client as AgentClient, Example, Game, Launcher, Machine, Pin, Seat, Start,
-};
+use std::time::Instant;
+use support::{Client, PATIENCE, ReadyLauncher, Table, server};
+use unfolded_client_launch::{Client as AgentClient, Start};
 use unfolded_tool_server::{Kept, Record, Served, Unserved};
 
 const SIGNALS: [i32; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
@@ -368,82 +364,14 @@ fn unrecorded() {
 }
 
 fn launched_from_env() {
-    const GAME: Game = Game {
-        claude_code: Pin {
-            version: "3.1.4",
-            model: "claude-of-the-quiz",
-            effort: "low",
-        },
-        codex: Pin {
-            version: "0.99.1",
-            model: "gpt-of-the-quiz",
-            effort: "medium",
-        },
-        writer: "the quiz",
-        server: "quiz-seat",
-        admission: "QUIZ_ADMISSION",
-        opening: "Step up: call look.",
-        returning: "Come back: call look.",
-        examples: |data| {
-            vec![Example {
-                name: "red",
-                seat: Seat {
-                    name: "quiz-red".to_owned(),
-                    key: "tonight.red".to_owned(),
-                    folder: data.join("sessions/red"),
-                    instructions: "You play red.\n".to_owned(),
-                    command: PathBuf::from("/opt/quiz-seat"),
-                    args: vec!["serve".to_owned()],
-                    tools: vec!["look".to_owned()],
-                },
-            }]
-        },
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let [bin, home, data, root] = ["bin", "home", "data", "root"].map(|name| {
-        let path = dir.path().join(name);
-        std::fs::create_dir(&path).unwrap();
-        path
-    });
-    std::fs::create_dir(root.join("tmp")).unwrap();
-    let claude = bin.join("claude");
-    std::fs::write(
-        &claude,
-        "#!/bin/sh\ncase \"$1\" in\n\
-         --version) printf '3.1.4 (Claude Code)\\n' ;;\n\
-         auth) printf '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"configDirectory\":\"%s\"}\\n' \"$CLAUDE_CONFIG_DIR\" ;;\n\
-         esac\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let launcher = Launcher {
-        game: GAME,
-        machine: Machine {
-            env: vec![
-                (OsString::from("PATH"), bin.into_os_string()),
-                (OsString::from("HOME"), home.into_os_string()),
-            ],
-            root,
-            data: data.clone(),
-        },
-    };
-    let at = UNIX_EPOCH + Duration::from_secs(1_798_000_000);
-    launcher
-        .confirm_no_charges(AgentClient::ClaudeCode, at)
-        .unwrap();
-    launcher.record_check(AgentClient::ClaudeCode, at).unwrap();
-    let seat = (GAME.examples)(&data).remove(0).seat;
-    let _session = launcher
+    let ready = ReadyLauncher::new();
+    let seat = ready.seat("red");
+    let _session = ready
+        .launcher
         .start(AgentClient::ClaudeCode, &seat, Start::Fresh)
         .unwrap();
-    let mcp: Value =
-        serde_json::from_str(&std::fs::read_to_string(seat.folder.join("mcp.json")).unwrap())
-            .unwrap();
-    let token = mcp["mcpServers"]["quiz-seat"]["env"]["QUIZ_ADMISSION"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let table = Table::open(dir.path());
+    let token = ready.claude_token(&seat);
+    let table = Table::open(ready.dir.path());
     let credential = table.hands_over("red");
     let record = Record::of(&seat.folder).path();
 
