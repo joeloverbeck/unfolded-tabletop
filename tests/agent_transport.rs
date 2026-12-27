@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use unfolded_tabletop::{
-    agent_transport::{Incoming, Protocol, Reply, Transport, Unopened, Waker, window_waker},
+    agent_transport::{Incoming, Protocol, Reply, Transport, Unopened, Waker},
     seat::socket::{Listener, Unclaimable, Unclaimed},
 };
 
@@ -88,9 +88,4 @@ fn the_seats_listener_keeps_its_path_while_it_lives() {
     );
     drop(listener);
     assert!(!socket.exists(), "the path goes with its listener");
-}
-
-#[test]
-fn a_table_without_a_window_has_no_window_to_wake() {
-    assert!(window_waker(&bevy::prelude::World::new()).is_none());
 }

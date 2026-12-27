@@ -104,7 +104,8 @@
 //!   check, and closes a [`Session`].
 //! - **Roles, instructions and tools**, the tool server, and which seats there are. The
 //!   server asks [`admitted`] before it serves, so that a client started past the launcher
-//!   finds no tools.
+//!   finds no tools. `unfolded-tool-server` serves a game's tools and records how a session
+//!   was started.
 //! - **Where a session runs**: its terminal, and typing [`Session::typed`] into it.
 //! - **Its private folder** and the names in it. Two seats with one [`Seat::key`] or one
 //!   [`Seat::folder`] are not kept apart.
