@@ -12,6 +12,7 @@ members = [
     "agent-transport",
     "assets",
     "client-launch",
+    "client-terminals",
     "dev-tools",
     "hover",
     "lettering",

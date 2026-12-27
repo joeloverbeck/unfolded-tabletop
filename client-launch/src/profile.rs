@@ -228,20 +228,22 @@ pub(crate) fn started(
     start: Start,
     args: &mut Vec<OsString>,
 ) -> Option<&'static str> {
+    let line = match start {
+        Start::Fresh => game.opening,
+        Start::Continued => game.returning,
+    };
     match (start, client) {
-        (Start::Fresh, Client::ClaudeCode) => Some(game.opening),
-        (Start::Fresh, Client::Codex) => {
-            args.push(game.opening.into());
-            None
-        }
-        (Start::Continued, Client::ClaudeCode) => {
-            args.push("--continue".into());
-            Some(game.returning)
-        }
+        (Start::Continued, Client::ClaudeCode) => args.push("--continue".into()),
         (Start::Continued, Client::Codex) => {
             args.splice(0..0, [OsString::from("resume"), "--last".into()]);
-            Some(game.returning)
         }
+        (Start::Fresh, _) => {}
+    }
+    if client.starts_idle(start) {
+        Some(line)
+    } else {
+        args.push(line.into());
+        None
     }
 }
 

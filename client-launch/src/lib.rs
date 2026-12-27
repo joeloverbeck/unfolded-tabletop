@@ -181,6 +181,13 @@ impl Client {
             Self::Codex => "Codex",
         }
     }
+
+    /// Whether a session that starts as `start` says waits at its prompt until its first
+    /// line is typed into it ([`Session::typed`]). Only a fresh Codex session is given its
+    /// line at launch.
+    pub fn starts_idle(self, start: Start) -> bool {
+        (self, start) != (Self::Codex, Start::Fresh)
+    }
 }
 
 /// The one version of a client that a game admits, and what its seats play on.
