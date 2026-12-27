@@ -1,0 +1,272 @@
+Codex launch profile
+keeper fresh: typed None
+  "--profile"
+  "bell-keeper"
+  "--cd"
+  "<data>/sessions/keeper"
+  "Come in: call look."
+keeper resumed: typed Some("Come back in: call look.")
+  "resume"
+  "--last"
+  "--profile"
+  "bell-keeper"
+  "--cd"
+  "<data>/sessions/keeper"
+keeper environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/monday.keeper
+  HOME=<data>/sessions/keeper
+  XDG_CONFIG_HOME=<data>/sessions/keeper/.config
+  XDG_DATA_HOME=<data>/sessions/keeper/.local/share
+  XDG_STATE_HOME=<data>/sessions/keeper/.local/state
+  XDG_CACHE_HOME=<data>/sessions/keeper/.cache
+  GIT_CEILING_DIRECTORIES=<data>/sessions
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+guest fresh: typed None
+  "--profile"
+  "bell-guest"
+  "--cd"
+  "<data>/sessions/guest"
+  "Come in: call look."
+guest resumed: typed Some("Come back in: call look.")
+  "resume"
+  "--last"
+  "--profile"
+  "bell-guest"
+  "--cd"
+  "<data>/sessions/guest"
+guest environment:
+  USER=<the owner's>
+  LOGNAME=<the owner's>
+  PATH=<the owner's>
+  SHELL=<the owner's>
+  LANG=<the owner's>
+  LANGUAGE=<the owner's>
+  LC_ALL=<the owner's>
+  LC_CTYPE=<the owner's>
+  LC_MESSAGES=<the owner's>
+  TERM=<the owner's>
+  COLORTERM=<the owner's>
+  TERMINFO=<the owner's>
+  CODEX_HOME=<data>/clients/codex/seats/monday.guest
+  HOME=<data>/sessions/guest
+  XDG_CONFIG_HOME=<data>/sessions/guest/.config
+  XDG_DATA_HOME=<data>/sessions/guest/.local/share
+  XDG_STATE_HOME=<data>/sessions/guest/.local/state
+  XDG_CACHE_HOME=<data>/sessions/guest/.cache
+  GIT_CEILING_DIRECTORIES=<data>/sessions
+  XDG_RUNTIME_DIR=<runtime>
+  DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime>/no-session-bus
+folder clients 700
+folder clients/codex 700
+file clients/codex/config.toml 600
+# The seats' Codex home, written by the Bell Tower.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+folder clients/codex/seats 700
+folder clients/codex/seats/monday.guest 700
+link clients/codex/seats/monday.guest/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/monday.guest/bell-guest.config.toml 600
+# One seat's session, written by the Bell Tower.
+model = "gpt-of-the-bell"
+model_reasoning_effort = "medium"
+model_catalog_json = "<data>/clients/codex/seats/monday.guest/seat-models.json"
+developer_instructions = "You are a guest at the bell.\n"
+
+[projects."<data>/sessions/guest"]
+trust_level = "trusted"
+
+[mcp_servers.bell-seat]
+command = "<bell-seat>"
+args = ["serve", "<data>/guest.json"]
+env = { BELL_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["look", "ring_bell"]
+
+file clients/codex/seats/monday.guest/config.toml 600
+# The seats' Codex home, written by the Bell Tower.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/monday.guest/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-of-the-bell","supports_search_tool":false,"tool_mode":"direct"}]}
+folder clients/codex/seats/monday.keeper 700
+link clients/codex/seats/monday.keeper/auth.json -> <data>/clients/codex/auth.json
+file clients/codex/seats/monday.keeper/bell-keeper.config.toml 600
+# One seat's session, written by the Bell Tower.
+model = "gpt-of-the-bell"
+model_reasoning_effort = "medium"
+model_catalog_json = "<data>/clients/codex/seats/monday.keeper/seat-models.json"
+developer_instructions = "You keep the bell.\nCall \"look\" first.\n"
+
+[projects."<data>/sessions/keeper"]
+trust_level = "trusted"
+
+[mcp_servers.bell-seat]
+command = "<bell-seat>"
+args = ["serve", "<data>/keeper.json"]
+env = { BELL_ADMISSION = "<admission>" }
+required = true
+startup_timeout_sec = 30
+tool_timeout_sec = 86400
+default_tools_approval_mode = "approve"
+enabled_tools = ["look", "ring_bell"]
+
+file clients/codex/seats/monday.keeper/config.toml 600
+# The seats' Codex home, written by the Bell Tower.
+forced_login_method = "chatgpt"
+cli_auth_credentials_store = "file"
+model_provider = "openai"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+project_doc_max_bytes = 0
+project_root_markers = []
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[features]
+shell_tool = false
+unified_exec = false
+apps = false
+plugins = false
+image_generation = false
+multi_agent_v2 = false
+view_image = false
+sleep_tool = false
+goals = false
+shell_snapshot = false
+# The window's task list would otherwise hold the account's Codex Cloud tasks.
+tui_multi_backend = false
+
+# With `multi_agent_v2` off, this keeps subagent tools off whatever the model selects.
+[agents]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+# The window would otherwise ask the model for a recap once its terminal had lost focus for
+# 30 minutes, on the plan's quota and unseen by the table.
+[tui]
+auto_recap = false
+
+# The client's own thread tools take this name. A server of that name, which never runs,
+# keeps them from becoming a tool server; the client then offers fewer of them.
+[mcp_servers.codex_tui]
+command = "false"
+enabled = false
+
+file clients/codex/seats/monday.keeper/seat-models.json 600
+{"models":[{"apply_patch_tool_type":null,"experimental_supported_tools":[],"slug":"gpt-of-the-bell","supports_search_tool":false,"tool_mode":"direct"}]}
+folder sessions 700
+folder sessions/guest 700
+folder sessions/keeper 700

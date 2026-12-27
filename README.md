@@ -26,6 +26,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-seat-client` | A client for a held agent seat and for a live interactive stdio agent seat, on Unix, and the keeping of a held table running | never |
 | `unfolded-agent-players` | For a game's agent players, on Unix: the player's side of its socket, one request and one answer, the folders their sessions run in, and the table's record of who holds each seat and of what each session waits for | never |
 | `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
+| `unfolded-client-launch` | Starting an official Claude Code or Codex client in a game's seat, on Unix, with the owner's subscription: the checks before play, homes and folders apart from the owner's own setup, the launch profile, and a fresh or continued session run to its end | never |
 | `unfolded-dev-tools` | Bounded context readers, a recorder for checks, verified file staging, and X11 client geometry and pixels | never |
 | `unfolded-dev-tools::shared_pins` | Verifying that every declaration of this repository across a consumer's Cargo manifests agrees on one 40-character hexadecimal `rev` | never |
 | `unfolded-dev-tools::bevy_version` | Verifying that a consumer's `Cargo.lock` holds one Bevy version and one wgpu version, with `wgpu-hal` from this repository's patch | never |
@@ -113,7 +114,8 @@ A mechanism's failure names its cause as data, and the words are yours:
   Otherwise it returns the mechanism's own error, whose variants or `cause()` you
   match, with the path or detail it concerns.
 - **Its text is a default.** `Display` gives plain English. To say a failure your
-  own way, match its cause. Never edit or parse the text.
+  own way, match its cause. Never edit or parse the text. `unfolded-client-launch`'s
+  causes have no text at all: you write each.
 - **No error constructors.** A check of yours that runs inside a call, such as
   `replace`'s admission or a seat client's `check`, returns your own error, and
   the mechanism's causes reach it through `From`. Where you supply the words, as

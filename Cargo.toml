@@ -11,6 +11,7 @@ members = [
     "agent-players",
     "agent-transport",
     "assets",
+    "client-launch",
     "dev-tools",
     "hover",
     "lettering",
