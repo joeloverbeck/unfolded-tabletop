@@ -102,10 +102,10 @@
 //! - **Every word**: a cause here has no text of its own, not even in English, and nothing
 //!   is printed. The game also says how the owner signs in, confirms, runs its client
 //!   check, and closes a [`Session`].
-//! - **Roles, instructions and tools**, the tool server, and which seats there are. The
-//!   server asks [`admitted`] before it serves, so that a client started past the launcher
-//!   finds no tools. `unfolded-tool-server` serves a game's tools and records how a session
-//!   was started.
+//! - **Roles, instructions and tools**, the program that serves them, and which seats there
+//!   are. That program asks [`admitted`] before it serves, so that a client started past the
+//!   launcher finds no tools. `unfolded-tool-server` does the serving, and records how a
+//!   session was started.
 //! - **Where a session runs**: its terminal, and typing [`Session::typed`] into it.
 //! - **Its private folder** and the names in it. Two seats with one [`Seat::key`] or one
 //!   [`Seat::folder`] are not kept apart.

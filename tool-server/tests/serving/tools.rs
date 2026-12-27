@@ -1,6 +1,6 @@
 //! What a session is offered and what its calls are answered.
 
-use crate::support::{Client, PATIENCE, Table, server};
+use crate::support::{Client, PATIENCE, Table, quiz, server};
 use serde_json::json;
 use std::os::unix::net::UnixStream;
 use std::thread::{self, JoinHandle};
@@ -12,7 +12,7 @@ pub struct Session {
     pub serving: JoinHandle<Result<(), Unserved>>,
 }
 
-/// Start the seat server of the player handed `credential`, in this process.
+/// Start the tool server of the player handed `credential`, in this process.
 pub fn session(table: &Table, credential: &str, folder: &std::path::Path) -> Session {
     let server = server(&table.socket, credential, folder);
     let (near, far) = UnixStream::pair().unwrap();
@@ -29,9 +29,8 @@ pub fn session(table: &Table, credential: &str, folder: &std::path::Path) -> Ses
 #[test]
 fn a_session_is_offered_the_games_tools_in_the_games_words() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let mut session = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let mut session = session(&table, &credential, &seat);
     let client = &mut session.client;
 
     client.sends(
@@ -59,9 +58,8 @@ fn a_session_is_offered_the_games_tools_in_the_games_words() {
 #[test]
 fn a_call_is_asked_of_the_table_as_the_session_and_answered_in_the_games_words() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let Session { mut client, .. } = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let Session { mut client, .. } = session(&table, &credential, &seat);
 
     let wrong = client.calls("guess", &json!({"words": ["a", "dog"]}));
     let asked_for_a_wrong_call = table.master().log.len();
@@ -87,9 +85,8 @@ fn a_call_is_asked_of_the_table_as_the_session_and_answered_in_the_games_words()
 #[test]
 fn a_seat_that_cannot_be_taken_is_refused_in_the_tables_words_until_it_can() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let mut first = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let mut first = session(&table, &credential, &seat);
     let mut second = session(&table, &credential, &folder.path().join("red-2"));
     first.client.calls("look", &json!({}));
 
@@ -105,9 +102,8 @@ fn a_seat_that_cannot_be_taken_is_refused_in_the_tables_words_until_it_can() {
 #[test]
 fn a_table_that_no_longer_knows_the_session_is_joined_again_and_asked_once_more() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let Session { mut client, .. } = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let Session { mut client, .. } = session(&table, &credential, &seat);
     client.calls("look", &json!({}));
 
     table.forgets_its_sessions();
@@ -126,9 +122,8 @@ fn a_table_that_no_longer_knows_the_session_is_joined_again_and_asked_once_more(
 #[test]
 fn a_table_that_is_gone_is_told_in_the_games_words() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let Session { mut client, .. } = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let Session { mut client, .. } = session(&table, &credential, &seat);
     client.calls("look", &json!({}));
 
     drop(table);
@@ -144,9 +139,8 @@ fn a_table_that_is_gone_is_told_in_the_games_words() {
 #[test]
 fn a_message_that_is_no_call_of_the_seats_gets_json_rpcs_own_answer() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let Session { mut client, .. } = session(&table, &credential, &folder.path().join("red-1"));
+    let (table, credential, seat) = quiz(&folder);
+    let Session { mut client, .. } = session(&table, &credential, &seat);
 
     for (sent, answered) in [
         (

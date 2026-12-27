@@ -1,6 +1,6 @@
 //! The game's side of its agent players, under this package's `waker`: the items of
 //! `unfolded-agent-transport`, whose documentation is theirs, and [`window_waker`] for a
-//! table in a winit window. This is not the [agent seat](crate::seat): an agent player
+//! table in a winit window. This is not the agent seat (`seat`): an agent player
 //! sends requests of the game's own protocol to a table that someone else is running.
 //!
 //! These paths name the package's own items, so a game may name either. A crate without

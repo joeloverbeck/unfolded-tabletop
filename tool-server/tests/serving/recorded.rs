@@ -1,6 +1,6 @@
 //! What a session's record holds as it is served.
 
-use crate::support::{Client, PATIENCE, Table, server};
+use crate::support::{Client, PATIENCE, Table, quiz, server};
 use crate::tools::session;
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -114,9 +114,7 @@ fn only_the_owner_can_read_a_record_which_lies_outside_the_sessions_folder() {
 #[test]
 fn a_session_after_one_whose_last_line_was_torn_is_recorded_on_lines_of_its_own() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let seat = folder.path().join("red-1");
+    let (table, credential, seat) = quiz(&folder);
     let record = Record::of(&seat);
     std::fs::write(record.path(), "{\"session\":5}\n{\"sent\":{\"id\":1").unwrap();
 
@@ -142,9 +140,7 @@ fn a_session_after_one_whose_last_line_was_torn_is_recorded_on_lines_of_its_own(
 #[test]
 fn a_seat_whose_record_cannot_be_kept_is_not_served() {
     let folder = tempfile::tempdir().unwrap();
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    let seat = folder.path().join("red-1");
+    let (table, credential, seat) = quiz(&folder);
     let path = folder.path().join("red-1.jsonl");
     std::fs::create_dir(&path).unwrap();
 

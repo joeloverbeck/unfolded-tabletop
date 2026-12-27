@@ -1,18 +1,11 @@
 //! Calls that the table holds: beside others, cancelled, and as the client or the table
 //! ends the session.
 
-use crate::support::{A_WHILE, Table};
+use crate::support::{A_WHILE, quiz};
 use crate::tools::{Session, session};
 use serde_json::json;
 use std::net::Shutdown;
 use std::thread;
-
-/// A seat's credential and folder, at a quiz of its own.
-fn quiz(folder: &tempfile::TempDir) -> (Table, String, std::path::PathBuf) {
-    let table = Table::open(folder.path());
-    let credential = table.hands_over("red");
-    (table, credential, folder.path().join("red-1"))
-}
 
 #[test]
 fn a_call_stays_open_until_the_table_answers_it_while_the_others_go_on() {
@@ -79,6 +72,46 @@ fn a_request_id_that_a_held_call_still_uses_is_refused_and_the_call_goes_on() {
         json!({"code": -32600, "message": "Invalid request"})
     );
     assert_eq!(client.told(open), ("It is a tree.".to_owned(), false));
+}
+
+/// MCP rules it out, and a client that does it still gets the new call's answer.
+#[test]
+fn a_request_id_used_again_after_its_call_was_cancelled_is_the_new_calls() {
+    let folder = tempfile::tempdir().unwrap();
+    let (table, credential, seat) = quiz(&folder);
+    let Session { mut client, .. } = session(&table, &credential, &seat);
+    let listen = |id: u64| {
+        json!({"id": id, "method": "tools/call", "params": {"name": "listen"}}).to_string()
+    };
+
+    client.sends(&listen(7));
+    table.until("red waits", |master| master.waits("red"));
+    client.cancels(7);
+    client.sends(&listen(7));
+    thread::sleep(A_WHILE);
+    table.says("red", "It is a tree.");
+
+    assert_eq!(client.told(7), ("It is a tree.".to_owned(), false));
+}
+
+#[test]
+fn what_was_asked_before_the_input_closed_is_still_answered() {
+    let folder = tempfile::tempdir().unwrap();
+    let (table, credential, seat) = quiz(&folder);
+    let mut session = session(&table, &credential, &seat);
+
+    let first = session.client.starts_call("look", &json!({}));
+    let second = session.client.starts_call("look", &json!({}));
+    session.client.writes.shutdown(Shutdown::Write).unwrap();
+
+    for id in [first, second] {
+        assert_eq!(
+            session.client.told(id),
+            ("What barks, red?".to_owned(), false)
+        );
+    }
+    session.serving.join().unwrap().unwrap();
+    table.until_logged("red left");
 }
 
 /// Cut off, the join would leave a seat held by a session that nobody can name.

@@ -61,8 +61,8 @@ workspace, so that you read the revision you pin.
 ## Using it
 
 Depend on each package you use at one immutable `rev`. If you build Bevy rendering,
-through `unfolded-tabletop`'s `render` feature or `seat`, which enables it, also patch
-`wgpu-hal` at that `rev`:
+through `unfolded-tabletop`'s `render` feature or `seat`, which enables it, or draw your own
+way with `wgpu` beside the `waker` feature, also patch `wgpu-hal` at that `rev`:
 
 ```toml
 [dependencies]

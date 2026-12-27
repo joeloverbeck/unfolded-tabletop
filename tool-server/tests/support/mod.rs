@@ -123,7 +123,7 @@ pub fn offer() -> Offer {
     }
 }
 
-/// The seat server of the player who was handed `credential`, whose session runs in
+/// The tool server of the player who was handed `credential`, whose session runs in
 /// `folder`.
 pub fn server(socket: &Path, credential: &str, folder: &Path) -> Server<Quiz> {
     Server {
@@ -134,6 +134,13 @@ pub fn server(socket: &Path, credential: &str, folder: &Path) -> Server<Quiz> {
         socket: socket.to_owned(),
         record: Record::of(folder),
     }
+}
+
+/// A quiz in `folder`, with red's credential and the folder of the sessions that play red.
+pub fn quiz(folder: &tempfile::TempDir) -> (Table, String, PathBuf) {
+    let table = Table::open(folder.path());
+    let credential = table.hands_over("red");
+    (table, credential, folder.path().join("red-1"))
 }
 
 struct Words;

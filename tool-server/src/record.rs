@@ -4,6 +4,7 @@
 use crate::Unserved;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -19,7 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// of its own to keep them apart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
-    /// The sessions' folder, spelled one way however the game spells it.
+    /// The sessions' folder, without a slash at its end or a `.` inside it, so that the
+    /// files lie beside it.
     folder: PathBuf,
 }
 
@@ -36,6 +38,43 @@ pub struct Started {
     pub folder: String,
 }
 
+/// Why the record of how a session was started doesn't tell it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum StartUnknown {
+    /// The file at `path` could not be read.
+    Unreadable { path: PathBuf, error: io::Error },
+    /// The file at `path` holds something else.
+    Malformed {
+        path: PathBuf,
+        error: serde_json::Error,
+    },
+}
+
+impl fmt::Display for StartUnknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable { path, error } => {
+                write!(f, "cannot read {}: {error}", path.display())
+            }
+            Self::Malformed { path, error } => {
+                let path = path.display();
+                write!(f, "{path} does not say how a session was started: {error}")
+            }
+        }
+    }
+}
+
+/// Each cause's text is this error's, so only the cause's own source is passed on.
+impl std::error::Error for StartUnknown {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable { error, .. } => error.source(),
+            Self::Malformed { error, .. } => error.source(),
+        }
+    }
+}
+
 /// One line of a record.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -46,13 +85,14 @@ pub struct Entry {
 
 /// What a line of a record holds.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Kept {
     /// A session's server started `at` this many seconds since the Unix epoch. What follows,
     /// up to the next such line, is that session's, unless two ran at once.
     Session { at: u64 },
     /// A message of the client's, or a string of what it sent that was none.
     Asked(Value),
-    /// A message for the client, recorded just before it was sent. A session's last one may
+    /// A message for the client, recorded just before it was sent. A session's last ones may
     /// not have reached it.
     Told(Value),
     /// A line that isn't whole, as when the disk was full.
@@ -60,9 +100,10 @@ pub enum Kept {
 }
 
 impl Kept {
-    /// Every text in it, as the session was given it and not as JSON spells it. So look for a
-    /// passage in these and not in the file, where a quotation mark or a line break is
-    /// written another way.
+    /// Every string value in the message, as the session was given it and not as JSON spells
+    /// it. So look for a passage in these and not in the file, where a quotation mark or a
+    /// line break is written another way. The names of a message's fields are not among them,
+    /// and an [unreadable](Self::Unreadable) line comes as it stands in the file.
     pub fn texts(&self) -> Vec<&str> {
         fn within<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
             match value {
@@ -141,11 +182,14 @@ impl Record {
     }
 
     /// How the last session was started, `None` when none has been.
-    pub fn started(&self) -> io::Result<Option<Started>> {
-        match std::fs::read_to_string(self.started_path()) {
-            Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+    pub fn started(&self) -> Result<Option<Started>, StartUnknown> {
+        let path = self.started_path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|error| StartUnknown::Malformed { path, error }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+            Err(error) => Err(StartUnknown::Unreadable { path, error }),
         }
     }
 
@@ -204,12 +248,12 @@ pub(crate) struct Recording {
 
 impl Recording {
     /// The client sent `message`.
-    pub(crate) fn asked(&mut self, message: &Value) -> Result<(), Unserved> {
+    pub(crate) fn received(&mut self, message: &Value) -> Result<(), Unserved> {
         self.add(&json!({ "received": message }))
     }
 
     /// The client is about to be sent `message`.
-    pub(crate) fn telling(&mut self, message: &Value) -> Result<(), Unserved> {
+    pub(crate) fn sending(&mut self, message: &Value) -> Result<(), Unserved> {
         self.add(&json!({ "sent": message }))
     }
 

@@ -57,6 +57,15 @@ fn main() -> ExitCode {
         ("a_signal_that_was_ignored_before_stays_ignored", ignored),
         ("a_closed_input_ends_the_server_in_order", closed),
         (
+            "a_closed_input_ends_a_held_call_that_the_game_did_not_mark",
+            unmarked_and_closed,
+        ),
+        (
+            "a_client_that_closes_the_input_and_no_longer_reads_leaves_the_seat",
+            unread_and_closed,
+        ),
+        ("what_was_asked_and_not_yet_served_is_recorded", unserved),
+        (
             "a_client_that_is_gone_as_it_is_answered_leaves_the_seat",
             gone,
         ),
@@ -75,7 +84,7 @@ struct Playing {
     client: Option<Client<ChildStdin, ChildStdout>>,
     record: Record,
     table: Table,
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
 }
 
 impl Playing {
@@ -105,7 +114,7 @@ impl Playing {
             client: Some(client),
             record: Record::of(&seat),
             table,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -121,6 +130,16 @@ impl Playing {
     fn waits(mut self) -> Self {
         self.client().starts_call("listen", &json!({}));
         self.table.until("red waits", |master| master.waits("red"));
+        self
+    }
+
+    /// Its client asks and asks, and reads no answer, until the pipe is full of them.
+    fn unread(mut self) -> Self {
+        let refused = format!(r#"{{"id":"{}","method":"none"}}"#, "x".repeat(1000));
+        for _ in 0..100 {
+            self.client().sends(&refused);
+        }
+        std::thread::sleep(support::A_WHILE);
         self
     }
 
@@ -185,12 +204,7 @@ fn unmarked() {
 
 /// The server's answers fill the pipe that its client no longer reads.
 fn unread() {
-    let mut playing = Playing::waiting();
-    let refused = format!(r#"{{"id":"{}","method":"none"}}"#, "x".repeat(1000));
-    for _ in 0..100 {
-        playing.client().sends(&refused);
-    }
-    std::thread::sleep(support::A_WHILE);
+    let mut playing = Playing::waiting().unread();
 
     playing.signal(libc::SIGTERM);
 
@@ -233,6 +247,59 @@ fn closed() {
     playing.left_while_waiting();
 }
 
+fn unmarked_and_closed() {
+    let mut playing = Playing::started("unmarked", "exec \"$@\"").waits();
+
+    playing.client = None;
+
+    assert!(playing.ended().0.success());
+    playing.left_while_waiting();
+}
+
+fn unread_and_closed() {
+    let mut playing = Playing::waiting().unread();
+    let Client { writes, .. } = playing.client.as_mut().unwrap();
+    // Closes the input, and leaves the output open and unread.
+    let input = std::mem::replace(writes, elsewhere());
+
+    drop(input);
+
+    playing.table.until_logged("red left while waiting");
+    playing.client = None;
+    playing.ended();
+    playing.left_while_waiting();
+}
+
+/// The input of a program that has ended.
+fn elsewhere() -> ChildStdin {
+    let mut ended = Command::new("true").stdin(Stdio::piped()).spawn().unwrap();
+    let input = ended.stdin.take().unwrap();
+    ended.wait().unwrap();
+    input
+}
+
+fn unserved() {
+    let mut playing = Playing::new();
+    playing.client().calls("look", &json!({}));
+    playing.table.master().away = true;
+    playing.client().starts_call("look", &json!({}));
+    playing
+        .client()
+        .starts_call("guess", &json!({"word": "dog"}));
+    std::thread::sleep(support::A_WHILE);
+
+    playing.signal(libc::SIGTERM);
+    std::thread::sleep(support::A_WHILE);
+    playing.table.master().away = false;
+
+    assert_eq!(playing.ended().0.signal(), Some(libc::SIGTERM));
+    let entries = playing.record.read().unwrap();
+    let Kept::Asked(last) = &entries.last().unwrap().kept else {
+        panic!("{entries:?}");
+    };
+    assert_eq!(last["params"]["name"], "guess");
+}
+
 /// The client's process is gone, and something that it started still holds the server's
 /// input open.
 fn gone() {
@@ -266,7 +333,7 @@ fn unrecorded() {
     let (status, said) = playing.ended();
 
     assert_eq!(status.code(), Some(3));
-    let path = playing.record.path();
+    let path = playing.folder.path().join("red-1.jsonl");
     let cause = format!("cannot record to {}: ", path.display());
     assert!(said.starts_with(&cause), "{said}");
     let recorded: Vec<serde_json::Value> = playing

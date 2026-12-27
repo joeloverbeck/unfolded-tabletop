@@ -5,11 +5,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
-use unfolded_tool_server::{Kept, Record, Started};
+use unfolded_tool_server::{Kept, Record, StartUnknown, Started};
 
-/// Lines in the form that Campaign Unfolded's server kept at `1842ca1`, before it used
-/// this one, with one torn as it was written.
-const KEPT_BEFORE: &str = r#"{"session":1766779200}
+/// Lines in the form that Campaign Unfolded's own server keeps at `1842ca1`, with one torn
+/// as it was written.
+const KEPT_THERE: &str = r#"{"session":1766779200}
 {"received":{"id":1,"jsonrpc":"2.0","method":"tools/list"}}
 {"sent":{"id":1,"jsonrpc":"2.0","result":{"tools":[{"description":"Say \"yes\".","inputSchema":{"type":"object"},"name":"speak"}]}}}
 {"received":"hello?"}
@@ -19,10 +19,10 @@ const KEPT_BEFORE: &str = r#"{"session":1766779200}
 "#;
 
 #[test]
-fn a_record_is_read_back_line_by_line_with_every_text_in_it() {
+fn a_record_is_read_back_line_by_line_with_what_its_messages_say() {
     let folder = tempfile::tempdir().unwrap();
     let record = Record::of(&folder.path().join("ilse-1"));
-    std::fs::write(folder.path().join("ilse-1.jsonl"), KEPT_BEFORE).unwrap();
+    std::fs::write(folder.path().join("ilse-1.jsonl"), KEPT_THERE).unwrap();
 
     let entries = record.read().unwrap();
 
@@ -118,6 +118,10 @@ fn how_a_session_was_started_is_recorded_without_the_values_it_inherited() {
         })
     );
     std::fs::write(&path, "{").unwrap();
-    assert!(record.started().is_err());
+    let unknown = record.started().unwrap_err();
+    assert!(
+        matches!(&unknown, StartUnknown::Malformed { path: named, .. } if *named == path),
+        "{unknown}"
+    );
     assert!(!Path::new("/seats/ilse-1").exists());
 }

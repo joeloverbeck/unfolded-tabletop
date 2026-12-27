@@ -4,8 +4,8 @@
 //!
 //! A game supplies the tools and what they say ([`Offer`]), and how each call is asked of
 //! its table and what the table's answer tells the session ([`Protocol`]). A [`Server`]
-//! does the rest: it takes the seat when the session first calls a tool, asks the table on
-//! its socket, holds a call that the table holds, and leaves the seat when the client ends.
+//! does the rest: it takes the seat with the session's first call, asks the table on its
+//! socket, holds a call that the table holds, and leaves the seat when the client ends.
 //!
 //! ```no_run
 //! use serde_json::{Value, json};
@@ -67,7 +67,7 @@
 //!     Tool { name: name.to_owned(), description: description.to_owned(), arguments, held }
 //! }
 //!
-//! /// The program that a chess seat's client starts: its seat's launch names all four.
+//! /// The program that a chess seat's client starts, with what its seat's launch names.
 //! fn chess_seat(socket: &Path, credential: String, folder: &Path) -> Result<(), String> {
 //!     let given = std::env::var("CHESS_ADMISSION").ok();
 //!     if !admitted(Client::Codex, folder, given.as_deref()) {
@@ -102,14 +102,13 @@
 //!   for a seat's name: leave them out of the tools.
 //! - **A session that the table doesn't know** joins again and asks once more, as after the
 //!   table restarted ([`Answer::Unseated`]). One that has been replaced is refused by the
-//!   table, in the game's words, on this server or on one started again: the table keeps
-//!   its seats in `unfolded_agent_players::seats`, and the credential of an earlier
-//!   hand-over opens nothing.
+//!   table, in the game's words, on this server or on one started again.
 //! - **One at a time, or held.** Calls go to the table one after another, in the client's
-//!   order. While one is out, nothing else that the client sends is read, so the table
-//!   answers it on its next frame. A tool whose call the table may keep open is marked
-//!   [`Tool::held`]: its call goes on by itself while the session's other calls go on, for
-//!   as long as the table holds it. That costs no model call.
+//!   order. While one is out, whatever else the client sends waits, a cancellation of that
+//!   call included, so the table has to answer it on its next frame. A tool whose call the
+//!   table may keep open is marked [`Tool::held`]: its call goes on by itself while the
+//!   session's other calls go on, for as long as the table holds it. That costs no model
+//!   call.
 //! - **A held call that the client cancels** is over at once, and is answered nothing. The
 //!   table's `unfolded_agent_transport::Reply::hung_up` says so within about half a second.
 //!
@@ -117,38 +116,45 @@
 //!
 //! The session leaves its seat ([`Protocol::leave`]) and lets go of its held calls, in that
 //! order, so the table hears that the client ended before it hears that a call stopped
-//! waiting. That holds when the client closes the server's input, when it is killed, which
-//! closes it too, and when it ends the server with `SIGTERM`, `SIGHUP` or `SIGINT`. Only a
-//! server that is itself killed outright leaves nothing: its table finds its held calls hung
-//! up, and its seat still held. A client may do that to a server that takes too long, so
-//! answer a join and a leave on the next frame: the server waits for a join that is out, to
-//! leave the seat it takes.
+//! waiting. That holds when the client ends the server with `SIGTERM`, `SIGHUP` or `SIGINT`,
+//! and when it closes the server's input, as it does by being killed. What it asked before it
+//! closed the input is still answered, for about a second.
+//!
+//! - **A client that is gone while something else holds the input open** is noticed when the
+//!   next answer can't be written.
+//! - **A server that is itself killed outright** leaves nothing: its table finds its held
+//!   calls hung up, and its seat still held. A client may do that to a server that takes too
+//!   long, so answer a join and a leave on the next frame: the server waits for a join that
+//!   is out, to leave the seat it takes.
 //!
 //! # The record
 //!
 //! A [`Record`] lies beside the folder that the seat's sessions run in, not in it, and only
-//! the owner can read it. It holds everything a session asked and was told, and how the last
-//! one was started ([`Record::starting`], which the launching program calls). A text is
-//! recorded before it goes out. When it can't be recorded it doesn't go out, and the server
-//! ends. So a session is told nothing that its record lacks. The game reads it back
-//! ([`Record::read`]) and looks in it for what the seat may not know: what that is, only the
-//! game can say.
+//! the owner can read it. It holds how the last session was started ([`Record::starting`],
+//! which the launching program calls), everything that a session asked, from the moment the
+//! server reads it, and everything that it was told. A text is recorded before it goes out.
+//! When it can't be recorded it doesn't go out, and the server ends. So a session is told
+//! nothing that its record lacks. The game reads it back ([`Record::read`]) and looks in it
+//! for what the seat may not know: what that is, only the game can say.
 //!
 //! # What stays in the game
 //!
 //! - **The tools, their descriptions and every word** that a call is answered. The server's
-//!   own words are JSON-RPC's errors, for a line that is no request, a method that it
-//!   doesn't have and a tool that the seat doesn't have.
+//!   own words are JSON-RPC's errors: for a line that is no request, a request whose id a
+//!   call that is out still uses, a method that it doesn't have and a tool that the seat
+//!   doesn't have.
 //! - **The table**: who may join, what a seat is shown, when a held call is answered, and
-//!   its words for a session that was replaced.
+//!   its words for a session that was replaced. `unfolded_agent_players::seats` keeps who
+//!   holds each seat. That the credential of an earlier hand-over opens nothing is the
+//!   table's to see to.
 //! - **Whether to serve at all**: ask `unfolded_client_launch::admitted` first.
 //! - **A tool that reads the record**: offer none.
 //!
 //! # What no test here holds
 //!
 //! - **The real clients**: what they ask of a server, what they show their model of it, and
-//!   how they end one. Campaign Unfolded's check of its pinned clients runs them against
-//!   this server with a stand-in model.
+//!   how they end one. Run your own check of each client against your server, at the version
+//!   that you admit.
 //! - **A later revision of MCP.** The server speaks 2025-11-25, 2025-06-18 and 2025-03-26. A
 //!   client that also speaks a later one, which has no `initialize`, falls back to these. It
 //!   refuses a batch of requests in one line, which only 2025-03-26 has.
@@ -158,7 +164,7 @@ mod record;
 mod serving;
 mod signals;
 
-pub use record::{Entry, Kept, Record, Started};
+pub use record::{Entry, Kept, Record, StartUnknown, Started};
 
 use serde_json::Value;
 use signals::Signals;
@@ -192,6 +198,9 @@ pub struct Tool {
 
 /// How one seat's tools speak to the game's table, in the game's own protocol and words:
 /// one request line and one answer line at a time, each without its line ending.
+///
+/// Several threads call it at once. None of its methods may panic: the session would not
+/// leave its seat, and a signal might no longer end the server.
 pub trait Protocol: Send + Sync + 'static {
     /// A call that can be asked of the table.
     type Call: Send + 'static;
@@ -277,8 +286,10 @@ impl<P: Protocol> Server<P> {
     }
 }
 
-/// Why a server stopped before its client ended. The session has left its seat.
+/// Why a server stopped other than by its client's closing the input or a signal. The session
+/// has left its seat.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Unserved {
     /// The signals with which a client ends its server could not be held back. Nothing was
     /// served.
