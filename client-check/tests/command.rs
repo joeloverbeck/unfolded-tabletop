@@ -1,9 +1,12 @@
-//! Seam: [`Check::command`] and [`Part::named`], with no installed client.
+//! Seam: [`Check::command`] and [`Outcome`], in an isolated `harness = false` test
+//! executable so child-process exit codes and stdout/stderr are verified with no installed
+//! client and no test-harness threads beside them.
 
 use serde_json::json;
 use std::path::Path;
-use unfolded_client_check::{Call, Check, Outcome, Part, Stop};
-use unfolded_client_launch::{Client, Game, Pin};
+use std::process::{Command, ExitCode, Output, Termination};
+use unfolded_client_check::{Call, Check, Outcome};
+use unfolded_client_launch::{Game, Pin};
 
 const STAND_IN: Game = Game {
     claude_code: Pin {
@@ -37,105 +40,121 @@ fn uncalled_check() -> Check<'static> {
             tool: "wait",
             arguments: json!({}),
         },
-        table: unreachable_opener(),
+        table: &|_, _, _| panic!("table opener must not run when the command skips or refuses"),
         kept: Path::new("/nonexistent/client-check"),
     }
 }
 
-fn unreachable_opener() -> &'static unfolded_client_check::Opener<'static> {
-    &|_, _, _| panic!("table opener must not run when the command skips or refuses")
+fn outcome_named(name: &str) -> Outcome {
+    match name {
+        "skipped" => Outcome::Skipped,
+        "passed" => Outcome::Passed,
+        "failed" => Outcome::Failed,
+        other => panic!("unexpected outcome name: {other}"),
+    }
 }
 
-#[test]
-fn part_named_matches_every_known_part_and_refuses_unknowns() {
-    let expected = [
-        ("seats", Part::Seats),
-        ("sitting", Part::Sitting),
-        ("limit", Part::Stopped(Stop::Limit)),
-        ("sign-in", Part::Stopped(Stop::SignIn)),
-        ("cloud-tasks", Part::CloudTasks),
-        ("left-alone", Part::LeftAlone),
-    ];
-    for (name, part) in expected {
-        assert_eq!(Part::named(name), Some(part));
-        assert_eq!(part.name(), name);
+fn run_child(args: &[&str]) -> Output {
+    let exe = std::env::current_exe().expect("current test executable");
+    Command::new(exe)
+        .args(args)
+        .output()
+        .expect("spawn child test executable")
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["__check", rest @ ..] => {
+            return uncalled_check()
+                .command(rest, |_| {
+                    panic!("record must not run when the command skips or refuses")
+                })
+                .into();
+        }
+        ["__exit_code", name] => return ExitCode::from(outcome_named(name)),
+        ["__terminate", name] => return Termination::report(outcome_named(name)),
+        _ => {}
     }
-    for unknown in [
-        "",
-        "check",
-        "claude",
-        "codex",
-        "Seat",
-        "left_alone",
-        "--record",
+
+    for (name, test) in [
+        (
+            "command_skips_with_exit_zero_and_usage_on_stdout",
+            command_skips_with_exit_zero_and_usage_on_stdout as fn(),
+        ),
+        (
+            "command_refuses_with_nonzero_exit_and_error_on_stderr",
+            command_refuses_with_nonzero_exit_and_error_on_stderr,
+        ),
+        (
+            "outcome_converts_to_expected_process_exit_status",
+            outcome_converts_to_expected_process_exit_status,
+        ),
     ] {
-        assert_eq!(Part::named(unknown), None, "{unknown}");
+        test();
+        println!("test {name} ... ok");
+    }
+    ExitCode::SUCCESS
+}
+
+fn command_skips_with_exit_zero_and_usage_on_stdout() {
+    for words in [
+        &[][..],
+        &["some_test_name"][..],
+        &["claude"][..],
+        &["check"][..],
+        &["--nocapture"][..],
+    ] {
+        let mut child_args = vec!["__check"];
+        child_args.extend_from_slice(words);
+        let output = run_child(&child_args);
+        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+        let stderr = String::from_utf8(output.stderr).expect("utf-8 stderr");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "words {words:?}: stderr={stderr:?}"
+        );
+        assert!(stdout.contains("skipped"), "words {words:?}: {stdout:?}");
+        assert!(
+            stdout.contains("check claude codex"),
+            "words {words:?}: {stdout:?}"
+        );
+        assert!(stderr.is_empty(), "words {words:?}: {stderr:?}");
     }
 }
 
-#[test]
-fn command_skips_without_check_and_for_bare_check_or_cargo_options() {
-    let cases: &[&[&str]] = &[
-        &[],
-        &["some_test_name"],
-        &["claude"],
-        &["codex"],
-        &["claude", "codex"],
-        &["claude", "sitting"],
-        &["check"],
-        &["-q"],
-        &["--quiet"],
-        &["--nocapture"],
-        &["--list"],
-        &["--ignored"],
-        &["--format", "terse"],
-        &["--exact", "check"],
-        &["some_filter", "check", "claude"],
-    ];
-    let check = uncalled_check();
-    for words in cases {
-        let mut recorded: Vec<Client> = Vec::new();
-        let outcome = check.command(*words, |client| {
-            recorded.push(client);
-            Ok("recorded".to_owned())
-        });
-        assert_eq!(outcome, Outcome::Skipped, "words: {words:?}");
-        assert!(recorded.is_empty(), "words: {words:?}");
+fn command_refuses_with_nonzero_exit_and_error_on_stderr() {
+    for (words, expected) in [
+        (&["check", "claud"][..], "claud"),
+        (&["check", "claude", "cloud-tasks"][..], "cloud-tasks"),
+        (&["check", "claude", "sitting", "--record"][..], "--record"),
+    ] {
+        let mut child_args = vec!["__check"];
+        child_args.extend_from_slice(words);
+        let output = run_child(&child_args);
+        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+        let stderr = String::from_utf8(output.stderr).expect("utf-8 stderr");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "words {words:?}: stdout={stdout:?} stderr={stderr:?}"
+        );
+        assert!(stdout.is_empty(), "words {words:?}: {stdout:?}");
+        assert!(stderr.contains(expected), "words {words:?}: {stderr:?}");
     }
 }
 
-#[test]
-fn command_refuses_bad_words_and_record_with_named_parts_before_running() {
-    let cases: &[&[&str]] = &[
-        &["check", "claud"],
-        &["check", "sitting"],
-        &["check", "--record"],
-        &["check", "--nocapture"],
-        &["check", "claude", "bogus"],
-        &["check", "codex", "bogus"],
-        &["check", "claude", "--recrod"],
-        &["check", "claude", "--nocapture"],
-        &["check", "claude", "cloud-tasks"],
-        &["check", "claude", "left-alone"],
-        &["check", "claude", "seats", "cloud-tasks"],
-        &["check", "claude", "claude"],
-        &["check", "codex", "sitting", "sitting"],
-        &["check", "claude", "sitting", "--record"],
-        &["check", "--record", "claude", "sitting"],
-        &["check", "claude", "codex", "sitting", "--record"],
-        &["check", "claude", "sitting", "codex", "--record"],
-        &[
-            "check", "claude", "seats", "sitting", "limit", "sign-in", "--record",
-        ],
-    ];
-    let check = uncalled_check();
-    for words in cases {
-        let mut recorded: Vec<Client> = Vec::new();
-        let outcome = check.command(*words, |client| {
-            recorded.push(client);
-            Ok("recorded".to_owned())
-        });
-        assert_eq!(outcome, Outcome::Failed, "words: {words:?}");
-        assert!(recorded.is_empty(), "words: {words:?}");
+fn outcome_converts_to_expected_process_exit_status() {
+    for mode in ["__exit_code", "__terminate"] {
+        for (name, expected_code) in [("skipped", 0), ("passed", 0), ("failed", 1)] {
+            let output = run_child(&[mode, name]);
+            assert_eq!(
+                output.status.code(),
+                Some(expected_code),
+                "mode={mode} outcome={name}"
+            );
+        }
     }
 }

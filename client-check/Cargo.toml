@@ -22,3 +22,8 @@ unfolded-agent-transport = { path = "../agent-transport" }
 [[test]]
 name = "clients"
 harness = false
+
+# Spawns child copies of itself to verify real OS exit statuses and stdio output.
+[[test]]
+name = "command"
+harness = false

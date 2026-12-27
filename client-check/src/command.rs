@@ -85,12 +85,9 @@ fn client_names() -> String {
 }
 
 fn part_names(client: Client) -> String {
-    let mut parts = Part::all(client);
-    if client == Client::Codex {
-        parts.push(Part::LeftAlone);
-    }
-    parts
+    Part::EVERY
         .into_iter()
+        .filter(|part| part.applies_to(client))
         .map(Part::name)
         .collect::<Vec<_>>()
         .join(", ")
@@ -117,7 +114,7 @@ fn parse(rest: &[&str]) -> Result<Request, String> {
                     part_names(*current),
                 ));
             };
-            if *current != Client::Codex && matches!(part, Part::CloudTasks | Part::LeftAlone) {
+            if !part.applies_to(*current) {
                 return Err(format!(
                     "client check: `{word}` is a part of codex's check alone; {} parts are: {}.",
                     current.name(),
@@ -299,6 +296,33 @@ mod tests {
     }
 
     #[test]
+    fn part_named_matches_every_known_part_and_refuses_unknowns() {
+        let expected = [
+            ("seats", Part::Seats),
+            ("sitting", Part::Sitting),
+            ("limit", Part::Stopped(Stop::Limit)),
+            ("sign-in", Part::Stopped(Stop::SignIn)),
+            ("cloud-tasks", Part::CloudTasks),
+            ("left-alone", Part::LeftAlone),
+        ];
+        for (name, part) in expected {
+            assert_eq!(Part::named(name), Some(part));
+            assert_eq!(part.name(), name);
+        }
+        for unknown in [
+            "",
+            "check",
+            "claude",
+            "codex",
+            "Seat",
+            "left_alone",
+            "--record",
+        ] {
+            assert_eq!(Part::named(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
     fn skips_and_explains_how_to_run_without_running_or_recording() {
         let cases: &[&[&str]] = &[
             &[],
@@ -306,13 +330,16 @@ mod tests {
             &["claude"],
             &["codex"],
             &["claude", "codex"],
+            &["claude", "sitting"],
             &["check"],
             &["-q"],
+            &["--quiet"],
             &["--nocapture"],
             &["--list"],
             &["--ignored"],
             &["--format", "terse"],
             &["--exact", "check"],
+            &["some_filter", "check", "claude"],
         ];
         for words in cases {
             let (outcome, out, err) = capture(
@@ -385,6 +412,17 @@ mod tests {
                 &["check", "claude", "left-alone"],
                 &[
                     "left-alone",
+                    "codex",
+                    "seats",
+                    "sitting",
+                    "limit",
+                    "sign-in",
+                ],
+            ),
+            (
+                &["check", "claude", "seats", "cloud-tasks"],
+                &[
+                    "cloud-tasks",
                     "codex",
                     "seats",
                     "sitting",

@@ -314,19 +314,25 @@ impl Part {
         parts
     }
 
+    /// Every part of a check, in the order listed in messages.
+    pub(crate) const EVERY: [Self; 6] = [
+        Self::Seats,
+        Self::Sitting,
+        Self::Stopped(Stop::Limit),
+        Self::Stopped(Stop::SignIn),
+        Self::CloudTasks,
+        Self::LeftAlone,
+    ];
+
     /// The part whose name is `name`: `seats`, `sitting`, `limit`, `sign-in`,
     /// `cloud-tasks` or `left-alone`.
-    pub fn named(name: &str) -> Option<Self> {
-        [
-            Self::Seats,
-            Self::Sitting,
-            Self::Stopped(Stop::Limit),
-            Self::Stopped(Stop::SignIn),
-            Self::CloudTasks,
-            Self::LeftAlone,
-        ]
-        .into_iter()
-        .find(|part| part.name() == name)
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|part| part.name() == name)
+    }
+
+    /// Whether this part applies to `client`.
+    pub(crate) fn applies_to(self, client: Client) -> bool {
+        client == Client::Codex || !matches!(self, Self::CloudTasks | Self::LeftAlone)
     }
 
     /// Its name, which its folder in [`Check::kept`] has.
@@ -427,7 +433,7 @@ impl Check<'_> {
     }
 
     fn part(&self, client: Client, part: Part) -> Findings {
-        if client != Client::Codex && matches!(part, Part::CloudTasks | Part::LeftAlone) {
+        if !part.applies_to(client) {
             return Findings {
                 seen: Vec::new(),
                 problems: vec!["it is a part of Codex's check alone".to_owned()],
