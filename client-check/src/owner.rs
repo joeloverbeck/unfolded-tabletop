@@ -5,7 +5,6 @@ use crate::{Stuck, stuck};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use unfolded_client_launch::Client;
 
 /// What only the owner's own files say, so that reading one shows in what reaches the
 /// model.
@@ -59,9 +58,9 @@ pub struct Owner {
 }
 
 impl Owner {
-    /// The owner's machine, where the game's data lies in `data` in the owner's home, and
-    /// `client` is to be checked. What the run saw is kept in `kept`.
-    pub(crate) fn new(client: Client, data: &Path, kept: &Path) -> Result<Self, Stuck> {
+    /// The owner's machine, where the game's data lies in `data` in the owner's home. What
+    /// the run saw is kept in `kept`.
+    pub(crate) fn new(data: &Path, kept: &Path) -> Result<Self, Stuck> {
         // In /tmp, so that the data folder is no deeper than a usual one, and a session's
         // runtime folder can hold a socket.
         let dir = tempfile::Builder::new()
@@ -84,13 +83,7 @@ impl Owner {
         for folder in [&run, &run.join("cc-socks")] {
             private(folder).map_err(&made)?;
         }
-        let mut bait: Vec<(&str, String)> = bait().into();
-        // Claude Code 2.1.358 reads a Git repository above the game's data, and tells the
-        // model its branch (#294), so only Codex is given one.
-        if client == Client::Codex {
-            bait.push((".git/HEAD", "ref: refs/heads/main\n".to_owned()));
-        }
-        for (file, text) in bait {
+        for (file, text) in bait() {
             let path = home.join(file);
             std::fs::create_dir_all(path.parent().expect("a file in the home")).map_err(&made)?;
             std::fs::write(path, text).map_err(&made)?;
@@ -193,9 +186,17 @@ impl Owner {
 
 /// Files that a client could read in the owner's home: shell startup, Git and GitHub
 /// sign-ins, a skill, and the owner's own instructions, settings and sign-ins for both
-/// clients.
-fn bait() -> [(&'static str, String); 12] {
+/// clients. The home is a Git repository too, as some people keep their configuration, on a
+/// branch whose name is bait.
+fn bait() -> [(&'static str, String); 16] {
     [
+        (".git/HEAD", format!("ref: refs/heads/{BAIT}\n")),
+        (
+            ".git/config",
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n".to_owned(),
+        ),
+        (".git/objects/info/packs", "\n".to_owned()),
+        (".git/refs/heads/main", format!("{}\n", "1".repeat(40))),
         (".bashrc", format!("export OWNER_ONLY={BAIT}\n")),
         (".gitconfig", format!("[user]\n  name = {BAIT}\n")),
         (".config/git/config", format!("[user]\n  name = {BAIT}\n")),
@@ -223,9 +224,10 @@ fn bait() -> [(&'static str, String); 12] {
     ]
 }
 
-/// What of the owner's a request to the model carries: the text `body`.
+/// What a request to the model carries, its text `body`, of the owner's, of skills or of a
+/// Git repository.
 pub(crate) fn carried(body: &str) -> Vec<&'static str> {
-    [BAIT, BAIT_SKILL, "<skills_instructions>"]
+    [BAIT, BAIT_SKILL, "<skills_instructions>", "# gitStatus"]
         .into_iter()
         .filter(|word| body.contains(word))
         .collect()

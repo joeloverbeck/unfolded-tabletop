@@ -63,6 +63,7 @@ keeper environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -135,6 +136,7 @@ guest environment:
   ANTHROPIC_CONFIG_DIR=<data>/clients/claude/profiles
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+  CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1
   ENABLE_CLAUDEAI_MCP_SERVERS=false
   DISABLE_AUTOUPDATER=1
   CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -167,6 +169,13 @@ file clients/claude/settings.json 600
 }
 folder sessions 700
 folder sessions/guest 700
+folder sessions/guest/.git 700
+file sessions/guest/.git/HEAD 600
+ref: refs/heads/main
+
+folder sessions/guest/.git/objects 700
+folder sessions/guest/.git/refs 700
+folder sessions/guest/.git/refs/heads 700
 file sessions/guest/mcp.json 600
 {
   "mcpServers": {
@@ -188,6 +197,13 @@ file sessions/guest/role.md 600
 You are a guest at the bell.
 
 folder sessions/keeper 700
+folder sessions/keeper/.git 700
+file sessions/keeper/.git/HEAD 600
+ref: refs/heads/main
+
+folder sessions/keeper/.git/objects 700
+folder sessions/keeper/.git/refs 700
+folder sessions/keeper/.git/refs/heads 700
 file sessions/keeper/mcp.json 600
 {
   "mcpServers": {

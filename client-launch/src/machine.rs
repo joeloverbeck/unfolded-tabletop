@@ -179,7 +179,8 @@ impl Machine {
     /// which is its working folder too: Claude Code looks for project settings, skills
     /// and ignore files in each folder above its working folder up to `HOME`, so a `HOME`
     /// elsewhere would let it look into the owner's home above the game's data. Git
-    /// looks no higher than `own`.
+    /// looks no higher than `own`. Claude Code would, and is given a repository of its own
+    /// in a seat's folder.
     ///
     /// `runtime` is the process's runtime folder, where its session bus address points at
     /// a socket nothing listens on.
@@ -223,6 +224,8 @@ impl Machine {
                 // session's transcript, which `--continue` needs. So the seats share one
                 // prompt history, which holds only the lines typed into them.
                 ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".into()),
+                // The model is told of no Git repository, the seat's own included.
+                ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1".into()),
                 ("ENABLE_CLAUDEAI_MCP_SERVERS", "false".into()),
                 ("DISABLE_AUTOUPDATER", "1".into()),
                 // A wait stays in the turn that called it, however long it takes.

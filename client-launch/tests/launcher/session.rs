@@ -103,6 +103,7 @@ fn a_session_inherits_the_allowlist_of_the_owners_environment_and_nothing_else()
                 "CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1",
                 "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
                 "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
+                "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1",
                 "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1",
                 "CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1",
                 "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false",
