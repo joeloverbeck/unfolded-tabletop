@@ -32,6 +32,17 @@ const MCP_CONFIG_FILE: &str = "mcp.json";
 /// [`MCP_CONFIG_FILE`].
 const INSTRUCTIONS_FILE: &str = "role.md";
 
+/// The folders of a Claude Code seat's own Git repository, in the seat's folder: an empty
+/// one, with [`REPOSITORY_HEAD`]. The client looks for a repository from its working folder
+/// up, whatever `GIT_CEILING_DIRECTORIES` says, and would read one above the game's data,
+/// such as an owner's home that is one. Measured with `strace` on 2026-12-27: with this
+/// repository, Claude Code 2.1.358 opened nothing of one above; with an empty `.git` folder
+/// it still opened that one's `HEAD`.
+const REPOSITORY_FOLDERS: [&str; 4] = [".git", ".git/objects", ".git/refs", ".git/refs/heads"];
+
+/// What `.git/HEAD` of that repository holds: its branch, which has no commit.
+const REPOSITORY_HEAD: &str = "ref: refs/heads/main\n";
+
 /// The clients' Codex home's own configuration, after its first line, which says who wrote
 /// it: subscription sign-in only, the OpenAI provider, no shell, web, apps, plugins,
 /// subagents, skills, recaps or ancestor project discovery, and a read-only sandbox that
@@ -362,9 +373,9 @@ pub(crate) fn absolute(what: Supplied, path: &Path) -> Result<&str, Refusal> {
     }
 }
 
-/// Claude Code's profile for a seat: its one tool server, its instructions, and the
-/// arguments that start it with nothing else on the pinned model and effort, before its
-/// first prompt.
+/// Claude Code's profile for a seat: its one tool server, its instructions, a Git
+/// repository of its own ([`REPOSITORY_FOLDERS`]), and the arguments that start it with
+/// nothing else on the pinned model and effort, before its first prompt.
 fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>, Refusal> {
     let Usable {
         game,
@@ -375,6 +386,10 @@ fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>,
     private::folder(&home.join("profiles"))?;
     settings(&home.join("settings.json"))?;
     first_run_answered(home, folder)?;
+    for made in REPOSITORY_FOLDERS {
+        private::folder(&seat.folder.join(made))?;
+    }
+    private::write(&seat.folder.join(".git/HEAD"), REPOSITORY_HEAD)?;
     let server = json!({
         "type": "stdio",
         "command": command,

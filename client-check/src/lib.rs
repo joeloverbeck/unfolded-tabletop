@@ -92,9 +92,10 @@
 //!   nothing else but what it is known to ask: a quota request of Claude Code's, and a title
 //!   of Codex's.
 //! - The stand-in owner's machine holds sign-ins, instructions, skills, API keys, displays, a
-//!   session bus and another session's socket. None reaches the model, the session inherits
-//!   none, and `strace` shows that the client opened none and connected to nothing but this
-//!   computer.
+//!   session bus and another session's socket, and the owner's home is a Git repository. None
+//!   reaches the model, the session inherits none, and `strace` shows that the client opened
+//!   none and connected to nothing but this computer. Claude Code's
+//!   model is given no `# gitStatus` block, of any repository.
 //! - The client ends as its owner closes it, and the game's launching program takes the
 //!   session's runtime folder away.
 //!
@@ -125,8 +126,6 @@
 //!   that the clients read. What the provider itself adds to a session, such as a tool, shows
 //!   only in a live run.
 //! - **What a client does later**, such as Claude Code's own retry once a limit resets.
-//! - **A Git repository above the game's data.** Claude Code 2.1.358 reads one, and tells its
-//!   model the branch, so only Codex is given one here (#294).
 //! - **Codex without its background server.** The check reaches its fake model with an
 //!   option that keeps a client off that server by itself.
 //!

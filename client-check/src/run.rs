@@ -101,7 +101,7 @@ impl<'a> Run<'a> {
         }
         std::fs::create_dir_all(&kept).map_err(&made)?;
         let kept = kept.canonicalize().map_err(&made)?;
-        let owner = Owner::new(client, Path::new(check.data), &kept)?;
+        let owner = Owner::new(Path::new(check.data), &kept)?;
         let env = owner.env();
         let launcher = Launcher {
             game: *check.game,

@@ -80,7 +80,8 @@
 //! # What a session is given
 //!
 //! - **A folder of its own**, which it runs in and has for its `HOME`, and **a runtime
-//!   folder of its own** in `/tmp`, which goes with the seat's last session.
+//!   folder of its own** in `/tmp`, which goes with the seat's last session. A Claude Code
+//!   seat's folder is an empty Git repository, so that the client reads none above it.
 //! - **An allowlist of the owner's environment**: name, path, shell, language and terminal.
 //!   No key, token, gateway, proxy, display, session bus or agent socket.
 //! - **A home of the game's**, under [`Machine::data`], where the owner signs in once for each
