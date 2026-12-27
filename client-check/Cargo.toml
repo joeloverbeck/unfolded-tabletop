@@ -1,0 +1,24 @@
+[package]
+name = "unfolded-client-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+publish = false
+
+# The fake model speaks JSON. The stand-in owner's machine is a temporary folder.
+[dependencies]
+serde_json = "1"
+tempfile = "3"
+unfolded-agent-players = { path = "../agent-players" }
+unfolded-client-launch = { path = "../client-launch" }
+unfolded-client-terminals = { path = "../client-terminals" }
+unfolded-tool-server = { path = "../tool-server" }
+
+[dev-dependencies]
+unfolded-agent-transport = { path = "../agent-transport" }
+
+# This test executable is also the launching program and the tool server of its game.
+[[test]]
+name = "clients"
+harness = false
