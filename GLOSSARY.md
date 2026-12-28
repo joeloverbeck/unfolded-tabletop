@@ -21,28 +21,32 @@ The one immutable Git `rev` at which a consumer depends on every package it take
 _Avoid_: version, release
 
 **Agent seat**:
-An agent sitting at a game's real table with no window, through one JSON request and one JSON response per line. Its table still has a logical primary window with nothing behind it (`capture::install`), so code that reads the primary window runs at the seat too.
-_Avoid_: bot, harness, driver
+A way for an agent to operate a game's real table without opening a window. The agent can inspect the scene and use the same controls as a human.
+_Avoid_: agent player, bot, harness, driver
 
 **Agent player**:
-An external agent that plays at a table someone else is running, by sending requests of the game's own protocol to a socket the running game opens. A game may have its own word for one, as Arkham has agent partner.
-_Avoid_: agent seat (the windowless table an agent sits at alone), bot
+An external agent that joins a running table to play one **player seat**. It may use separate sessions for decisions and public conversation, each limited to what its role may know and do.
+_Avoid_: agent seat, bot
 
 **Player seat**:
-A side or character of a game that one player plays, as Cuba Libre has factions and Arkham has investigators. It is the human's, handed over and unclaimed, or held by one session, the agent player that joined for it.
-_Avoid_: agent seat (the windowless table an agent sits at alone)
+A side or character that one player plays, such as a faction in Cuba Libre or an investigator in Arkham. A seat may be assigned to an **agent player** even while it waits for a session to join.
+_Avoid_: agent seat
 
 **Host**:
 The part of a game that receives its agent players' requests, drives `Seats`, and constructs its answers, views, and words. Distinct from how a game hosts its windowless agent seat (`unfolded-tabletop::seat`).
 _Avoid_: server, seat host, transport
 
 **Player's folder**:
-The folder outside a game's checkout where one tool's sessions of an agent player run. It holds the player's instructions, that tool's permission for the one client program, and the session's notes.
+The working folder outside a game's checkout where an **agent client** runs a player's session. In games with manual joins it holds instructions and permissions and can also hold the player's notes.
 _Avoid_: checkout, workspace
 
 **Agent client**:
-The official program that an agent player's session runs in, Claude Code or Codex; "client" for short where nothing else is one. Its home is the folder of its own configuration and sign-in.
+The official program that an **agent player** runs in, Claude Code or Codex. Its home holds its own configuration and sign-in.
 _Avoid_: seat client (the program that drives an agent seat), consumer
+
+**Automatic launch**:
+The game starts the chosen **agent client**, connects its session and closes the client when its part in play ends. The human chooses who plays without having to manage a separate terminal.
+_Avoid_: automatic play (which could also describe a built-in opponent)
 
 **Tool server**:
 The program that an agent client starts for its session, through which the session plays one player seat. The game's tools are all that it offers.
