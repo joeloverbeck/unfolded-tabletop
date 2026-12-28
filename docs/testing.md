@@ -22,13 +22,13 @@ cargo test --locked --features render --test pipeline -- --ignored
 cargo test --locked --features render --test image_set -- --ignored
 ```
 
-The check of the installed agent clients runs only when you name one. Run it after a change to `client-launch`, `client-terminals`, `client-check` or `tool-server`:
+The check of the installed agent clients runs only when you start its arguments with `check` and name a client. Run it after a change to `client-launch`, `client-terminals`, `client-check` or `tool-server`:
 
 ```bash
-cargo test --locked -p unfolded-client-check --test clients -- claude codex
+cargo test --locked -p unfolded-client-check --test clients -- check claude codex
 ```
 
-It needs Claude Code and Codex at the versions that `client-check/tests/clients.rs` names, `strace`, `socat` and `openssl`. It uses no sign-in and no allowance, and takes about two minutes for both. Name a part after a client to run that alone, as `-- codex sitting`. `left-alone` runs only when it is named: it takes half an hour, and needs `script`.
+It needs Claude Code and Codex at the versions that `client-check/tests/clients.rs` names, `strace`, `socat` and `openssl`. It uses no sign-in and no allowance, and takes about two minutes for both. Name a part after a client to run that alone, as `-- check codex sitting`. `left-alone` runs only when it is named: it takes half an hour, and needs `script`.
 
 `dev-tools/tests/window_geometry.rs` needs an X server with two screens. CI runs it under Xvfb (`.github/workflows/check.yml`).
 
