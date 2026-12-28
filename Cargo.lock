@@ -4836,7 +4836,6 @@ dependencies = [
 name = "unfolded-seat-client"
 version = "0.1.0"
 dependencies = [
- "libc",
  "serde_json",
  "tempfile",
  "unfolded-seat-protocol",

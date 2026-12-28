@@ -23,7 +23,7 @@ and two private repositories, `mudsong` and Between Tides.
 | `unfolded-record-replacement` | A game's save record, on a locked, staged replacement that keeps the previous record | never |
 | `unfolded-assets` | Bounded and SHA-256-verified reads, bounded PNG crops, and publication of a prepared directory | never |
 | `unfolded-seat-protocol` | The agent seat's wire vocabulary: requests, statuses and the `refused` start line | never |
-| `unfolded-seat-client` | A client for a held agent seat and for a live interactive stdio agent seat, on Unix, and the keeping of a held table running | never |
+| `unfolded-seat-client` | A client for a held agent seat, on Unix, and the keeping of a held table running | never |
 | `unfolded-agent-players` | For a game's agent players, on Unix: the player's side of its socket, one request and one answer, the folders their sessions run in, and the table's record of who holds each seat and of what each session waits for | never |
 | `unfolded-agent-transport` | A running game's side of its socket for agent players, on Unix: requests taken by the game's loop, each answered then or later, on a socket path claimed so that only its owner reaches it | never |
 | `unfolded-client-launch` | Starting an official Claude Code or Codex client in a game's seat, on Unix, with the owner's subscription: the checks before play, homes and folders apart from the owner's own setup, the launch profile, and a fresh or continued session run to its end | never |
