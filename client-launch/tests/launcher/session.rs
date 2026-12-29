@@ -5,6 +5,7 @@
 
 use crate::support::{BELL_TOWER, LEAVES_ITS_ENVIRONMENT, TestMachine, given_environment};
 use std::ffi::OsString;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -479,6 +480,90 @@ fn a_runtime_folder_too_deep_for_a_socket_is_refused_to_claude_code_alone() {
         "{refused:?}"
     );
     start(&machine, Codex, &seat, Fresh);
+}
+
+/// A client reads its state, changes it and replaces it under a lock of its own, a folder
+/// beside the file, as Claude Code 2.1.358 was seen to do while another seat was started.
+#[test]
+fn a_start_and_a_client_that_rewrites_the_state_they_share_keep_each_others_change() {
+    let machine = TestMachine::ready();
+    let state = machine.data("clients/claude/.claude.json");
+    let theirs = machine.data("clients/claude/.claude.json.lock");
+    let ours = machine.data("clients/claude/..claude.json.lock");
+    machine.put(state.clone(), r#"{"numStartups": 1}"#);
+    let seat = machine.seat("keeper");
+    std::fs::create_dir(&theirs).unwrap();
+    let mut read: serde_json::Value = serde_json::from_str(&text(&state)).unwrap();
+
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| drop(start(&machine, ClaudeCode, &seat, Fresh)));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !ours.exists() {
+            assert!(Instant::now() < until, "The start never came to the state");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            !starting.is_finished(),
+            "The start did not wait for the client"
+        );
+        read["numStartups"] = 2.into();
+        std::fs::write(&state, read.to_string()).unwrap();
+        std::fs::remove_dir(&theirs).unwrap();
+        starting.join().unwrap();
+    });
+
+    let state: serde_json::Value = serde_json::from_str(&text(state)).unwrap();
+    assert_eq!(state["numStartups"], 2);
+    let project = &state["projects"][seat.folder.to_str().unwrap()];
+    assert_eq!(project["hasTrustDialogAccepted"], true);
+    assert!(!theirs.exists(), "The start kept the client's lock");
+}
+
+/// The state is a pipe here, so the start stands still while it reads.
+#[test]
+fn a_start_holds_the_clients_lock_while_it_reads_the_state() {
+    let machine = TestMachine::ready();
+    let state = machine.data("clients/claude/.claude.json");
+    let theirs = machine.data("clients/claude/.claude.json.lock");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&state).status();
+    assert!(made.unwrap().success());
+    let seat = machine.seat("keeper");
+
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| drop(start(&machine, ClaudeCode, &seat, Fresh)));
+        // This opens once the start has opened it to read.
+        let mut read = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&state)
+            .unwrap();
+        assert!(theirs.exists(), "The start read without the client's lock");
+        read.write_all(br#"{"numStartups": 1}"#).unwrap();
+        drop(read);
+        starting.join().unwrap();
+    });
+    assert!(!theirs.exists());
+}
+
+/// A client that was killed as it rewrote its state leaves its lock behind.
+#[test]
+fn a_lock_that_a_killed_client_left_on_its_state_stops_no_start() {
+    let machine = TestMachine::ready();
+    let theirs = machine.data("clients/claude/.claude.json.lock");
+    std::fs::create_dir_all(&theirs).unwrap();
+    let minute_ago = std::time::SystemTime::now() - Duration::from_secs(60);
+    let left = std::fs::File::open(&theirs).unwrap();
+    left.set_modified(minute_ago).unwrap();
+    let seat = machine.seat("keeper");
+
+    drop(start(&machine, ClaudeCode, &seat, Fresh));
+
+    let state = text(machine.data("clients/claude/.claude.json"));
+    let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+    let project = &state["projects"][seat.folder.to_str().unwrap()];
+    assert_eq!(project["hasTrustDialogAccepted"], true);
+    assert!(!theirs.exists());
 }
 
 #[test]

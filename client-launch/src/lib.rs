@@ -353,6 +353,10 @@ impl Launcher {
     /// [`Session`], a fresh one or a continued one. Nothing is written for the seat of a
     /// client that is not ready. The refusal is the readiness, with what stood in the way
     /// last among its causes.
+    ///
+    /// A game's Claude Code seats share a file that their running clients rewrite. The start
+    /// of one waits until no other start and no client is changing it, for a client up to 15
+    /// seconds, and is then refused with [`Refusal::File`].
     pub fn start(&self, client: Client, seat: &Seat, start: Start) -> Result<Session, Readiness> {
         session::start(self, client, seat, start)
     }
