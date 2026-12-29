@@ -138,7 +138,7 @@
 //!
 //! # What it needs
 //!
-//! The client, `strace`, `tmux`, `socat` and `openssl` on `PATH`, and `script` for
+//! The client, `strace`, `timeout`, `tmux`, `socat` and `openssl` on `PATH`, and `script` for
 //! [`Part::LeftAlone`]. `strace` must be allowed to trace. A missing program is a problem
 //! that names it. A check takes about a minute and a half.
 //!

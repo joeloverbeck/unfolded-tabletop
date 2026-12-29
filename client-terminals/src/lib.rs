@@ -1,5 +1,6 @@
 //! Holds the agent clients of one table's seats in terminals that nobody has to look at, on
-//! Unix with `tmux`: opens them, hears whether they arrive, and closes them. Without Bevy.
+//! Unix with `tmux` and `timeout`: opens them, hears whether they arrive, and closes them.
+//! Without Bevy.
 //!
 //! A game starts a seat's client with a program of its own, which runs
 //! `unfolded_client_launch::Session::run` in the terminal it is given. [`Terminals`] gives
@@ -112,6 +113,10 @@ const IN_TURN: &str = "esc to interrupt";
 /// `docs/agents/clients.md`.
 const STILL: Duration = Duration::from_secs(2);
 
+/// How long a window waits for its game to let it go on, which takes a few calls of `tmux`,
+/// before it closes with nothing run in it.
+const TO_GO_ON: Duration = Duration::from_secs(10);
+
 /// The window option that holds the folder of the sessions that a window was opened for.
 const FOLDER: &str = "@folder";
 
@@ -220,7 +225,8 @@ pub enum Heard {
     /// Its session called one of the game's tools.
     Called,
     /// It ended before its session called the game: the launching program refused it, or
-    /// could not continue its session, or the client ended.
+    /// could not continue its session, or the client ended. A window that took more than ten
+    /// seconds to [open](Terminals::open) ran none, and is told so too.
     Ended,
     /// It was not up in time, for want of this. Its window stays open.
     NotReady(Missing),
@@ -333,6 +339,11 @@ impl Terminals {
     }
 
     /// Open a window for a seat's client: [`arrive`](Self::arrive) then hears it start.
+    ///
+    /// The window runs its launching program once this lets it go on, just before it returns.
+    /// If the game is lost before then, the window runs nothing and closes by itself about
+    /// ten seconds after it opened. If the game is lost later, the launching program runs,
+    /// and has to find for itself that no game is there.
     pub fn open(&self, window: &Window) -> Result<Arriving, Unopened> {
         let seat = window.seat;
         if seat.is_empty() || seat.starts_with('-') || !seat.chars().all(may_name) {
@@ -355,9 +366,14 @@ impl Terminals {
             ..Arriving::now(seat, window.client, window.start, window.folder)
         };
         // The launching program waits until the window's output is being read for the line
-        // to type, which the client's own drawing would soon cover.
+        // to type, which the client's own drawing would soon cover. A game that is lost
+        // meanwhile never lets it go on.
         let gate = format!("open-{seat}-{}", std::process::id());
-        let waiting = ["sh", "-c", "tmux wait-for \"$0\" && exec \"$@\"", &gate];
+        let script = format!(
+            "timeout {} tmux wait-for \"$0\" && exec \"$@\"",
+            TO_GO_ON.as_secs()
+        );
+        let waiting = ["sh", "-c", &script, &gate];
         let run: Vec<&OsStr> = waiting
             .iter()
             .map(OsStr::new)

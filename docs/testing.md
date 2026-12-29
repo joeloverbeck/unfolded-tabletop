@@ -11,7 +11,7 @@ Give each worktree or clone of this repository a Cargo target of its own. Two co
 The default tests need no graphics adapter, desktop, game assets or sibling checkout. Run them as an ordinary user on Linux, where Unix-domain sockets, `ptrace` of a child process, inotify and `/proc` work. A sandbox that refuses one of these fails the tests that use it: run them outside it.
 
 - **Rust** comes from `rust-toolchain.toml` through Rustup, and the locked dependencies need the network on a cold Cargo cache.
-- **On `PATH`:** `git`, ShellCheck, Bash, `tmux`, and Lychee 0.24.2 (`cargo install lychee --locked --version 0.24.2`). The tests of `unfolded-client-terminals` start `tmux` servers of their own, and end them.
+- **On `PATH`:** `git`, ShellCheck, Bash, `timeout`, `tmux`, and Lychee 0.24.2 (`cargo install lychee --locked --version 0.24.2`). The tests of `unfolded-client-terminals` start `tmux` servers of their own, and end them.
 - **A plain temporary directory:** its path is short, since a socket's must stay within 107 bytes, and holds only ASCII letters, digits, `/`, `.`, `_` and `-`. Programs can run from it.
 - **Memory:** `.cargo/config.toml` sets four build jobs and no debug info, since unbounded links of the Bevy tests can exhaust a session's memory.
 
