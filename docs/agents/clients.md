@@ -46,8 +46,11 @@ Not known: the providers' real answers. No live run has reached a limit or lost 
 
 ## While a client works
 
-- **Both show their prompt while they work,** so a prompt on the screen does not say that a client waits there. Stand-in, Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-29.
-- **A second is too short to tell work from waiting.** Codex's `Working (12s • esc to interrupt)` counts seconds, and nothing else of its screen was seen to move. In 100 seconds with the model holding the turn, the screen stayed the same for more than a second 52 times, and for 1.06 seconds at most. Claude Code's animation never rested for more than 0.34 seconds, but in 16 of 60 pairs of pictures the screen was the same again a second later. So `Terminals::is_idle` looks several times over two seconds. Stand-in, the same versions and day, with a picture about every 40 milliseconds.
+Stand-in, Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-29, with a picture of the screen about every 40 milliseconds. `Terminals::is_idle` rests on it.
+
+- **Both show their prompt during a turn,** so a prompt on the screen does not say that a client waits there. Both also show `esc to interrupt` then, and Codex was seen to show it no more at its prompt.
+- **A screen can rest during a turn.** Codex's `Working (12s • esc to interrupt)` counts seconds, and nothing else moved while its model held the turn: the screen stayed the same for up to 1.06 seconds. Claude Code's animation rested for 0.47 seconds at most.
+- **Claude Code gives a model call up after five minutes without an answer.** It then shows `API error · retrying… · attempt 1/10`, and its screen stood still for more than two seconds at a time.
 
 ## Claude Code
 
