@@ -331,9 +331,33 @@ fn seats_that_start_at_once_keep_each_others_change_to_the_claude_code_home_they
   "cleanupPeriodDays": 36500,
   "crossSessionInbound": "refuse",
   "forceLoginMethod": "claudeai",
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "theme": "light"
 }"#
     );
+}
+
+#[test]
+fn a_start_turns_the_accounts_skills_and_plugins_off_in_a_home_that_a_client_has_run_in() {
+    let machine = TestMachine::ready();
+    let settings = machine.data("clients/claude/settings.json");
+    machine.put(
+        settings.clone(),
+        r#"{"syncClaudeAiSkills": true, "syncClaudeAiPlugins": true, "theme": "light"}"#,
+    );
+
+    machine
+        .launcher
+        .start(ClaudeCode, &machine.seat("keeper"), Fresh)
+        .unwrap();
+
+    let written: serde_json::Value = serde_json::from_str(&text(settings)).unwrap();
+    assert_eq!(written["syncClaudeAiSkills"], false);
+    assert_eq!(written["syncClaudeAiPlugins"], false);
+    assert_eq!(written["theme"], "light");
+    let readiness = machine.launcher.readiness(ClaudeCode);
+    assert!(readiness.ready(), "{:?}", readiness.refused);
 }
 
 #[test]

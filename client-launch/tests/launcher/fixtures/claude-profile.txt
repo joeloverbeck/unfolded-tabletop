@@ -165,6 +165,8 @@ file clients/claude/settings.json 600
   "cleanupPeriodDays": 36500,
   "crossSessionInbound": "refuse",
   "forceLoginMethod": "claudeai",
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
   "theme": "dark"
 }
 folder sessions 700

@@ -80,7 +80,7 @@ pub enum Refusal {
     /// `file`, the clients' home's own Claude Code settings, which every session loads, can't
     /// be read, sets a key that the launcher doesn't write there, or asks for another sign-in
     /// than the launcher does. The values of the other keys that it writes are let be: it
-    /// writes two of them anew at each start, and the third is a colour theme.
+    /// writes them anew at each start, except a colour theme, which the owner may choose.
     HomeSettings { file: PathBuf, fault: SettingsFault },
     /// A machine-wide Claude Code settings file applies to every session, whatever the
     /// session is given. What it does to their route and tools can't be checked, so any is
