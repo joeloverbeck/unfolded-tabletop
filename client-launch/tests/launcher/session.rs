@@ -522,7 +522,7 @@ fn a_start_and_a_client_that_rewrites_the_state_they_share_keep_each_others_chan
 
 /// The state is a pipe here, so the start stands still while it reads.
 #[test]
-fn a_start_holds_the_clients_lock_while_it_changes_the_state() {
+fn a_start_holds_the_clients_lock_while_it_reads_the_state() {
     let machine = TestMachine::ready();
     let state = machine.data("clients/claude/.claude.json");
     let theirs = machine.data("clients/claude/.claude.json.lock");

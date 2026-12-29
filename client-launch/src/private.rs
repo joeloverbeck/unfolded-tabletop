@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// How old Claude Code's lock is when its client is taken to have been killed. A client that
-/// lives renews one that it holds for longer than half of this.
+/// lives should renew one that it holds for longer than half of this; none was seen to.
 const ABANDONED: Duration = Duration::from_secs(10);
 
 /// How long a change waits for Claude Code's lock: long enough for one just left behind to
