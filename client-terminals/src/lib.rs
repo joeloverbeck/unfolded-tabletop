@@ -113,9 +113,9 @@ const IN_TURN: &str = "esc to interrupt";
 /// `docs/agents/clients.md`.
 const STILL: Duration = Duration::from_secs(2);
 
-/// How long a window waits for its game to read it, which takes a few calls of `tmux`, before
-/// it closes with nothing run in it.
-const TO_BE_READ: Duration = Duration::from_secs(10);
+/// How long a window waits for its game to let it go on, which takes a few calls of `tmux`,
+/// before it closes with nothing run in it.
+const TO_GO_ON: Duration = Duration::from_secs(10);
 
 /// The window option that holds the folder of the sessions that a window was opened for.
 const FOLDER: &str = "@folder";
@@ -340,10 +340,10 @@ impl Terminals {
 
     /// Open a window for a seat's client: [`arrive`](Self::arrive) then hears it start.
     ///
-    /// The window runs its launching program once this has begun to read what it shows. If
-    /// the game is lost before then, the window runs nothing and closes by itself about ten
-    /// seconds after it opened. If the game is lost later, the launching program runs, and
-    /// has to find for itself that no game is there.
+    /// The window runs its launching program once this lets it go on, just before it returns.
+    /// If the game is lost before then, the window runs nothing and closes by itself about
+    /// ten seconds after it opened. If the game is lost later, the launching program runs,
+    /// and has to find for itself that no game is there.
     pub fn open(&self, window: &Window) -> Result<Arriving, Unopened> {
         let seat = window.seat;
         if seat.is_empty() || seat.starts_with('-') || !seat.chars().all(may_name) {
@@ -367,11 +367,11 @@ impl Terminals {
         };
         // The launching program waits until the window's output is being read for the line
         // to type, which the client's own drawing would soon cover. A game that is lost
-        // meanwhile never says so.
+        // meanwhile never lets it go on.
         let gate = format!("open-{seat}-{}", std::process::id());
         let script = format!(
             "timeout {} tmux wait-for \"$0\" && exec \"$@\"",
-            TO_BE_READ.as_secs()
+            TO_GO_ON.as_secs()
         );
         let waiting = ["sh", "-c", &script, &gate];
         let run: Vec<&OsStr> = waiting
