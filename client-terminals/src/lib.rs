@@ -29,16 +29,23 @@
 //! });
 //! let arriving = arriving.expect("tmux opens a window");
 //!
-//! // On a thread of the game's.
-//! let patience = Duration::from_secs(120);
-//! let mut up = false;
-//! let mut hear = |heard| {
-//!     up |= matches!(heard, Heard::Up(_));
-//!     println!("{} ({:?}): {heard:?}", arriving.seat, arriving.start);
-//! };
-//! terminals.arrive(&arriving, patience, &|| false, &mut hear);
-//! if up {
-//!     terminals.first_call(&arriving, patience, &|| false, &mut |heard| println!("{heard:?}"));
+//! // Run this on a game thread. The game supplies inspect and stopped.
+//! # fn inspect(_seat: &str) {}
+//! # fn stopped() -> bool { false }
+//! let outcome = terminals.arrive_and_wait_for_call(
+//!     &arriving,
+//!     Duration::from_secs(60),  // from the start of this wait
+//!     Duration::from_secs(240), // from opening the window
+//!     &stopped,
+//!     &mut |news| match news {
+//!         Heard::Connected => inspect(&arriving.seat),
+//!         other => println!("{} ({:?}): {other:?}", arriving.seat, arriving.start),
+//!     },
+//! );
+//! match outcome {
+//!     Some(Heard::Called) => println!("The tool server received a call."),
+//!     Some(why) => println!("Startup stopped: {why:?}"),
+//!     None => println!("The game cancelled the wait."),
 //! }
 //!
 //! // When the table closes.
@@ -226,8 +233,7 @@ struct Asked {
 pub enum Heard {
     /// Its tool server was asked for the seat's tools. From now on it can be told something.
     Connected,
-    /// It is up: the line that was typed into it, or none where it was given its line at
-    /// launch.
+    /// It is up. The line the terminal tried to type, or none if given at launch.
     Up(Option<String>),
     /// Its session called one of the game's tools.
     Called,
@@ -369,7 +375,9 @@ impl Terminals {
         Some(folder.trim_end_matches('\n').into())
     }
 
-    /// Open a window for a seat's client: [`arrive`](Self::arrive) then hears it start.
+    /// Open a window for a seat's client. Use [`arrive`](Self::arrive) to hear it start
+    /// or [`arrive_and_wait_for_call`](Self::arrive_and_wait_for_call) to follow it
+    /// through its first tool call.
     ///
     /// The window runs its launching program once this lets it go on, just before it returns.
     /// If the game is lost before then, the window runs nothing and closes by itself about
@@ -462,6 +470,44 @@ impl Terminals {
             said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         }
         Err(Unopened::Refused(said))
+    }
+
+    /// Follow a client from [opening](Self::open) through its first tool call.
+    ///
+    /// `progress` hears [Connected](Heard::Connected) before any typing, then
+    /// [Up](Heard::Up) with the line attempted, or none if it was given at launch.
+    /// Only after `Up` does the wait for a call begin. Arrival has `to_arrive` from
+    /// entry to this method. The first call has `from_open` from opening the window,
+    /// including time spent waiting for arrival and handling progress.
+    ///
+    /// Returns [NotReady](Heard::NotReady) if arrival times out, [Ended](Heard::Ended)
+    /// if the client ends at either stage, or [Silent](Heard::Silent) if it stays up
+    /// without calling in time. Timeouts leave the window open. Once up, a call
+    /// recorded since opening, even alongside the list of tools, yields
+    /// [Called](Heard::Called) ahead of exit or timeout in the same observation.
+    /// The game's host still decides whether the session joins the player seat.
+    ///
+    /// Returns `None` if `stopped` says to give up, including just after either
+    /// progress report. Use [arrive](Self::arrive) alone to pause at connection.
+    pub fn arrive_and_wait_for_call(
+        &self,
+        arriving: &Arriving,
+        to_arrive: Duration,
+        from_open: Duration,
+        stopped: &dyn Fn() -> bool,
+        progress: &mut dyn FnMut(Heard),
+    ) -> Option<Heard> {
+        let mut outcome = None;
+        self.arrive(arriving, to_arrive, stopped, &mut |news| match news {
+            Heard::Connected => progress(news),
+            Heard::Up(_) => {
+                progress(news);
+                // first_call checks stopped before looking at even an already recorded call.
+                self.first_call(arriving, from_open, stopped, &mut |end| outcome = Some(end));
+            }
+            other => outcome = Some(other),
+        });
+        outcome
     }
 
     /// Hear `arriving` start, and type its line into it once, when it is ready. `heard` is
