@@ -15,6 +15,7 @@ members = [
     "client-launch",
     "client-terminals",
     "dev-tools",
+    "drawing-requests",
     "hover",
     "lettering",
     "random",
