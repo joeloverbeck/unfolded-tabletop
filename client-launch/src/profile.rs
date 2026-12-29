@@ -457,10 +457,10 @@ fn settings(path: &Path) -> Result<(), Refusal> {
 /// session starts at its prompt. The file also holds Claude Code's own state and sign-in,
 /// which is kept; one that can't be read is left alone and the session is not started. The
 /// other seats' clients rewrite the file as they start and play, each from the copy it read,
-/// so the change is made under their lock (#314).
+/// so the change is made under their lock (#314). A client that ends rewrites it without one.
 fn first_run_answered(home: &Path, folder: &str) -> Result<(), Refusal> {
     let path = home.join(".claude.json");
-    private::update_with_client(&path, |text| {
+    private::update_under_claudes_lock(&path, |text| {
         let mut config = match text {
             None => json!({}),
             Some(text) => serde_json::from_str::<Value>(&text)

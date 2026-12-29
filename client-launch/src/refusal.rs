@@ -127,7 +127,8 @@ pub enum Refusal {
     /// The seat's runtime folder went away with the seat's last session as this one was
     /// starting. Starting again makes it anew.
     RuntimeRemoved { folder: PathBuf },
-    /// The operating system refused something to do with a file or folder.
+    /// The operating system refused something to do with a file or folder, or a running
+    /// Claude Code did not let go of its lock on one (`TimedOut`).
     File {
         doing: Doing,
         path: PathBuf,

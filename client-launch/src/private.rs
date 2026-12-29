@@ -4,8 +4,9 @@
 //! own beside it, which then takes its name. Whoever reads it, such as a client reading its
 //! settings, sees the old text or the new. A change that reads the file first holds the
 //! file's lock, beside it, until the file is replaced, so two launchers changing one
-//! client home's settings make both changes. A running client heeds a lock of its own
-//! instead, so a file that it rewrites is changed under both.
+//! client home's settings make both changes. Claude Code heeds a lock of its own instead, so
+//! a file that it rewrites is changed under both. What is known of that lock is in
+//! `docs/agents/clients.md`, "The home that its seats share".
 
 use crate::refusal::{Doing, Refusal};
 use std::fs::{DirBuilder, OpenOptions, Permissions};
@@ -15,11 +16,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// How old a client's lock is when its client is taken to have been killed. A client that
-/// lives holds one for milliseconds, and renews one that it holds for longer.
+/// How old Claude Code's lock is when its client is taken to have been killed. A client that
+/// lives renews one that it holds for longer than half of this.
 const ABANDONED: Duration = Duration::from_secs(10);
 
-/// How long a start waits for a client's lock: long enough for one just left behind to
+/// How long a change waits for Claude Code's lock: long enough for one just left behind to
 /// count as [`ABANDONED`].
 const LOCK_PATIENCE: Duration = Duration::from_secs(15);
 
@@ -107,13 +108,13 @@ pub fn update(
     locked(path, || replace(path, change))
 }
 
-/// [`update`] a file that a running client rewrites too, holding the client's lock as well.
-pub fn update_with_client(
+/// [`update`] a file that a running Claude Code rewrites too, holding its lock as well.
+pub fn update_under_claudes_lock(
     path: &Path,
     change: impl FnOnce(Option<String>) -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
     locked(path, || {
-        let _theirs = ClientLock::take(path).map_err(Refusal::file(Doing::Change, path))?;
+        let _theirs = ClaudesLock::take(path).map_err(Refusal::file(Doing::Change, path))?;
         replace(path, change)
     })
 }
@@ -152,9 +153,9 @@ fn replace(
 /// The lock that Claude Code holds while it reads and replaces a file of its own: a folder
 /// beside the file, named for it with `.lock`. Whoever makes the folder holds the lock.
 /// Dropping it removes the folder.
-struct ClientLock(PathBuf);
+struct ClaudesLock(PathBuf);
 
-impl ClientLock {
+impl ClaudesLock {
     /// Take the lock of the file at `path`, once no client holds it.
     fn take(path: &Path) -> io::Result<Self> {
         let mut name = path.as_os_str().to_owned();
@@ -165,7 +166,10 @@ impl ClientLock {
             match DirBuilder::new().mode(0o700).create(&lock) {
                 Ok(()) => return Ok(Self(lock)),
                 Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-                Err(error) if Instant::now() >= until => return Err(error),
+                Err(_) if Instant::now() >= until => {
+                    let kept = format!("Claude Code did not let go of {}", lock.display());
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, kept));
+                }
                 Err(_) if abandoned(&lock) => {
                     let _ = std::fs::remove_dir(&lock);
                 }
@@ -176,7 +180,7 @@ impl ClientLock {
     }
 }
 
-impl Drop for ClientLock {
+impl Drop for ClaudesLock {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir(&self.0);
     }
