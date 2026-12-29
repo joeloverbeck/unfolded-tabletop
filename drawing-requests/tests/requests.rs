@@ -70,6 +70,10 @@ esac"#,
             fs::write(dir.join("images").join(i), i.as_bytes()).unwrap();
         }
     }
+    /// The pictures that one chat gives for this request, in order.
+    fn names(&self, request: &str, names: &str) {
+        fs::write(self.at("requests").join(request).join("names.txt"), names).unwrap();
+    }
     fn download(&self, name: &str, width: u32, height: u32) -> Vec<u8> {
         let bytes = picture(name, width, height);
         self.lands(name, &bytes);
@@ -400,4 +404,127 @@ fn a_silent_file_manager_does_not_spoil_a_filed_drawing() {
         screen.contains("close the picture folder yourself"),
         "{screen}"
     );
+}
+
+/// Issue #317: "a request can name several pictures that one chat gives, in order. Each download
+/// gets the next name [...] and the request is done when all are there."
+#[test]
+fn each_picture_of_one_chat_gets_its_own_name() {
+    let desk = Desk::new();
+    desk.request("lea-B", "Draw her twice.", &["01-lea.png"]);
+    desk.names("lea-B", "lea-worried\nlea-furious\n");
+    let folder = format!("file://{}/lea-B/images", desk.at("requests").display());
+    desk.windows(&format!(
+        r#"{{"/org/gnome/Nautilus/window/1":["{folder}"]}}"#
+    ));
+    let run = desk.draw(&[]);
+    run.sees("The next download is lea-worried.");
+    let worried = desk.download("Gemini_Generated_Image_1.jpeg", 1790, 2240);
+    run.sees("The next download is lea-furious.");
+    assert_eq!(desk.read("closed"), "");
+    let furious = desk.download("Gemini_Generated_Image_22.jpeg", 1792, 2240);
+    assert!(run.ends().0);
+
+    let filed = |name: &str| fs::read(desk.at("requests/lea-B").join(name)).unwrap();
+    assert_eq!(filed("lea-worried.jpg"), worried);
+    assert_eq!(filed("lea-furious.jpg"), furious);
+    assert_eq!(names(&desk.at("Downloads")), [""; 0]);
+    assert_eq!(desk.read("closed"), "/org/gnome/Nautilus/window/1\n");
+    let receipt = desk.read("requests/lea-B/receipt.txt");
+    for part in [
+        "lea-worried.jpg",
+        "Image_1.jpeg",
+        "lea-furious.jpg",
+        "Image_22.jpeg",
+    ] {
+        assert!(receipt.contains(part), "{receipt}");
+    }
+    assert!(desk.draw(&[]).ends().1.contains("Nothing is waiting"));
+}
+
+/// Issue #317: "the owner can type a number to file the next one under another".
+#[test]
+fn a_number_files_the_next_download_under_another_name() {
+    let desk = Desk::new();
+    desk.request("lea-B", "Draw.", &["01-lea.png"]);
+    desk.names("lea-B", "lea-worried\nlea-annoyed\nlea-furious\n");
+    let mut run = desk.draw(&[]);
+    run.sees("The next download is lea-worried.");
+    run.types("4");
+    run.sees("Type a number from 1 to 3.");
+    run.types("3");
+    run.sees("The next download is lea-furious.");
+    let furious = desk.download("Gemini_Generated_Image_1.jpeg", 1790, 2240);
+    run.sees("lea-furious.jpg");
+    run.types("3");
+    run.sees("lea-furious is already here.");
+    let worried = desk.download("Gemini_Generated_Image_2.jpeg", 1792, 2240);
+    run.sees("The next download is lea-annoyed.");
+    let annoyed = desk.download("Gemini_Generated_Image_3.jpeg", 1794, 2240);
+    assert!(run.ends().0);
+    for (name, picture) in [
+        ("worried", worried),
+        ("annoyed", annoyed),
+        ("furious", furious),
+    ] {
+        let filed = desk.at(&format!("requests/lea-B/lea-{name}.jpg"));
+        assert!(fs::read(filed).unwrap() == picture, "{name}");
+    }
+}
+
+#[test]
+fn a_request_stopped_half_way_goes_on_with_the_pictures_it_lacks() {
+    let desk = Desk::new();
+    desk.request("lea-B", "Draw.", &["01-lea.png"]);
+    desk.names("lea-B", "lea-worried\nlea-furious\n");
+    let mut run = desk.draw(&[]);
+    run.sees("The next download is lea-worried.");
+    desk.download("Gemini_Generated_Image_1.jpeg", 1790, 2240);
+    run.sees("The next download is lea-furious.");
+    run.types("q");
+    assert!(run.ends().0);
+    let (_, screen) = desk.draw(&["list"]).ends();
+    assert!(screen.contains("waiting  lea-B (1 of 2)"), "{screen}");
+    assert!(screen.contains("Sends used: 1 (0 failed)"), "{screen}");
+
+    let run = desk.draw(&[]);
+    run.sees("lea-worried  (already here)");
+    run.sees("The next download is lea-furious.");
+    desk.download("Gemini_Generated_Image_2.jpeg", 1792, 2240);
+    assert!(run.ends().0);
+    assert!(desk.at("requests/lea-B/lea-furious.jpg").exists());
+}
+
+#[test]
+fn two_pictures_at_once_can_both_be_filed() {
+    let desk = Desk::new();
+    desk.request("lea-B", "Draw.", &["01-lea.png"]);
+    desk.names("lea-B", "lea-worried\nlea-furious\n");
+    let mut run = desk.draw(&[]);
+    run.sees("The next download is lea-worried.");
+    let furious = picture("1", 1790, 2240);
+    let worried = picture("22", 1792, 2240);
+    desk.lands("Gemini_Generated_Image_1.jpeg", &furious);
+    desk.lands("Gemini_Generated_Image_22.jpeg", &worried);
+    run.sees("Type the number of lea-worried");
+    run.types("2");
+    run.sees("Press Enter to file Gemini_Generated_Image_1.jpeg as lea-furious");
+    run.types("");
+    assert!(run.ends().0);
+    let filed = |name: &str| fs::read(desk.at("requests/lea-B").join(name)).unwrap();
+    assert!(filed("lea-worried.jpg") == worried);
+    assert!(filed("lea-furious.jpg") == furious);
+}
+
+#[test]
+fn names_that_no_two_files_can_have_stop_before_anything_opens() {
+    for names in ["lea-sly\nlea-sly\n", "../lea-sly\n"] {
+        let desk = Desk::new();
+        desk.request("lea-B", "Draw.", &["01-lea.png"]);
+        desk.names("lea-B", names);
+        let (ok, screen) = desk.draw(&[]).ends();
+        assert!(!ok);
+        assert!(screen.contains("names.txt"), "{screen}");
+        assert_eq!(desk.read("opened") + &desk.read("clipboard"), "");
+    }
 }

@@ -1,6 +1,7 @@
 //! One drawing request: a folder with `prompt.txt` and numbered `images/`.
-//! One folder is one drawing. A second attempt gets its own folder, so every
-//! drawing stays beside the exact prompt and pictures that produced it.
+//! One folder is one chat, for one drawing or for those that `names.txt` lists. A second attempt
+//! gets its own folder, so every drawing stays beside the exact prompt and pictures that
+//! produced it.
 use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
@@ -68,6 +69,8 @@ impl Picture {
 pub struct Request {
     pub name: String,
     pub prompt: String,
+    /// What the drawings are called, in the order in which the chat gives them.
+    pub drawings: Vec<String>,
     dir: PathBuf,
 }
 
@@ -88,9 +91,16 @@ impl Request {
                 .context("Unnamed request")?
                 .to_string_lossy()
                 .into_owned();
+            let listed = fs::read_to_string(dir.join("names.txt")).unwrap_or_default();
+            let listed = listed.lines().map(str::trim).filter(|it| !it.is_empty());
+            let mut drawings: Vec<_> = listed.map(str::to_owned).collect();
+            if drawings.is_empty() {
+                drawings.push(name.clone());
+            }
             found.push(Self {
                 name,
                 prompt: prompt.trim().to_owned(),
+                drawings,
                 dir,
             });
         }
@@ -125,6 +135,13 @@ impl Request {
             "{} has an empty prompt.",
             self.name
         );
+        for (i, drawing) in self.drawings.iter().enumerate() {
+            ensure!(
+                !drawing.contains('/') && !self.drawings[..i].contains(drawing),
+                "{}: names.txt needs a file name of its own for each picture, and has {drawing}",
+                self.name
+            );
+        }
         let mut sent = String::from("Pictures, in order:\n");
         for (i, file) in self.pictures()?.iter().enumerate() {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -139,16 +156,26 @@ impl Request {
         Ok(format!("{sent}\nPrompt:\n{}\n", self.prompt))
     }
 
-    pub fn drawing(&self) -> Option<PathBuf> {
+    /// Where this drawing is, once it has been filed.
+    pub fn filed(&self, drawing: &str) -> Option<PathBuf> {
         KINDS
             .iter()
-            .map(|(_, e)| self.dir.join(format!("{}.{e}", self.name)))
+            .map(|(_, e)| self.dir.join(format!("{drawing}.{e}")))
             .find(|p| p.exists())
     }
-    pub fn holds(&self, picture: &Picture) -> bool {
-        self.drawing()
-            .and_then(|d| fs::read(d).ok())
-            .is_some_and(|b| b == picture.bytes)
+    /// The first drawing that is still to come, from the one at `from` on and then around.
+    pub fn next(&self, from: usize) -> Option<usize> {
+        let count = self.drawings.len();
+        let mut around = (0..count).map(|i| (from + i) % count);
+        around.find(|i| self.filed(&self.drawings[*i]).is_none())
+    }
+    /// The drawing that is this very picture.
+    pub fn holds(&self, picture: &Picture) -> Option<&str> {
+        let same = |drawing: &&String| {
+            let filed = self.filed(drawing).and_then(|it| fs::read(it).ok());
+            filed.is_some_and(|bytes| bytes == picture.bytes)
+        };
+        self.drawings.iter().find(same).map(String::as_str)
     }
 
     fn failures(&self) -> PathBuf {
@@ -167,8 +194,8 @@ impl Request {
 
     /// Moves the untouched download into this request.
     /// It leaves Downloads only after the saved copy has been read back and matches.
-    pub fn receive(&self, picture: &Picture, sent: &str) -> Result<PathBuf> {
-        let saved = self.dir.join(format!("{}.{}", self.name, picture.ending));
+    pub fn receive(&self, drawing: &str, picture: &Picture, sent: &str) -> Result<PathBuf> {
+        let saved = self.dir.join(format!("{drawing}.{}", picture.ending));
         let mut file = fs::File::create_new(&saved)
             .with_context(|| format!("Could not create {}", saved.display()))?;
         file.write_all(&picture.bytes)?;
@@ -177,15 +204,17 @@ impl Request {
             fs::read(&saved)? == picture.bytes,
             "The saved copy differs. Your download is still in Downloads."
         );
-        fs::write(
-            self.dir.join("receipt.txt"),
-            format!(
-                "Drawing: {}, {}, sha256 {}\nDownloaded as: {}\n\n{sent}",
-                saved.file_name().unwrap_or_default().to_string_lossy(),
-                picture.size(),
-                sha(&picture.bytes),
-                picture.name()
-            ),
+        let mut receipt = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(self.dir.join("receipt.txt"))?;
+        write!(
+            receipt,
+            "Drawing: {}, {}, sha256 {}\nDownloaded as: {}\n\n{sent}\n",
+            saved.file_name().unwrap_or_default().to_string_lossy(),
+            picture.size(),
+            sha(&picture.bytes),
+            picture.name()
         )?;
         fs::remove_file(&picture.file)?;
         Ok(saved)
