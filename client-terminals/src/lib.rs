@@ -78,7 +78,9 @@
 //!
 //! - **The real clients**: the prompts that each shows and that Ctrl-C twice closes it.
 //!   `unfolded-client-check` opens its windows through this package, so a game's client
-//!   check meets both.
+//!   check meets both. No check holds what they show during a turn, which
+//!   [`Terminals::is_idle`] rests on: one that showed its prompt, not that a turn runs, and
+//!   nothing new for two seconds would be taken for idle.
 //! - **A program that the client leaves behind** when it ends, or that a window's end does
 //!   not reach.
 #![cfg(unix)]
@@ -99,11 +101,16 @@ use unfolded_tool_server::{Kept, Record};
 /// The tmux session that holds a table's windows.
 const SESSION: &str = "seats";
 
-/// How often a client that is starting or closing is looked at.
+/// How often a client that is starting or closing, or that may be idle, is looked at.
 const LOOK: Duration = Duration::from_millis(200);
 
-/// How long a client's screen stays the same while it waits at its prompt.
-const STILL: Duration = Duration::from_secs(1);
+/// What each installed client shows while a turn runs, and not at its prompt.
+const IN_TURN: &str = "esc to interrupt";
+
+/// How long a client's screen stays the same before the client is taken for idle. Codex's
+/// can rest for a little longer than a second while its model holds a turn, by
+/// `docs/agents/clients.md`.
+const STILL: Duration = Duration::from_secs(2);
 
 /// The window option that holds the folder of the sessions that a window was opened for.
 const FOLDER: &str = "@folder";
@@ -501,18 +508,26 @@ impl Terminals {
         Some(arriving)
     }
 
-    /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt, and its
-    /// screen stays the same for a second, as the screen of a client at work does not.
+    /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt and no turn
+    /// that could be interrupted, and its screen stays the same for two seconds. A client
+    /// shows its prompt during a turn too, and its screen can rest then. A yes takes the two
+    /// seconds; a no comes at once, or with the first change.
     pub fn is_idle(&self, seat: &str, client: Client) -> bool {
         let before = self.screen(seat);
         if !before
             .as_ref()
-            .is_some_and(|screen| has_prompt(screen, client))
+            .is_some_and(|screen| has_prompt(screen, client) && !screen.contains(IN_TURN))
         {
             return false;
         }
-        std::thread::sleep(STILL);
-        self.screen(seat) == before
+        let since = Instant::now();
+        while since.elapsed() < STILL {
+            std::thread::sleep(LOOK);
+            if self.screen(seat) != before {
+                return false;
+            }
+        }
+        true
     }
 
     /// Type `line` into `seat`'s open window, then Enter.

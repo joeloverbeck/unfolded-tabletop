@@ -23,7 +23,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// - `line=TEXT` shows the marker and the line to type, as a launcher does, and clears the
 ///   screen, as a client that redraws does;
 /// - `list` and `call` add the session's requests to the record; `prompt=GLYPH` shows a
-///   prompt; `works` redraws for the rest of its life; `end` ends it;
+///   prompt; `works` redraws for the rest of its life, and `ticks` a number
+///   every 1.1 seconds; `retries` shows once that its turn runs; `end` ends it;
 /// - a number waits that many tenths of a second; `busy` takes the next Ctrl-C to end a
 ///   turn, and `deaf` takes no notice of any.
 ///
@@ -62,6 +63,8 @@ for step; do
     deaf) deaf=1 ;;
     end) exit 3 ;;
     works) while :; do printf '\r%s %s' '❯' "$EPOCHREALTIME"; hear 0.1; done ;;
+    retries) printf '%s esc to interrupt' '❯'; echo drew >>"$log" ;;
+    ticks) for ((n = 0; ; n++)); do printf '\r%s %s' '❯' "$n"; echo drew >>"$log"; hear 1.1; done ;;
     *) for ((tenth = 0; tenth < step; tenth++)); do hear 0.1; done ;;
   esac
 done
@@ -416,6 +419,27 @@ fn a_client_is_idle_while_it_shows_its_prompt_and_nothing_moves() {
     assert!(!idle("works"));
     assert!(!idle("starts"));
     assert!(!idle("nobody"));
+}
+
+/// In the middle of a turn, one installed client counts seconds and draws nothing else, and
+/// the other stands still while it waits to try its model again (#316).
+#[test]
+fn a_client_whose_screen_rests_in_the_middle_of_a_turn_is_not_idle() {
+    let table = Table::new();
+    let seats = ["ticks", "retries"];
+    for seat in seats {
+        table
+            .opens(seat, Client::ClaudeCode, Start::Fresh, &[seat])
+            .unwrap();
+    }
+
+    for seat in seats {
+        table.until_logged(seat, "drew");
+        for _ in 0..5 {
+            let idle = table.terminals.is_idle(seat, Client::ClaudeCode);
+            assert!(!idle, "{seat}");
+        }
+    }
 }
 
 #[test]

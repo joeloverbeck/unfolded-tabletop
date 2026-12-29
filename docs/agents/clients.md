@@ -44,6 +44,14 @@ The fake provider answers with the shapes that each client reads. For Claude Cod
 
 Not known: the providers' real answers. No live run has reached a limit or lost a sign-in, so their wording and headers, and whether a client then shows something else, are unknown. The names of the `anthropic-ratelimit-unified-*` headers stand in the 2.1.346 program; which of them it reads was not traced.
 
+## While a client works
+
+Stand-in, Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-29, with a picture of the screen about every 40 milliseconds. `Terminals::is_idle` rests on it.
+
+- **Both show their prompt during a turn,** so a prompt on the screen does not say that a client waits there. Both also show `esc to interrupt` then, and neither does once it waits at its prompt.
+- **A screen can rest during a turn.** Codex's `Working (12s • esc to interrupt)` counts seconds, and nothing else moved while its model held the turn: the screen stayed the same for up to 1.06 seconds. Claude Code's animation rested for 0.47 seconds at most.
+- **Claude Code gives a model call up after five minutes without an answer.** It then shows `API error · retrying… · attempt 1/10`, its screen stood still for more than two seconds at a time, and `esc to interrupt` stayed on it.
+
 ## Claude Code
 
 ### How a session starts
