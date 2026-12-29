@@ -58,12 +58,13 @@ pub fn seat(data: &Path, name: &str, server: &Path) -> Seat {
     }
 }
 
-/// Each stand-in keeps the environment of its last version call and answers from files
-/// beside it. Started with other arguments, it is a session. It names the programs it runs
+/// Each stand-in keeps its calls and the environment of its last version call. It answers
+/// from files beside it. Started with other arguments, it is a session. It names programs
 /// by their whole paths, since its `PATH` holds nothing but the stand-ins: a client that is
 /// installed on this machine is never found.
 const CLAUDE: &str = r#"#!/bin/sh
 here=${0%/*}
+printf '%s\n' "$*" >> "$here/claude-calls"
 case "$1" in
   --version) export -p > "$here/claude-check-env"; exec /bin/cat "$here/claude-version" ;;
   auth) read -r status < "$here/claude-status"
@@ -78,6 +79,7 @@ esac
 /// `codex login status` writes its answer to standard error.
 const CODEX: &str = r#"#!/bin/sh
 here=${0%/*}
+printf '%s\n' "$*" >> "$here/codex-calls"
 case "$1" in
   --version) export -p > "$here/codex-check-env"; exec /bin/cat "$here/codex-version" ;;
   login) exec /bin/cat "$here/codex-status" >&2 ;;

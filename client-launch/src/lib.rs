@@ -335,6 +335,7 @@ impl Launcher {
     /// plan, for the version installed now, which is returned. Neither client shows that
     /// setting to a program. The record stands until the version changes, even when the owner
     /// has changed the account since: ask them to confirm again whenever they do.
+    /// This asks the client only for its version and builds no launch profile.
     pub fn confirm_no_charges(
         &self,
         client: Client,
@@ -345,7 +346,8 @@ impl Launcher {
 
     /// Record that `client` passed the game's client check at the version installed now,
     /// with the launch profile that the game gives its seats now. Call it only once that
-    /// check has passed.
+    /// check has passed. This asks the client only for its version and fingerprints the
+    /// current profile once, even when renewing a previous record.
     pub fn record_check(&self, client: Client, at: SystemTime) -> Result<Checked, NotRecorded> {
         checks::record(self, client, at)
     }

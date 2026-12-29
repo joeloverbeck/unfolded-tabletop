@@ -33,6 +33,15 @@ struct CheckedRecord {
 
 /// Whether `client` may play the game's seats now.
 pub(crate) fn readiness(launcher: &Launcher, client: Client) -> Readiness {
+    inspect(launcher, client, Checks::BeforePlay)
+}
+
+enum Checks {
+    VersionOnly,
+    BeforePlay,
+}
+
+fn inspect(launcher: &Launcher, client: Client, checks: Checks) -> Readiness {
     let mut ready = Readiness {
         client,
         version: None,
@@ -40,15 +49,16 @@ pub(crate) fn readiness(launcher: &Launcher, client: Client) -> Readiness {
         refused: Vec::new(),
     };
     // What this refusal leaves unknown, every later check needs.
-    if let Err(refusal) = check(launcher, client, &mut ready) {
+    if let Err(refusal) = check(launcher, checks, &mut ready) {
         ready.refused.push(refusal);
     }
     ready
 }
 
-/// Make every check of `client`, adding to `ready` what each finds and refuses. An error is
+/// Make the requested checks, adding to `ready` what each finds and refuses. An error is
 /// a cause after which no other check can be made.
-fn check(launcher: &Launcher, client: Client, ready: &mut Readiness) -> Result<(), Refusal> {
+fn check(launcher: &Launcher, checks: Checks, ready: &mut Readiness) -> Result<(), Refusal> {
+    let client = ready.client;
     let machine = &launcher.machine;
     absolute(Supplied::Data, &machine.data)?;
     let program = machine.program(client).ok_or(Refusal::NotInstalled)?;
@@ -85,6 +95,11 @@ fn check(launcher: &Launcher, client: Client, ready: &mut Readiness) -> Result<(
         ready.refused.push(Refusal::OtherVersion {
             installed: version.clone(),
         });
+    }
+    // Both records need the version alone here. Before play, a known version lets
+    // the remaining checks run even when the game refuses that version.
+    if let Checks::VersionOnly = checks {
+        return Ok(());
     }
     match client {
         Client::ClaudeCode => claude(ready, machine, &home, run(&["auth", "status"]).ok()),
@@ -279,10 +294,10 @@ fn seat_sign_ins(ready: &mut Readiness, root: &Path) {
 /// The installed version of `client`, when it is the one that the game admits: no other
 /// has anything recorded for it.
 fn admitted_version(launcher: &Launcher, client: Client) -> Result<String, NotRecorded> {
-    let readiness = readiness(launcher, client);
-    match readiness.version.clone() {
+    let mut readiness = inspect(launcher, client, Checks::VersionOnly);
+    match readiness.version.take() {
         None => Err(NotRecorded::NoVersion(readiness)),
-        Some(version) if version == launcher.game.pin(client).version => Ok(version),
+        Some(version) if readiness.refused.is_empty() => Ok(version),
         Some(installed) => Err(NotRecorded::OtherVersion { installed }),
     }
 }
