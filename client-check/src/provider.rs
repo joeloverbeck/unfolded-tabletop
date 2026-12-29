@@ -139,8 +139,13 @@ impl Server {
         self.listening.port
     }
 
-    pub fn received(&self) -> Vec<Request> {
-        self.received.lock().expect("no thread panics").clone()
+    pub fn request_count(&self) -> usize {
+        self.received.lock().expect("no thread panics").len()
+    }
+
+    /// All requests since the count taken when the session opened.
+    pub fn received_since(&self, from: usize) -> Vec<Request> {
+        self.received.lock().expect("no thread panics")[from..].to_vec()
     }
 }
 
