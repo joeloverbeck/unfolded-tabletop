@@ -4,7 +4,8 @@
 //! own beside it, which then takes its name. Whoever reads it, such as a client reading its
 //! settings, sees the old text or the new. A change that reads the file first holds the
 //! file's lock, beside it, until the file is replaced, so two launchers changing one
-//! client home's settings make both changes.
+//! client home's settings make both changes. A running client heeds a lock of its own
+//! instead, so a file that it rewrites is changed under both.
 
 use crate::refusal::{Doing, Refusal};
 use std::fs::{DirBuilder, OpenOptions, Permissions};
@@ -12,6 +13,15 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// How old a client's lock is when its client is taken to have been killed. A client that
+/// lives holds one for milliseconds, and renews one that it holds for longer.
+const ABANDONED: Duration = Duration::from_secs(10);
+
+/// How long a start waits for a client's lock: long enough for one just left behind to
+/// count as [`ABANDONED`].
+const LOCK_PATIENCE: Duration = Duration::from_secs(15);
 
 /// A new file staged beside its target, readable only by the owner. Dropping it without
 /// [`commit`](Self::commit) removes the staged file and leaves the target untouched.
@@ -94,6 +104,22 @@ pub fn update(
     path: &Path,
     change: impl FnOnce(Option<String>) -> Result<String, Refusal>,
 ) -> Result<(), Refusal> {
+    locked(path, || replace(path, change))
+}
+
+/// [`update`] a file that a running client rewrites too, holding the client's lock as well.
+pub fn update_with_client(
+    path: &Path,
+    change: impl FnOnce(Option<String>) -> Result<String, Refusal>,
+) -> Result<(), Refusal> {
+    locked(path, || {
+        let _theirs = ClientLock::take(path).map_err(Refusal::file(Doing::Change, path))?;
+        replace(path, change)
+    })
+}
+
+/// Do `work` while this launcher alone holds the lock of the file at `path`.
+fn locked(path: &Path, work: impl FnOnce() -> Result<(), Refusal>) -> Result<(), Refusal> {
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -103,16 +129,65 @@ pub fn update(
         .open(beside(path, "lock"))
         .map_err(Refusal::file(Doing::Change, path))?;
     lock.lock().map_err(Refusal::file(Doing::Change, path))?;
-    let changed = match std::fs::read_to_string(path) {
-        Ok(text) => change(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => change(None),
-        Err(error) => Err(Refusal::file(Doing::Change, path)(error)),
-    }
-    .and_then(|text| write(path, &text));
+    let done = work();
     // Let go here and not by closing alone: a child that this process is just starting
     // shares the open file until it runs its program.
     let _ = lock.unlock();
-    changed
+    done
+}
+
+/// Replace the file at `path` by what `change` makes of its text.
+fn replace(
+    path: &Path,
+    change: impl FnOnce(Option<String>) -> Result<String, Refusal>,
+) -> Result<(), Refusal> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => change(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => change(None),
+        Err(error) => Err(Refusal::file(Doing::Change, path)(error)),
+    }
+    .and_then(|text| write(path, &text))
+}
+
+/// The lock that Claude Code holds while it reads and replaces a file of its own: a folder
+/// beside the file, named for it with `.lock`. Whoever makes the folder holds the lock.
+/// Dropping it removes the folder.
+struct ClientLock(PathBuf);
+
+impl ClientLock {
+    /// Take the lock of the file at `path`, once no client holds it.
+    fn take(path: &Path) -> io::Result<Self> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        let lock = PathBuf::from(name);
+        let until = Instant::now() + LOCK_PATIENCE;
+        loop {
+            match DirBuilder::new().mode(0o700).create(&lock) {
+                Ok(()) => return Ok(Self(lock)),
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                Err(error) if Instant::now() >= until => return Err(error),
+                Err(_) if abandoned(&lock) => {
+                    let _ = std::fs::remove_dir(&lock);
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for ClientLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+/// Whether the client that made `lock` no longer renews it. One that is gone by now, or
+/// dated ahead of the clock as a client dates its new one, is not abandoned.
+fn abandoned(lock: &Path) -> bool {
+    std::fs::metadata(lock)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|renewed| renewed.elapsed().is_ok_and(|age| age >= ABANDONED))
 }
 
 /// Whether `name` is a lock that [`update`] leaves beside a file.
