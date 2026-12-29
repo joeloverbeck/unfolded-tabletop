@@ -99,11 +99,13 @@ use unfolded_tool_server::{Kept, Record};
 /// The tmux session that holds a table's windows.
 const SESSION: &str = "seats";
 
-/// How often a client that is starting or closing is looked at.
+/// How often a client that is starting or closing, or that may be idle, is looked at.
 const LOOK: Duration = Duration::from_millis(200);
 
-/// How long a client's screen stays the same while it waits at its prompt.
-const STILL: Duration = Duration::from_secs(1);
+/// How long a client's screen stays the same before the client is taken for idle. The
+/// installed ones drew something new after 1.06 seconds at the latest while they worked, by
+/// `docs/agents/clients.md`.
+const STILL: Duration = Duration::from_secs(2);
 
 /// The window option that holds the folder of the sessions that a window was opened for.
 const FOLDER: &str = "@folder";
@@ -502,7 +504,9 @@ impl Terminals {
     }
 
     /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt, and its
-    /// screen stays the same for a second, as the screen of a client at work does not.
+    /// screen stays the same for two seconds, looked at throughout. A client at work can show
+    /// its prompt too, and one picture of it can come back a second later. A yes takes the
+    /// two seconds; a no comes with the first change.
     pub fn is_idle(&self, seat: &str, client: Client) -> bool {
         let before = self.screen(seat);
         if !before
@@ -511,8 +515,14 @@ impl Terminals {
         {
             return false;
         }
-        std::thread::sleep(STILL);
-        self.screen(seat) == before
+        let since = Instant::now();
+        while since.elapsed() < STILL {
+            std::thread::sleep(LOOK);
+            if self.screen(seat) != before {
+                return false;
+            }
+        }
+        true
     }
 
     /// Type `line` into `seat`'s open window, then Enter.

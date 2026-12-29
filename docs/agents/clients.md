@@ -44,6 +44,11 @@ The fake provider answers with the shapes that each client reads. For Claude Cod
 
 Not known: the providers' real answers. No live run has reached a limit or lost a sign-in, so their wording and headers, and whether a client then shows something else, are unknown. The names of the `anthropic-ratelimit-unified-*` headers stand in the 2.1.346 program; which of them it reads was not traced.
 
+## While a client works
+
+- **Both show their prompt while they work,** so a prompt on the screen does not say that a client waits there. Stand-in, Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-29.
+- **Both draw on a beat of a second.** Codex's `Working (12s • esc to interrupt)` counts seconds, and nothing else of its screen was seen to move. In 100 seconds with the model holding the turn, the screen stayed the same for more than a second 52 times, and for 1.06 seconds at most. Claude Code's animation never rested for more than 0.34 seconds, but a second later the screen was often the same again: in 16 of 60 pairs of pictures. So `Terminals::is_idle` looks several times over two seconds. Stand-in, the same versions and day, with a picture about every 40 milliseconds.
+
 ## Claude Code
 
 ### How a session starts
