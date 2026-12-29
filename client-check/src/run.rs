@@ -90,7 +90,7 @@ pub(crate) struct Run<'a> {
 impl<'a> Run<'a> {
     pub fn new(check: &'a Check<'a>, client: Client, part: Part) -> Result<Self, Stuck> {
         let dialect = dialect::of(client);
-        for program in ["strace", "tmux", "socat", "openssl"] {
+        for program in ["strace", "timeout", "tmux", "socat", "openssl"] {
             on_path(program).ok_or_else(|| format!("{program} is not installed"))?;
         }
         let real = installed(check, client, dialect)?;

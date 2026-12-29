@@ -225,7 +225,8 @@ pub enum Heard {
     /// Its session called one of the game's tools.
     Called,
     /// It ended before its session called the game: the launching program refused it, or
-    /// could not continue its session, or the client ended.
+    /// could not continue its session, or the client ended. A window that took more than ten
+    /// seconds to [open](Terminals::open) ran none, and is told so too.
     Ended,
     /// It was not up in time, for want of this. Its window stays open.
     NotReady(Missing),
@@ -337,9 +338,12 @@ impl Terminals {
         Some(folder.trim_end_matches('\n').into())
     }
 
-    /// Open a window for a seat's client: [`arrive`](Self::arrive) then hears it start. If
-    /// this program is lost before that is done, a window that it leaves runs nothing and
-    /// closes by itself within ten seconds, or its launching program runs with no game there.
+    /// Open a window for a seat's client: [`arrive`](Self::arrive) then hears it start.
+    ///
+    /// The window runs its launching program once this has begun to read what it shows. If
+    /// the game is lost before then, the window runs nothing and closes by itself about ten
+    /// seconds after it opened. If the game is lost later, the launching program runs, and
+    /// has to find for itself that no game is there.
     pub fn open(&self, window: &Window) -> Result<Arriving, Unopened> {
         let seat = window.seat;
         if seat.is_empty() || seat.starts_with('-') || !seat.chars().all(may_name) {
@@ -365,11 +369,11 @@ impl Terminals {
         // to type, which the client's own drawing would soon cover. A game that is lost
         // meanwhile never says so.
         let gate = format!("open-{seat}-{}", std::process::id());
-        let waiting = format!(
-            "timeout --foreground {} tmux wait-for \"$0\" && exec \"$@\"",
+        let script = format!(
+            "timeout {} tmux wait-for \"$0\" && exec \"$@\"",
             TO_BE_READ.as_secs()
         );
-        let waiting = ["sh", "-c", &waiting, &gate];
+        let waiting = ["sh", "-c", &script, &gate];
         let run: Vec<&OsStr> = waiting
             .iter()
             .map(OsStr::new)
