@@ -4,7 +4,7 @@ use crate::Unserved;
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +20,80 @@ pub struct Record {
     /// The sessions' folder, without a slash at its end or a `.` inside it, so that the
     /// file lies beside it.
     folder: PathBuf,
+}
+
+/// A request received by the tool server. It may still be refused or go unanswered.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolRequest {
+    /// The client asked for the list of tools.
+    List,
+    /// The client called a tool, with its name if it supplied one.
+    Call(Option<String>),
+}
+
+impl ToolRequest {
+    fn read(line: &[u8]) -> Option<Self> {
+        let Kept::Asked(message) = Kept::read(std::str::from_utf8(line).ok()?) else {
+            return None;
+        };
+        match message["method"].as_str()? {
+            "tools/list" => Some(Self::List),
+            "tools/call" => Some(Self::Call(
+                message["params"]["name"].as_str().map(str::to_owned),
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// A place in a seat's append-only record from which to follow its tool requests.
+#[derive(Debug)]
+pub struct Requests {
+    path: PathBuf,
+    /// Where the next read begins. Initially this can be inside an old, torn line.
+    offset: u64,
+    /// File length observed so far, including any unfinished line.
+    seen: u64,
+    /// The first newline will finish a line begun before the wait.
+    skip_first: bool,
+}
+
+impl Requests {
+    fn open(&self) -> io::Result<Option<File>> {
+        match File::open(&self.path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The requests since the previous read, in order. Only a newline completes a
+    /// request. An unfinished line is tried again when the record grows. Until the
+    /// file appears this returns no requests. A failed read leaves the place unchanged.
+    pub fn read(&mut self) -> io::Result<Vec<ToolRequest>> {
+        let Some(mut file) = self.open()? else {
+            return Ok(Vec::new());
+        };
+        let length = file.metadata()?.len();
+        if length <= self.seen {
+            return Ok(Vec::new());
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut bytes = Vec::new();
+        file.take(length - self.offset).read_to_end(&mut bytes)?;
+        self.seen = self.offset + bytes.len() as u64;
+        let Some(last) = bytes.iter().rposition(|&byte| byte == b'\n') else {
+            return Ok(Vec::new());
+        };
+        let complete = &bytes[..=last];
+        self.offset += complete.len() as u64;
+        let skip = std::mem::take(&mut self.skip_first);
+        Ok(complete
+            .split_inclusive(|&byte| byte == b'\n')
+            .skip(usize::from(skip))
+            .filter_map(ToolRequest::read)
+            .collect())
+    }
 }
 
 /// One line of a record.
@@ -97,6 +171,37 @@ impl Record {
 
     pub(crate) fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// Follow tool requests from the beginning, including calls already recorded.
+    pub fn requests(&self) -> Requests {
+        Requests {
+            path: self.path(),
+            offset: 0,
+            seen: 0,
+            skip_first: false,
+        }
+    }
+
+    /// Follow requests on lines begun from now on, excluding even a torn last line.
+    /// A missing record can appear later. Any other error establishing where it
+    /// ends is returned, as an earlier session's requests must stay in the past.
+    pub fn requests_from_now(&self) -> io::Result<Requests> {
+        let requests = self.requests();
+        let Some(file) = requests.open()? else {
+            return Ok(requests);
+        };
+        let offset = file.metadata()?.len();
+        let mut last = *b"\n";
+        if offset > 0 {
+            file.read_exact_at(&mut last, offset - 1)?;
+        }
+        Ok(Requests {
+            offset,
+            seen: offset,
+            skip_first: last != *b"\n",
+            ..requests
+        })
     }
 
     /// What the sessions asked and were told, in the order it was recorded. Where there is no

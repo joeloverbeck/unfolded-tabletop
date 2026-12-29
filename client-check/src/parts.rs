@@ -10,7 +10,7 @@ use std::ops::{Deref, DerefMut};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use unfolded_client_launch::{Client, Example, Seat, Start};
-use unfolded_tool_server::{Kept, Record};
+use unfolded_tool_server::{Record, ToolRequest};
 
 /// How long the table holds a call. On 2026-12-12 a seat of Campaign Unfolded's that waited
 /// by model turns made one about every ten seconds.
@@ -128,9 +128,9 @@ fn seats(run: &Run) -> Problems {
         run.plays([run.step(look)], DONE);
         let program = Launch::Program(seat.fresh.clone());
         let open = run.open(example.name, &seat.seat, Start::Fresh, program)?;
-        let turns = open.until_turns(2)?;
+        let turns = open.until_due()?;
         saw_given(run, &open, example.name, &turns[0]);
-        if !reached(seat, look.tool) {
+        if !reached(seat, look.tool, Duration::ZERO) {
             problems.push(format!(
                 "{}: its call of {} did not reach the game's tool server",
                 example.name, look.tool
@@ -145,7 +145,7 @@ fn seats(run: &Run) -> Problems {
         run.plays([], DONE);
         for example in &examples {
             let (open, _tools) = opens(run, example, every.clone())?;
-            open.until_turns(1)?;
+            open.until_due()?;
             problems.extend(open.ends().1);
         }
     }
@@ -183,6 +183,7 @@ fn sitting(run: &Run) -> Problems {
     run.plays([look.clone(), wait], SECRET);
     let program = Launch::Program(first.fresh.clone());
     let open = run.open("first", &first.seat, Start::Fresh, program)?;
+    // The second turn carries the look result. The third needs the table to release the wait.
     let turns = open.until_turns(2)?;
     problems.extend(table.judge(0, Moment::Looked(&result(run, &turns[1]))));
     problems.extend(held(run, &open, &first, &mut *table)?);
@@ -203,7 +204,7 @@ fn sitting(run: &Run) -> Problems {
     run.plays(steps(), EARLIER);
     let program = Launch::Program(second.fresh);
     let open = run.open("second", &second.seat, Start::Fresh, program)?;
-    let turns = open.until_turns(probes.len() + 2)?;
+    let turns = open.until_due()?;
     problems.extend(table.judge(1, Moment::Looked(&result(run, &turns[1]))));
     problems.extend(open.ends().1);
     problems.extend(table.judge(1, Moment::Ended));
@@ -221,7 +222,7 @@ fn sitting(run: &Run) -> Problems {
     run.plays(steps(), DONE);
     let program = Launch::Program(second.continued);
     let open = run.open("second-again", &second.seat, Start::Continued, program)?;
-    let turns = open.until_turns(probes.len() + 2)?;
+    let turns = open.until_due()?;
     problems.extend(table.judge(1, Moment::Looked(&result(run, &turns[1]))));
     problems.extend(open.ends().1);
     problems.extend(table.judge(1, Moment::Ended));
@@ -265,12 +266,12 @@ fn in_json(text: &str) -> String {
     quoted[1..quoted.len() - 1].to_owned()
 }
 
-/// Whether a session at `seat` has called `tool` at its tool server.
-fn reached(seat: &Handed, tool: &str) -> bool {
-    let record = Record::of(&seat.seat.folder).read().unwrap_or_default();
-    record.iter().any(|entry| {
-        matches!(&entry.kept, Kept::Asked(message)
-            if message["method"] == "tools/call" && message["params"]["name"] == tool)
+/// The server may already have received the call before we saw the model's turn.
+fn reached(seat: &Handed, tool: &str, patience: Duration) -> bool {
+    let mut requests = Record::of(&seat.seat.folder).requests();
+    let call = ToolRequest::Call(Some(tool.to_owned()));
+    within(patience, || {
+        requests.read().is_ok_and(|new| new.contains(&call))
     })
 }
 
@@ -278,14 +279,14 @@ fn reached(seat: &Handed, tool: &str) -> bool {
 /// and the call returns what the table then answers.
 fn held(run: &Run, open: &Open, seat: &Handed, table: &mut dyn Table) -> Problems {
     let tool = run.check.wait.tool;
-    if !within(Duration::from_secs(30), || reached(seat, tool)) {
+    if !reached(seat, tool, Duration::from_secs(30)) {
         return Err(format!("first: {tool} was never called"));
     }
     let from = now();
     std::thread::sleep(HELD);
     let until = now();
     let words = table.release()?;
-    let turns = open.until_turns(3)?;
+    let turns = open.until_due()?;
     let meanwhile = |requests: &[Request]| {
         requests
             .iter()
@@ -396,7 +397,7 @@ fn cloud_tasks(run: &Run) -> Problems {
     let example = one(run)?;
     run.plays([], DONE);
     let (open, _tools) = opens(run, &example, example.seat.tools.clone())?;
-    open.until_turns(1)?;
+    open.until_due()?;
     open.types("/agents");
     // The client may ask before it has drawn the list, so the list is waited for first.
     let listed = within(LISTING, || open.screen().contains("Command Center"));
@@ -440,12 +441,12 @@ const ALONE: Duration = Duration::from_secs(32 * 60);
 fn left_alone(run: &Run) -> Problems {
     let example = one(run)?;
     run.plays([], DONE);
-    let (open, _tools) = opens(run, &example, example.seat.tools.clone())?;
-    open.until_turns(1)?;
-    for turn in 2..=RECAPPED {
+    let (mut open, _tools) = opens(run, &example, example.seat.tools.clone())?;
+    open.until_due()?;
+    for _ in 2..=RECAPPED {
         std::thread::sleep(Duration::from_secs(3));
         open.asks(run.check.game.returning);
-        open.until_turns(turn)?;
+        open.until_due()?;
     }
     std::thread::sleep(Duration::from_secs(3));
     look_in(run)?;

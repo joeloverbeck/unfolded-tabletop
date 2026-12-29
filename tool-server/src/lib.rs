@@ -176,7 +176,7 @@ mod record;
 mod serving;
 mod signals;
 
-pub use record::{Entry, Kept, Record};
+pub use record::{Entry, Kept, Record, Requests, ToolRequest};
 
 use serde::Deserialize;
 use serde_json::Value;

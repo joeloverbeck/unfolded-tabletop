@@ -9,7 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unfolded_client_launch::{Client, Start};
-use unfolded_client_terminals::{Arriving, Heard, Missing, Terminals, Unopened, Window};
+use unfolded_client_terminals::{Arriving, Heard, Missing, NotWoken, Terminals, Unopened, Window};
 
 /// What the stand-in shows before the line to type into it.
 const MARKER: &str = "It's #1, 100% sure; type: ";
@@ -25,7 +25,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// - `list` and `call` add the session's requests to the record; `prompt=GLYPH` shows a
 ///   prompt; `works` redraws for the rest of its life, and `ticks` a number
 ///   every 1.1 seconds; `retries` shows once that its turn runs; `end` ends it;
-/// - a number waits that many tenths of a second; `busy` takes the next Ctrl-C to end a
+/// - `on-key` calls the table at the first character, before Enter;
+///   `wait=NAME` waits for the test to leave a file next to the log;
+///   a number waits that many tenths of a second; `busy` takes the next Ctrl-C to end a
 ///   turn, and `deaf` takes no notice of any.
 ///
 /// Once its part is over it reads what is typed. Ctrl-C twice within a second ends it.
@@ -58,6 +60,8 @@ for step; do
     line=*) printf '%s%s\n' "$marker" "${step#line=}"; printf '\033[2J\033[H' ;;
     list) asked tools/list; listed=1 ;;
     call) asked tools/call ;;
+    on-key) IFS= read -r -n 1 part && asked tools/call ;;
+    wait=*) while [[ ! -e $log.${step#wait=} ]]; do hear 0.1; done ;;
     prompt=*) printf '%s ' "${step#prompt=}"; shown=1 ;;
     busy) busy=1 ;;
     deaf) deaf=1 ;;
@@ -125,6 +129,11 @@ impl Table {
 
     fn log(&self, seat: &str) -> String {
         std::fs::read_to_string(self.log_path(seat)).unwrap_or_default()
+    }
+
+    /// Let the stand-in pass its `wait` step.
+    fn signal(&self, seat: &str, name: &str) {
+        std::fs::write(self.log_path(seat).with_added_extension(name), "").unwrap();
     }
 
     /// Wait until `seat`'s stand-in has logged `line`.
@@ -335,6 +344,17 @@ fn a_session_that_stays_silent_is_told_and_what_an_earlier_one_did_does_not_coun
     let patience = Duration::from_secs(5);
     assert_eq!(table.calls(&red, patience), [Heard::Silent]);
     assert!(table.terminals.is_open("red"));
+
+    // A record unavailable at opening does not give a new session credit for
+    // an earlier one's call when it becomes readable.
+    let path = table.folder("blue").with_extension("jsonl");
+    std::fs::create_dir(&path).unwrap();
+    let blue = table
+        .opens("blue", Client::Codex, Start::Continued, &["prompt=›"])
+        .unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(path, earlier).unwrap();
+    assert_eq!(table.calls(&blue, Duration::ZERO), [Heard::Silent]);
 }
 
 #[test]
@@ -373,6 +393,7 @@ fn a_game_that_gives_up_hears_nothing_more() {
     table.until_logged("red", "typed");
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(typed(&table.log("red")), ["typed when ready: Sit down."]);
+    assert_eq!(table.calls(&red, Duration::ZERO), [Heard::Called]);
 }
 
 #[test]
@@ -399,6 +420,141 @@ fn a_client_whose_window_is_open_goes_on_with_a_line_typed_into_it() {
     assert_eq!(table.terminals.folder("blue"), None);
     let nobody = table.terminals.wake("blue", Client::Codex, "Go on.");
     assert!(nobody.is_none());
+}
+
+#[test]
+fn wake_waits_for_idle_and_hears_only_calls_since_the_attempt() {
+    let table = Table::new();
+    let part = [
+        "list",
+        "wait=ready",
+        "call",
+        "prompt=›",
+        "wait=answer",
+        "call",
+    ];
+    let red = table
+        .opens("red", Client::Codex, Start::Fresh, &part)
+        .unwrap();
+    table.until_logged("red", "pid ");
+
+    // Let the client finish its turn while Wake is waiting.
+    let stopped = || {
+        table.signal("red", "ready");
+        false
+    };
+    let again = table
+        .terminals
+        .wake_when_idle("red", Client::Codex, "Go on.", PATIENCE, &stopped)
+        .unwrap();
+    table.until_logged("red", "typed");
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Go on."]);
+    assert_eq!(table.calls(&red, Duration::ZERO), [Heard::Called]);
+    assert_eq!(table.calls(&again, Duration::ZERO), [Heard::Silent]);
+    table.signal("red", "answer");
+    assert_eq!(table.calls(&again, PATIENCE), [Heard::Called]);
+}
+
+#[test]
+fn wake_finishes_an_idle_observation_past_the_deadline_and_sends_enter_even_if_answered() {
+    let table = Table::new();
+    let client = Client::Codex;
+    let red = table
+        .opens("red", client, Start::Fresh, &["prompt=›", "list", "on-key"])
+        .unwrap();
+    assert_eq!(
+        table.arrives(&red, PATIENCE),
+        [Heard::Connected, Heard::Up(None)]
+    );
+
+    // Patience expires during the two seconds it takes to see that the client
+    // is idle. The game gives up on hearing a call, here during the keystrokes.
+    let stopped = || table.calls(&red, Duration::ZERO) == [Heard::Called];
+    let again = table
+        .terminals
+        .wake_when_idle("red", client, "Go on.", Duration::from_secs(1), &stopped)
+        .unwrap();
+    table.until_logged("red", "typed");
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Go on."]);
+    assert_eq!(table.calls(&again, Duration::ZERO), [Heard::Called]);
+}
+
+#[test]
+fn wake_distinguishes_a_lost_window_from_a_busy_or_cancelled_wait() {
+    let table = Table::new();
+    let client = Client::ClaudeCode;
+    let part = ["list", "retries", "wait=close", "end"];
+    table.opens("red", client, Start::Fresh, &part).unwrap();
+    table.until_logged("red", "drew");
+    let wake = |stopped: &dyn Fn() -> bool| {
+        table
+            .terminals
+            .wake_when_idle("red", client, "Go on.", Duration::ZERO, stopped)
+            .unwrap_err()
+    };
+    assert_eq!(wake(&|| true), NotWoken::Cancelled);
+    assert_eq!(wake(&|| false), NotWoken::Busy);
+    let close = || {
+        table.signal("red", "close");
+        table.until_closed("red");
+        false
+    };
+    assert_eq!(wake(&close), NotWoken::Gone);
+    assert_eq!(wake(&|| false), NotWoken::Gone);
+    assert!(typed(&table.log("red")).is_empty());
+}
+
+#[test]
+fn wake_loses_the_window_if_it_closes_just_before_typing() {
+    let table = Table::new();
+    let client = Client::Codex;
+    let part = ["prompt=›", "list", "call", "wait=close", "end"];
+    let red = table.opens("red", client, Start::Fresh, &part).unwrap();
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+    let close = || {
+        table.signal("red", "close");
+        table.until_closed("red");
+        false
+    };
+    let wake = table
+        .terminals
+        .wake_when_idle("red", client, "Go on.", PATIENCE, &close);
+    assert_eq!(wake.unwrap_err(), NotWoken::Gone);
+    assert!(typed(&table.log("red")).is_empty());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn wake_can_be_cancelled_after_reading_the_record_and_before_typing() {
+    use inotify::{Inotify, WatchMask};
+
+    let table = Table::new();
+    let client = Client::Codex;
+    let red = table
+        .opens("red", client, Start::Fresh, &["prompt=›", "list", "call"])
+        .unwrap();
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+
+    // Nothing else reads this record while Wake waits. Cancel only once it
+    // has finished finding the starting point for the next call.
+    let watch = Inotify::init().unwrap();
+    let path = table.folder("red").with_extension("jsonl");
+    watch.watches().add(path, WatchMask::CLOSE_NOWRITE).unwrap();
+    let watch = std::cell::RefCell::new(watch);
+    let stopped = || match watch.borrow_mut().read_events(&mut [0; 1024]) {
+        Ok(mut events) => events.next().is_some(),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(e) => panic!("{e}"),
+    };
+    let wake = table
+        .terminals
+        .wake_when_idle("red", client, "Go on.", PATIENCE, &stopped);
+    assert_eq!(wake.unwrap_err(), NotWoken::Cancelled);
+
+    // A later line would also reveal any text left waiting for Enter.
+    table.terminals.wake("red", client, "Instead.").unwrap();
+    table.until_logged("red", "Instead.");
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Instead."]);
 }
 
 #[test]

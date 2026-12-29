@@ -218,7 +218,9 @@ pub struct Call<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Part {
-    /// Every kind of seat that the game has ([`Game::examples`]), for one turn each.
+    /// Each kind of seat in [`Game::examples`] takes two model turns through the game's
+    /// launcher, one to call [`Check::look`] and one to receive its result. Codex also
+    /// takes one turn per kind in a separate session with a stand-in tool server.
     Seats,
     /// Two seats at the game's own table, which closes and opens again.
     Sitting,

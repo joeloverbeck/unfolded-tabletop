@@ -1,7 +1,8 @@
 //! Seam: [`Record`], as a game reads back what a seat's sessions asked and were told.
 
 use serde_json::json;
-use unfolded_tool_server::{Kept, Record};
+use std::io::Write;
+use unfolded_tool_server::{Kept, Record, ToolRequest};
 
 /// Lines in the form that Campaign Unfolded's own server keeps at `1842ca1`, with one torn
 /// as it was written.
@@ -68,4 +69,101 @@ fn a_record_that_is_not_there_is_an_error_and_not_an_empty_one() {
     let missing = record.read().unwrap_err();
 
     assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn following_from_the_start_finds_earlier_calls_and_then_only_new_requests() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = Record::of(&folder.path().join("ilse-1"));
+    let mut file = std::fs::File::create(record.path()).unwrap();
+    file.write_all(
+        br#"{"session":1}
+{"received":{"id":1,"method":"tools/call","params":{"name":"look_around"}}}
+{"sent":{"method":"tools/call","params":{"name":"look"}}}
+{"received":{"id":2,"method":"ping","params":{"name":"look"}}}
+{"received":"tools/call look"}
+{"received":{"id":3,"method":"tools/list"}}
+"#,
+    )
+    .unwrap();
+
+    let mut requests = record.requests();
+    assert_eq!(
+        requests.read().unwrap(),
+        [
+            ToolRequest::Call(Some("look_around".into())),
+            ToolRequest::List
+        ]
+    );
+    assert!(requests.read().unwrap().is_empty());
+
+    file.write_all(
+        br#"{"received":{"id":4,"method":"tools/call","params":{"name":"look"}}}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        requests.read().unwrap(),
+        [ToolRequest::Call(Some("look".into()))]
+    );
+}
+
+#[test]
+fn a_request_counts_once_when_its_line_is_complete() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = Record::of(&folder.path().join("ilse-1"));
+    let mut file = std::fs::File::create(record.path()).unwrap();
+    let mut requests = record.requests();
+    file.write_all(
+        br#"{"received":{"method":"tools/call"
+{"received":{"id":1,"method":"tools/list"}}
+{"received":{"id":2,"method":"tools/call","params":{"name":"li"#,
+    )
+    .unwrap();
+    assert_eq!(requests.read().unwrap(), [ToolRequest::List]);
+
+    file.write_all(br#"sten"}}}"#).unwrap();
+    assert!(requests.read().unwrap().is_empty());
+    file.write_all(b"\n").unwrap();
+    assert_eq!(
+        requests.read().unwrap(),
+        [ToolRequest::Call(Some("listen".into()))]
+    );
+    assert!(requests.read().unwrap().is_empty());
+}
+
+#[test]
+fn following_from_now_leaves_even_an_unfinished_old_line_behind() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = Record::of(&folder.path().join("ilse-1"));
+    let mut file = std::fs::File::create(record.path()).unwrap();
+    file.write_all(
+        br#"{"received":{"id":1,"method":"tools/call"}}
+{"sent":"#,
+    )
+    .unwrap();
+    let mut requests = record.requests_from_now().unwrap();
+    file.write_all(
+        br#"{"received":{"id":2,"method":"tools/call"}}
+{"received":{"id":3,"method":"tools/list"}}
+"#,
+    )
+    .unwrap();
+    assert_eq!(requests.read().unwrap(), [ToolRequest::List]);
+}
+
+#[test]
+fn a_record_can_first_appear_during_the_wait() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = Record::of(&folder.path().join("ilse-1"));
+    let mut requests = record.requests_from_now().unwrap();
+    assert!(requests.read().unwrap().is_empty());
+    assert!(!record.path().exists());
+    std::fs::write(
+        record.path(),
+        br#"{"received":{"id":1,"method":"tools/call"}}
+"#,
+    )
+    .unwrap();
+    assert_eq!(requests.read().unwrap(), [ToolRequest::Call(None)]);
 }
