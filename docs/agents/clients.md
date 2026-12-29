@@ -48,9 +48,9 @@ Not known: the providers' real answers. No live run has reached a limit or lost 
 
 Stand-in, Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-29, with a picture of the screen about every 40 milliseconds. `Terminals::is_idle` rests on it.
 
-- **Both show their prompt during a turn,** so a prompt on the screen does not say that a client waits there. Both also show `esc to interrupt` then, and Codex was seen to show it no more at its prompt.
+- **Both show their prompt during a turn,** so a prompt on the screen does not say that a client waits there. Both also show `esc to interrupt` then, and neither does once it waits at its prompt.
 - **A screen can rest during a turn.** Codex's `Working (12s • esc to interrupt)` counts seconds, and nothing else moved while its model held the turn: the screen stayed the same for up to 1.06 seconds. Claude Code's animation rested for 0.47 seconds at most.
-- **Claude Code gives a model call up after five minutes without an answer.** It then shows `API error · retrying… · attempt 1/10`, and its screen stood still for more than two seconds at a time.
+- **Claude Code gives a model call up after five minutes without an answer.** It then shows `API error · retrying… · attempt 1/10`, its screen stood still for more than two seconds at a time, and `esc to interrupt` stayed on it.
 
 ## Claude Code
 
