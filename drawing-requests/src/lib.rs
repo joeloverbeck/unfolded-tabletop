@@ -1,5 +1,5 @@
 //! Hands the owner one drawing request at a time and files what they download from Gemini's web
-//! chat, on a Linux desktop. It never drives the browser and calls no service: the owner
+//! chat, on a GNOME desktop. It never drives the browser and calls no service: the owner
 //! attaches the pictures, sends the prompt and downloads what comes back.
 //!
 //! A game gives it a name and a folder of its own, from a program that it starts in a terminal:
@@ -24,24 +24,28 @@
 //!
 //! A drawing arrives in the folder under its name, with the bytes that were downloaded, and
 //! `receipt.txt` says of each what was sent for it. Nothing filed is ever replaced: a second
-//! attempt gets a folder of its own.
+//! attempt gets a folder of its own. `failed-sends.txt` counts the times that the owner said
+//! Gemini had failed. Keep the game's folder out of Git where the pictures aren't to be published.
 //!
 //! # The command
 //!
 //! Without a word after it, the game's command hands over the first request, by name, that lacks
-//! a picture. Any part of a name picks that request, and `list` shows them all with the sends
-//! used. It copies the prompt, opens Gemini and the pictures, and waits for a new
+//! a picture. With a request's name, or a part that only one name has, it hands over that one, and
+//! `list` shows them all with the sends used. A folder that isn't there holds no requests.
+//!
+//! It copies the prompt, opens Gemini and the pictures, and waits for a new
 //! `Gemini_Generated_Image` in Downloads. With several names each download gets the next one, and
 //! a number that the owner types puts another name first. A picture that looks like a preview, or
 //! several that arrive together, wait for the owner's word. A picture that was filed already is
 //! left alone. A download is removed from Downloads once its copy has been read back. When the
-//! last one is there, the folder of pictures closes.
+//! last one is there, the window with the pictures closes, unless it has other tabs.
 //!
 //! # What it needs
 //!
-//! `xdg-open`, `xdg-user-dir`, `notify-send`, GNOME's file manager with `busctl`, and `wl-copy`
-//! and `wl-paste` from `wl-clipboard`. Without the clipboard it opens the prompt as text, and
-//! without an answer from the file manager it asks the owner to close the folder.
+//! `xdg-open`, `xdg-user-dir` and GNOME's file manager, `nautilus`: without one of them it stops.
+//! It copies with `wl-copy` and `wl-paste` from `wl-clipboard`, and opens the prompt as text where
+//! they fail. It closes the window through `busctl`, or asks the owner to. `notify-send` may be
+//! missing.
 //!
 //! The tests run the whole program against stand-ins for these. None holds Gemini's page, the
 //! names that it gives its downloads, or the real file manager.
@@ -52,7 +56,8 @@ mod request;
 use anyhow::{Result, bail, ensure};
 use inbox::Inbox;
 use request::{Picture, Request};
-use std::path::Path;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -100,9 +105,9 @@ fn choose<'a>(all: &'a [Request], word: &str) -> Result<&'a Request> {
         _ => bail!("{word} fits several drawings. Use list to see their full names."),
     };
     if request.next(0).is_none() {
-        let folder = request.images_dir();
-        let folder = folder.parent().unwrap_or(&folder).display();
-        bail!("{} is already drawn, in {folder}", request.name);
+        let filed = request.drawings.iter().filter_map(|it| request.filed(it));
+        let filed: Vec<_> = filed.map(|it| it.display().to_string()).collect();
+        bail!("{} is already drawn: {}", request.name, filed.join("\n"));
     }
     Ok(request)
 }
@@ -128,10 +133,9 @@ fn list(all: &[Request]) -> Result<()> {
 
 fn hand_over(app: &str, request: &Request, all: &[Request]) -> Result<()> {
     let sent = request.check()?;
-    let Some(mut next) = request.next(0) else {
+    let Some(next) = request.next(0) else {
         return Ok(());
     };
-    let several = request.drawings.len() > 1;
     // Watch first, so nothing downloaded after this point can be missed.
     let mut inbox = Inbox::open(desktop::downloads()?)?;
     let keys = keyboard();
@@ -148,23 +152,30 @@ fn hand_over(app: &str, request: &Request, all: &[Request]) -> Result<()> {
   f  Gemini failed, so count the send  l  use a picture I already downloaded
   q  stop, and carry on later          (type the letter, then Enter)\n
 Waiting for the download. I'll rename it, file it and close.",
-        request.pictures()?.len(),
+        request.attachments()?.len(),
         what_to_download(request)
     );
-    if several {
-        println!("The next download is {}.", request.drawings[next]);
-    }
-
-    // Pictures that need a word from the owner: one that looks small, or several at once.
-    let mut held: Vec<Picture> = Vec::new();
-    loop {
+    let mut filing = Filing {
+        app,
+        request,
+        all,
+        sent,
+        next,
+        held: Vec::new(),
+    };
+    filing.say_what_is_next();
+    while request.next(0).is_some() {
         let typed = match keys.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => Some(line),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => bail!("Run this in a terminal."),
         };
-        let mut arrived = inbox.settled()?;
-        let mut chosen = None;
+        // A typed answer belongs to the question on the screen. Without a question, a picture
+        // that is landing was downloaded before the word was typed, so it comes first.
+        let asked = !filing.held.is_empty();
+        if typed.is_some() && !asked {
+            filing.arrive(inbox.all_settled()?)?;
+        }
         match typed.as_deref() {
             Some("q") => {
                 println!("Stopped. Run the same command to carry on.");
@@ -176,87 +187,181 @@ Waiting for the download. I'll rename it, file it and close.",
                 request.record_failed_send()?;
                 println!("Counted. Send the same prompt again, or type q to stop.");
             }
-            Some("l") => match inbox.latest_since(request.written()?)? {
-                Some(file) => arrived.push(file),
-                None => println!("No Gemini picture has arrived since this drawing was prepared."),
-            },
-            Some("") if held.len() == 1 => chosen = held.pop(),
-            Some(n) if held.len() > 1 => {
-                chosen = number(n, held.len()).map(|n| held.swap_remove(n));
+            Some("l") => {
+                let mut missed = inbox.landed_since(request.written()?)?;
+                if !request.is_for_several() {
+                    missed = missed.pop().into_iter().collect();
+                }
+                if missed.is_empty() {
+                    println!("No Gemini picture has arrived since this drawing was prepared.");
+                }
+                filing.arrive(missed)?;
             }
-            Some(n) if several && !n.is_empty() => {
-                if let Some(n) = number(n, request.drawings.len()) {
-                    let drawing = &request.drawings[n];
-                    if request.filed(drawing).is_some() {
-                        println!("{drawing} is already here.");
-                    } else {
-                        next = n;
-                        println!("The next download is {drawing}.");
+            Some(answer) if asked || filing.held.is_empty() => filing.answer(answer)?,
+            _ => (),
+        }
+        filing.arrive(inbox.settled()?)?;
+    }
+
+    if let Err(e) = desktop::close_folder(&request.images_dir()) {
+        println!("Please close the picture folder yourself ({e:#}).");
+    }
+    desktop::notify(
+        app,
+        &format!("{} is saved. You can close the Gemini tab.", request.name),
+    );
+    Ok(())
+}
+
+/// The downloads of one request, on their way to their names.
+struct Filing<'a> {
+    app: &'a str,
+    request: &'a Request,
+    all: &'a [Request],
+    sent: String,
+    /// The drawing that the next download is.
+    next: usize,
+    /// Pictures that need a word from the owner, in the order in which they came: one that looks
+    /// small, or several at once.
+    held: Vec<Picture>,
+}
+
+impl Filing<'_> {
+    fn wanted(&self) -> &str {
+        &self.request.drawings[self.next]
+    }
+
+    fn say_what_is_next(&self) {
+        if self.request.is_for_several() {
+            println!("The next download is {}.", self.wanted());
+        }
+    }
+
+    /// Files a full-size picture that comes alone, and asks about any others. Whatever is asked
+    /// about stays in the question until it has a name.
+    fn arrive(&mut self, files: Vec<PathBuf>) -> Result<()> {
+        let mut fresh: Vec<Picture> = Vec::new();
+        for file in files {
+            if self.held.iter().any(|it| it.is_at(&file)) {
+                continue;
+            }
+            match Picture::read(&file) {
+                Ok(picture) => {
+                    let filed = self.all.iter().find_map(|it| it.holds(&picture));
+                    let mut others = self.held.iter().chain(&fresh);
+                    let other = others.find(|it| it.is_the_same_as(&picture));
+                    match filed.map(str::to_owned).or(other.map(Picture::name)) {
+                        Some(same) => println!(
+                            "{} is the same picture as {same}. Still waiting.",
+                            picture.name()
+                        ),
+                        None => fresh.push(picture),
                     }
+                }
+                Err(e) => println!("Could not read {} ({e}). Still waiting.", file.display()),
+            }
+        }
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        // After a preview comes the full size of the same picture.
+        self.held.retain(|it| !it.looks_like_a_preview());
+        self.held.append(&mut fresh);
+        match &self.held[..] {
+            [one] if !one.looks_like_a_preview() => self.file(0)?,
+            _ => self.ask(),
+        }
+        Ok(())
+    }
+
+    fn ask(&self) {
+        let wanted = self.wanted();
+        match &self.held[..] {
+            [] => (),
+            [one] if one.looks_like_a_preview() => println!(
+                "{} is only {}, so it may be the preview. Choose Download full size, or press Enter to keep it.",
+                one.name(),
+                one.size()
+            ),
+            [one] => println!("Press Enter to file {} as {wanted}.", one.name()),
+            several => {
+                println!(
+                    "Several pictures arrived. Type the number of {wanted}, or 0 if it is none of them:"
+                );
+                for (i, p) in several.iter().enumerate() {
+                    println!("  {}  {}, {}", i + 1, p.name(), p.size());
+                }
+            }
+        }
+    }
+
+    /// Enter keeps the one picture that is held. A number picks one of several, and otherwise the
+    /// name for the next download.
+    fn answer(&mut self, typed: &str) -> Result<()> {
+        match (typed, self.held.len()) {
+            ("", 1) => self.file(0)?,
+            (_, 2..) => match number_or_say(typed, 0..=self.held.len()) {
+                Some(0) => self.none_of_them(),
+                Some(n) => self.file(n - 1)?,
+                None => (),
+            },
+            ("", _) => (),
+            _ if self.request.is_for_several() => {
+                if let Some(n) = number_or_say(typed, 1..=self.request.drawings.len()) {
+                    self.name_next(n - 1);
                 }
             }
             _ => (),
         }
+        Ok(())
+    }
 
-        let mut fresh = Vec::new();
-        for file in arrived {
-            match Picture::read(&file) {
-                Ok(p) => match all.iter().find_map(|r| r.holds(&p)) {
-                    Some(drawing) => println!(
-                        "{} is the same picture as {drawing}. Still waiting.",
-                        p.name()
-                    ),
-                    None => fresh.push(p),
-                },
-                Err(e) => println!("Could not read {} ({e}). Still waiting.", file.display()),
+    fn name_next(&mut self, drawing: usize) {
+        let name = &self.request.drawings[drawing];
+        if self.request.filed(name).is_some() {
+            println!("{name} is already here.");
+        } else {
+            self.next = drawing;
+            self.say_what_is_next();
+            self.ask();
+        }
+    }
+
+    /// Asks for the name after this one, or waits on where no other is to come.
+    fn none_of_them(&mut self) {
+        match self.request.next(self.next + 1) {
+            Some(other) if other != self.next => {
+                self.next = other;
+                self.ask();
+            }
+            _ => {
+                self.held.clear();
+                println!("Still waiting for {}.", self.wanted());
             }
         }
-        if !fresh.is_empty() {
-            held = fresh;
-            if held.len() > 1 {
-                which(&held, &request.drawings[next]);
-            } else if held[0].looks_like_a_preview() {
-                println!(
-                    "That one is only {}, so it may be the preview. Choose Download full size, or press Enter to keep it.",
-                    held[0].size()
-                );
-            } else {
-                chosen = held.pop();
-            }
+    }
+
+    fn file(&mut self, held: usize) -> Result<()> {
+        let picture = self.held.remove(held);
+        let drawing = self.wanted().to_owned();
+        let saved = self.request.receive(&drawing, &picture, &self.sent)?;
+        println!("\nSaved {} as\n{}", picture.size(), saved.display());
+        if let Some(next) = self.request.next(self.next) {
+            self.next = next;
+            self.say_what_is_next();
+            let next = self.wanted();
+            desktop::notify(self.app, &format!("{drawing} is saved. Next: {next}."));
+            self.ask();
         }
-        if let Some(picture) = chosen {
-            let drawing = &request.drawings[next];
-            let saved = request.receive(drawing, &picture, &sent)?;
-            println!("\nSaved {} as\n{}", picture.size(), saved.display());
-            if let Some(waiting) = request.next(next) {
-                next = waiting;
-                let waiting = &request.drawings[next];
-                println!("The next download is {waiting}.");
-                desktop::notify(app, &format!("{drawing} is saved. Next: {waiting}."));
-                match &held[..] {
-                    [] => (),
-                    [one] => println!("Press Enter to file {} as {waiting}.", one.name()),
-                    _ => which(&held, waiting),
-                }
-                continue;
-            }
-            if let Err(e) = desktop::close_folder(&request.images_dir()) {
-                println!("Please close the picture folder yourself ({e:#}).");
-            }
-            desktop::notify(
-                app,
-                &format!("{} is saved. You can close the Gemini tab.", request.name),
-            );
-            return Ok(());
-        }
+        Ok(())
     }
 }
 
 /// The third step, with the names in the order in which the chat gives the pictures.
 fn what_to_download(request: &Request) -> String {
-    let [_, _, ..] = &request.drawings[..] else {
+    if !request.is_for_several() {
         return "When the picture appears, choose Download full size.".to_owned();
-    };
+    }
     let mut step =
         String::from("When the pictures appear, choose Download full size on each, in this order:");
     for (i, drawing) in request.drawings.iter().enumerate() {
@@ -264,24 +369,16 @@ fn what_to_download(request: &Request) -> String {
         let here = if here { "  (already here)" } else { "" };
         step += &format!("\n       {}  {drawing}{here}", i + 1);
     }
-    step + "\n     For another order, type a picture's number before you download it."
+    step + "\n     For another order, wait until the last one is saved, type a number and then download."
 }
 
-/// The place in a list that somebody typed, counted from 0.
-fn number(typed: &str, most: usize) -> Option<usize> {
-    let number = typed.parse::<usize>().ok();
-    let number = number.filter(|n| (1..=most).contains(n));
+/// The number that was typed. If it is none of these, says which would do.
+fn number_or_say(typed: &str, these: RangeInclusive<usize>) -> Option<usize> {
+    let number = typed.parse().ok().filter(|n| these.contains(n));
     if number.is_none() {
-        println!("Type a number from 1 to {most}.");
+        println!("Type a number from {} to {}.", these.start(), these.end());
     }
-    number.map(|n| n - 1)
-}
-
-fn which(held: &[Picture], drawing: &str) {
-    println!("Several pictures arrived. Type the number of {drawing}:");
-    for (i, p) in held.iter().enumerate() {
-        println!("  {}  {}, {}", i + 1, p.name(), p.size());
-    }
+    number
 }
 
 fn offer_prompt(request: &Request) {

@@ -1,7 +1,6 @@
 //! Notices finished Gemini downloads that arrive while we wait.
 use anyhow::Result;
 use inotify::{Inotify, WatchMask};
-use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,7 +11,7 @@ const SETTLE: Duration = Duration::from_millis(700);
 pub struct Inbox {
     dir: PathBuf,
     watch: Inotify,
-    arrived: BTreeSet<PathBuf>,
+    arrived: Vec<PathBuf>,
     last: Instant,
 }
 
@@ -33,7 +32,7 @@ impl Inbox {
         Ok(Self {
             dir,
             watch,
-            arrived: BTreeSet::new(),
+            arrived: Vec::new(),
             last: Instant::now(),
         })
     }
@@ -45,7 +44,10 @@ impl Inbox {
             Ok(events) => {
                 for name in events.filter_map(|e| e.name).filter_map(|n| n.to_str()) {
                     if from_gemini(name) {
-                        self.arrived.insert(self.dir.join(name));
+                        let file = self.dir.join(name);
+                        if !self.arrived.contains(&file) {
+                            self.arrived.push(file);
+                        }
                         self.last = Instant::now();
                     }
                 }
@@ -62,19 +64,29 @@ impl Inbox {
             .collect())
     }
 
-    /// The newest Gemini picture that landed after `since`, for one downloaded while we were closed.
-    pub fn latest_since(&self, since: SystemTime) -> Result<Option<PathBuf>> {
-        let mut newest = None;
+    /// The new files, together with whatever is landing at this moment.
+    pub fn all_settled(&mut self) -> Result<Vec<PathBuf>> {
+        loop {
+            let files = self.settled()?;
+            if !files.is_empty() || self.arrived.is_empty() {
+                return Ok(files);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The Gemini pictures that landed after `since`, oldest first, for those downloaded while
+    /// we were closed.
+    pub fn landed_since(&self, since: SystemTime) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
             let landed = entry.metadata()?.modified()?;
-            if entry.file_name().to_str().is_some_and(from_gemini)
-                && landed >= since
-                && newest.as_ref().is_none_or(|(t, _)| landed > *t)
-            {
-                newest = Some((landed, entry.path()));
+            if entry.file_name().to_str().is_some_and(from_gemini) && landed >= since {
+                found.push((landed, entry.path()));
             }
         }
-        Ok(newest.map(|(_, file)| file))
+        found.sort();
+        Ok(found.into_iter().map(|(_, file)| file).collect())
     }
 }

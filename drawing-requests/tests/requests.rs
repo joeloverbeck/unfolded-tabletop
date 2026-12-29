@@ -43,7 +43,7 @@ impl Desk {
     }
     fn tool(&self, name: &str, body: &str) {
         let file = self.at("bin").join(name);
-        fs::write(&file, format!("#!/bin/bash\n{body}\n")).unwrap();
+        fs::write(&file, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
     }
     /// Answers as GNOME's file manager does: each window, with the folders in its tabs.
@@ -116,6 +116,14 @@ esac"#,
             screen,
         }
     }
+    /// The program doesn't wait for what it opens, so this does.
+    fn opens(&self, what: &str) {
+        let start = Instant::now();
+        while !self.read("opened").contains(what) {
+            assert!(start.elapsed() < PATIENCE, "never opened {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
     fn read(&self, path: &str) -> String {
         fs::read_to_string(self.at(path)).unwrap_or_default()
     }
@@ -180,9 +188,8 @@ fn hands_over_the_next_request_and_files_the_new_download() {
     let run = desk.draw(&[]);
     run.sees("Waiting for the download");
     assert_eq!(desk.read("clipboard"), "Draw the lighthouse.\n“Wide.”");
-    let opened = desk.read("opened");
-    assert!(opened.contains("https://gemini.google.com/app"));
-    assert!(opened.contains(desk.at("requests/5-A/images").to_str().unwrap()));
+    desk.opens("https://gemini.google.com/app");
+    desk.opens(desk.at("requests/5-A/images").to_str().unwrap());
 
     fs::write(desk.at("Downloads/holiday.jpg"), b"unrelated").unwrap();
     let sent = desk.download("Gemini_Generated_Image_new.jpeg", 2720, 1530);
@@ -268,7 +275,7 @@ fn without_a_working_clipboard_the_prompt_opens_as_text() {
     let run = desk.draw(&[]);
     run.sees("Waiting for the download");
     run.sees("prompt.txt");
-    assert!(desk.read("opened").contains("5-A/prompt.txt"));
+    desk.opens("5-A/prompt.txt");
 }
 
 #[test]
@@ -514,6 +521,116 @@ fn two_pictures_at_once_can_both_be_filed() {
     let filed = |name: &str| fs::read(desk.at("requests/lea-B").join(name)).unwrap();
     assert!(filed("lea-worried.jpg") == worried);
     assert!(filed("lea-furious.jpg") == furious);
+}
+
+/// A request for three pictures, handed over and waiting for the first.
+fn three_wanted(desk: &Desk) -> Running {
+    desk.request("lea-B", "Draw.", &["01-lea.png"]);
+    desk.names("lea-B", "lea-worried\nlea-annoyed\nlea-furious\n");
+    let run = desk.draw(&[]);
+    run.sees("The next download is lea-worried.");
+    run
+}
+fn filed(desk: &Desk, name: &str) -> Vec<u8> {
+    fs::read(desk.at(&format!("requests/lea-B/lea-{name}.jpg"))).unwrap_or_default()
+}
+
+#[test]
+fn a_picture_that_lands_during_a_question_joins_the_ones_asked_about() {
+    let desk = Desk::new();
+    let mut run = three_wanted(&desk);
+    let [first, second, third] = [1790, 1792, 1794].map(|wide| picture("x", wide, 2240));
+    desk.lands("Gemini_Generated_Image_1.jpeg", &first);
+    desk.lands("Gemini_Generated_Image_2.jpeg", &second);
+    run.sees("Type the number of lea-worried");
+    desk.lands("Gemini_Generated_Image_3.jpeg", &third);
+    run.sees("3  Gemini_Generated_Image_3.jpeg");
+    run.types("3");
+    run.sees("Type the number of lea-annoyed");
+    run.types("1");
+    run.sees("Press Enter to file Gemini_Generated_Image_2.jpeg as lea-furious");
+    run.types("");
+    assert!(run.ends().0);
+    assert!(filed(&desk, "worried") == third);
+    assert!(filed(&desk, "annoyed") == first);
+    assert!(filed(&desk, "furious") == second);
+}
+
+#[test]
+fn pictures_downloaded_while_the_app_was_closed_are_offered_as_they_came() {
+    let desk = Desk::new();
+    let mut run = three_wanted(&desk);
+    run.types("q");
+    assert!(run.ends().0);
+    let first = desk.download("Gemini_Generated_Image_z.jpeg", 1790, 2240);
+    thread::sleep(Duration::from_millis(30));
+    let second = desk.download("Gemini_Generated_Image_a.jpeg", 1792, 2240);
+    let mut run = desk.draw(&[]);
+    run.sees("Waiting for the download");
+    run.types("l");
+    run.sees("1  Gemini_Generated_Image_z.jpeg");
+    run.types("1");
+    run.sees("Press Enter to file Gemini_Generated_Image_a.jpeg as lea-annoyed");
+    run.types("");
+    run.sees("The next download is lea-furious.");
+    assert!(filed(&desk, "worried") == first);
+    assert!(filed(&desk, "annoyed") == second);
+}
+
+#[test]
+fn a_picture_that_was_downloaded_twice_gets_one_name() {
+    let desk = Desk::new();
+    let run = three_wanted(&desk);
+    let same = picture("x", 1790, 2240);
+    desk.lands("Gemini_Generated_Image_1.jpeg", &same);
+    desk.lands("Gemini_Generated_Image_1 (1).jpeg", &same);
+    run.sees("is the same picture as");
+    run.sees("The next download is lea-annoyed.");
+    assert!(filed(&desk, "worried") == same);
+    assert_eq!(names(&desk.at("Downloads")).len(), 1);
+}
+
+#[test]
+fn a_number_typed_while_a_picture_lands_is_for_the_one_after_it() {
+    let desk = Desk::new();
+    let mut run = three_wanted(&desk);
+    let worried = picture("x", 1790, 2240);
+    desk.lands("Gemini_Generated_Image_1.jpeg", &worried);
+    run.types("3");
+    run.sees("The next download is lea-furious.");
+    assert!(filed(&desk, "worried") == worried);
+}
+
+#[test]
+fn none_of_several_pictures_leaves_that_name_for_later() {
+    let desk = Desk::new();
+    let mut run = three_wanted(&desk);
+    let [annoyed, furious] = [1790, 1792].map(|wide| picture("x", wide, 2240));
+    desk.lands("Gemini_Generated_Image_1.jpeg", &annoyed);
+    desk.lands("Gemini_Generated_Image_2.jpeg", &furious);
+    run.sees("Type the number of lea-worried, or 0 if it is none of them");
+    run.types("0");
+    run.sees("Type the number of lea-annoyed");
+    run.types("1");
+    run.sees("as lea-furious");
+    run.types("");
+    run.sees("Saved 1792");
+    let worried = desk.download("Gemini_Generated_Image_3.jpeg", 1794, 2240);
+    assert!(run.ends().0);
+    assert!(filed(&desk, "worried") == worried);
+    assert!(filed(&desk, "annoyed") == annoyed);
+    assert!(filed(&desk, "furious") == furious);
+}
+
+#[test]
+fn a_list_of_names_that_cannot_be_read_stops_before_anything_opens() {
+    let desk = Desk::new();
+    desk.request("lea-B", "Draw.", &["01-lea.png"]);
+    fs::write(desk.at("requests/lea-B/names.txt"), b"lea-\xff\n").unwrap();
+    let (ok, screen) = desk.draw(&[]).ends();
+    assert!(!ok);
+    assert!(screen.contains("names.txt"), "{screen}");
+    assert_eq!(desk.read("opened") + &desk.read("clipboard"), "");
 }
 
 #[test]

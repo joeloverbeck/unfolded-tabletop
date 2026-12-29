@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use image::{ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -16,7 +16,7 @@ const KINDS: [(ImageFormat, &str); 3] = [
     (ImageFormat::WebP, "webp"),
 ];
 
-/// Full-size Gemini downloads here have been 2336 pixels or more on the long side.
+/// Full-size downloads have had 2240 pixels or more on the long side.
 const FULL_SIZE: u32 = 2000;
 
 fn sha(bytes: &[u8]) -> String {
@@ -61,6 +61,12 @@ impl Picture {
     pub fn size(&self) -> String {
         format!("{} × {}", self.width, self.height)
     }
+    pub fn is_at(&self, file: &Path) -> bool {
+        self.file == file
+    }
+    pub fn is_the_same_as(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
     pub fn looks_like_a_preview(&self) -> bool {
         self.width.max(self.height) < FULL_SIZE
     }
@@ -91,7 +97,10 @@ impl Request {
                 .context("Unnamed request")?
                 .to_string_lossy()
                 .into_owned();
-            let listed = fs::read_to_string(dir.join("names.txt")).unwrap_or_default();
+            let listed = match fs::read_to_string(dir.join("names.txt")) {
+                Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+                listed => listed.with_context(|| format!("Could not read names.txt of {name}"))?,
+            };
             let listed = listed.lines().map(str::trim).filter(|it| !it.is_empty());
             let mut drawings: Vec<_> = listed.map(str::to_owned).collect();
             if drawings.is_empty() {
@@ -118,8 +127,13 @@ impl Request {
         Ok(self.prompt_file().metadata()?.modified()?)
     }
 
+    /// Whether one chat gives several pictures for this request.
+    pub fn is_for_several(&self) -> bool {
+        self.drawings.len() > 1
+    }
+
     /// The pictures to attach, in order.
-    pub fn pictures(&self) -> Result<Vec<PathBuf>> {
+    pub fn attachments(&self) -> Result<Vec<PathBuf>> {
         let mut found = fs::read_dir(self.images_dir())
             .with_context(|| format!("No images folder in {}", self.name))?
             .map(|e| Ok(e?.path()))
@@ -143,7 +157,7 @@ impl Request {
             );
         }
         let mut sent = String::from("Pictures, in order:\n");
-        for (i, file) in self.pictures()?.iter().enumerate() {
+        for (i, file) in self.attachments()?.iter().enumerate() {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let number = format!("{:02}-", i + 1);
             ensure!(
@@ -208,9 +222,14 @@ impl Request {
             .create(true)
             .append(true)
             .open(self.dir.join("receipt.txt"))?;
+        let gap = if receipt.metadata()?.len() > 0 {
+            "\n"
+        } else {
+            ""
+        };
         write!(
             receipt,
-            "Drawing: {}, {}, sha256 {}\nDownloaded as: {}\n\n{sent}\n",
+            "{gap}Drawing: {}, {}, sha256 {}\nDownloaded as: {}\n\n{sent}",
             saved.file_name().unwrap_or_default().to_string_lossy(),
             picture.size(),
             sha(&picture.bytes),
