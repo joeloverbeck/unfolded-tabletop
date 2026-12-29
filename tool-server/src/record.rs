@@ -50,9 +50,9 @@ impl ToolRequest {
 #[derive(Debug)]
 pub struct Requests {
     path: PathBuf,
-    /// Just past the last complete line.
+    /// Where the next read begins. Initially this can be inside an old, torn line.
     offset: u64,
-    /// How far we read, including any unfinished line.
+    /// File length observed so far, including any unfinished line.
     seen: u64,
     /// The first newline will finish a line begun before the wait.
     skip_first: bool,
