@@ -4823,6 +4823,7 @@ dependencies = [
 name = "unfolded-client-terminals"
 version = "0.1.0"
 dependencies = [
+ "inotify",
  "sha2",
  "tempfile",
  "unfolded-client-launch",

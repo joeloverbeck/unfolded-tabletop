@@ -13,3 +13,7 @@ sha2 = "0.10"
 tempfile = "3"
 unfolded-client-launch = { path = "../client-launch" }
 unfolded-tool-server = { path = "../tool-server" }
+
+# The Wake test cancels as soon as the session record has been read.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+inotify = { version = "0.11", default-features = false }

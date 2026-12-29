@@ -143,7 +143,7 @@ pub struct Window<'a> {
     pub marker: &'a str,
 }
 
-/// A seat's client from the moment that its window opened, until it has called the game.
+/// A seat's client from the opening of its window or a Wake attempt until it calls the game.
 #[derive(Clone, Debug)]
 pub struct Arriving {
     pub seat: String,
@@ -253,6 +253,30 @@ pub enum Missing {
     /// It showed no prompt.
     Prompt,
 }
+
+/// Why [`Terminals::wake_when_idle`] left the line untyped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NotWoken {
+    /// The game gave up the attempt.
+    Cancelled,
+    /// The client did not appear idle within the wait.
+    Busy,
+    /// The window was unavailable or tmux refused the line.
+    Gone,
+}
+
+impl fmt::Display for NotWoken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled => "the game cancelled the wait",
+            Self::Busy => "the client is still busy",
+            Self::Gone => "the client's window is unavailable",
+        })
+    }
+}
+
+impl std::error::Error for NotWoken {}
 
 /// Why no window was opened.
 #[derive(Debug)]
@@ -496,8 +520,8 @@ impl Terminals {
     /// Hear the first call of `arriving`'s session, once the client is
     /// [up](Heard::Up). `heard` is told once what came first: that
     /// [call](Heard::Called), the client's [end](Heard::Ended), or
-    /// [silence](Heard::Silent) for `patience` since its window opened. Once `stopped` says
-    /// so, this gives up and tells nothing.
+    /// [silence](Heard::Silent) for `patience` since opening or waking the client. Once
+    /// `stopped` says so, this gives up and tells nothing.
     pub fn first_call(
         &self,
         arriving: &Arriving,
@@ -525,10 +549,61 @@ impl Terminals {
     /// session goes on: [`first_call`](Self::first_call) then hears it, from now. `None`
     /// where the seat has no window open. This takes half a second.
     pub fn wake(&self, seat: &str, client: Client, line: &str) -> Option<Arriving> {
-        let folder = self.folder(seat)?;
-        let arriving = Arriving::now(seat, client, Start::Continued, &folder);
+        let arriving = self.prepare_wake(seat, client)?;
         self.type_line(seat, line);
         Some(arriving)
+    }
+
+    /// Wait for `seat`'s client to be [idle](Self::is_idle), then try to type `line` once.
+    ///
+    /// After a busy observation, check for cancellation, a lost window and expired
+    /// `patience`, in that order. Otherwise retry after half a second. An observation
+    /// that finds the client idle can finish past the deadline.
+    ///
+    /// On idle, find the window's folder and mark the current end of the session record.
+    /// Check `stopped` again right before typing. Once typing begins, send Enter half a
+    /// second later even if the game gives up meanwhile.
+    ///
+    /// Success means an attempt. Use [`first_call`](Self::first_call) with the returned
+    /// [`Arriving`] to hear a call since that mark. Calls during the idle wait do not
+    /// count. The game decides what a new call means for the seat.
+    pub fn wake_when_idle(
+        &self,
+        seat: &str,
+        client: Client,
+        line: &str,
+        patience: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Arriving, NotWoken> {
+        let started = Instant::now();
+        while !self.is_idle(seat, client) {
+            if stopped() {
+                return Err(NotWoken::Cancelled);
+            }
+            if !self.is_open(seat) {
+                return Err(NotWoken::Gone);
+            }
+            if started.elapsed() >= patience {
+                return Err(NotWoken::Busy);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let arriving = self.prepare_wake(seat, client).ok_or(NotWoken::Gone)?;
+        let target = target(seat);
+        if stopped() {
+            return Err(NotWoken::Cancelled);
+        }
+        // The window can close even between the folder lookup and the first key.
+        if !self.type_text(&target, line) {
+            return Err(NotWoken::Gone);
+        }
+        self.enter(&target);
+        Ok(arriving)
+    }
+
+    fn prepare_wake(&self, seat: &str, client: Client) -> Option<Arriving> {
+        let folder = self.folder(seat)?;
+        Some(Arriving::now(seat, client, Start::Continued, &folder))
     }
 
     /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt and no turn
@@ -556,11 +631,20 @@ impl Terminals {
     /// Type `line` into `seat`'s open window, then Enter.
     fn type_line(&self, seat: &str, line: &str) {
         let target = target(seat);
-        self.does(["send-keys", "-t", &target, "-l", "--", line]);
+        self.type_text(&target, line);
+        self.enter(&target);
+    }
+
+    fn type_text(&self, target: &str, line: &str) -> bool {
+        self.asks(["send-keys", "-t", target, "-l", "--", line])
+            .is_some()
+    }
+
+    fn enter(&self, target: &str) {
         // Claude Code takes text and Enter that arrive together as a paste, and does not
         // send it.
         std::thread::sleep(Duration::from_millis(500));
-        self.does(["send-keys", "-t", &target, "Enter"]);
+        self.does(["send-keys", "-t", target, "Enter"]);
     }
 
     /// What `seat`'s window shows. It may hold concealed cards: no caller may pass it on.
