@@ -335,6 +335,17 @@ fn a_session_that_stays_silent_is_told_and_what_an_earlier_one_did_does_not_coun
     let patience = Duration::from_secs(5);
     assert_eq!(table.calls(&red, patience), [Heard::Silent]);
     assert!(table.terminals.is_open("red"));
+
+    // A record unavailable at opening does not give a new session credit for
+    // an earlier one's call when it becomes readable.
+    let path = table.folder("blue").with_extension("jsonl");
+    std::fs::create_dir(&path).unwrap();
+    let blue = table
+        .opens("blue", Client::Codex, Start::Continued, &["prompt=›"])
+        .unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(path, earlier).unwrap();
+    assert_eq!(table.calls(&blue, Duration::ZERO), [Heard::Silent]);
 }
 
 #[test]
@@ -373,6 +384,7 @@ fn a_game_that_gives_up_hears_nothing_more() {
     table.until_logged("red", "typed");
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(typed(&table.log("red")), ["typed when ready: Sit down."]);
+    assert_eq!(table.calls(&red, Duration::ZERO), [Heard::Called]);
 }
 
 #[test]

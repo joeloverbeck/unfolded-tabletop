@@ -61,8 +61,9 @@
 //!   any tools. The launching program shows the line after [`Window::marker`] before it runs
 //!   the client, since it alone knows that the client may play. A fresh Codex session is
 //!   given its line at launch and has none to type.
-//! - **What the session does** is read in its `unfolded_tool_server::Record`: that it listed
-//!   its tools, and that it called one.
+//! - **What the session asks for** is read in its `unfolded_tool_server::Record` from opening
+//!   or waking the client. A request can still be refused. If the record exists but its
+//!   end cannot be found at that moment, neither wait credits the client with a request.
 //! - **Going on or starting afresh** is the game's choice, and
 //!   `unfolded_client_launch::start_of` says whether there is a session to go on with.
 //!   [`Arriving::start`] says which it was, and [`Heard::Ended`] that it failed. What a
@@ -94,10 +95,10 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use unfolded_client_launch::{Client, Start};
-use unfolded_tool_server::{Kept, Record};
+use unfolded_tool_server::{Record, Requests, ToolRequest};
 
 /// The tmux session that holds a table's windows.
 const SESSION: &str = "seats";
@@ -149,9 +150,9 @@ pub struct Arriving {
     pub client: Client,
     /// Whether this is a fresh session or the seat's earlier one, continued.
     pub start: Start,
-    record: Record,
-    /// What the record held before.
-    before: Asked,
+    /// Arrival can pause at connection, and the first call can already be in the
+    /// same read as the list. Keep both observations across waits and clones.
+    following: Arc<Mutex<Following>>,
     opened: Instant,
     /// The line to type, for a client that starts idle.
     line: Option<Shown>,
@@ -160,16 +161,32 @@ pub struct Arriving {
 impl Arriving {
     /// `seat`'s client as it arrives from now, with no line to type.
     fn now(seat: &str, client: Client, start: Start, folder: &Path) -> Self {
-        let record = Record::of(folder);
         Self {
             seat: seat.to_owned(),
             client,
             start,
-            before: Asked::of(&record),
-            record,
+            following: Arc::new(Mutex::new(Following {
+                requests: Record::of(folder).requests_from_now().ok(),
+                asked: Asked::default(),
+            })),
             opened: Instant::now(),
             line: None,
         }
+    }
+
+    fn asked(&self) -> Asked {
+        let mut following = self.following.lock().expect("no thread panics holding it");
+        if let Some(requests) = &mut following.requests
+            && let Ok(new) = requests.read()
+        {
+            for request in new {
+                match request {
+                    ToolRequest::List => following.asked.listed = true,
+                    ToolRequest::Call(_) => following.asked.called = true,
+                }
+            }
+        }
+        following.asked
     }
 }
 
@@ -190,27 +207,17 @@ impl Shown {
     }
 }
 
-/// How many times a seat's sessions asked for their tools, and called one.
-#[derive(Clone, Copy, Debug)]
-struct Asked {
-    lists: usize,
-    calls: usize,
+#[derive(Debug)]
+struct Following {
+    /// None when the starting point was unknown. Never fall back to earlier sessions.
+    requests: Option<Requests>,
+    asked: Asked,
 }
 
-impl Asked {
-    fn of(record: &Record) -> Self {
-        let entries = record.read().unwrap_or_default();
-        let asked = |method: &str| {
-            entries
-                .iter()
-                .filter(|entry| matches!(&entry.kept, Kept::Asked(message) if message["method"] == method))
-                .count()
-        };
-        Self {
-            lists: asked("tools/list"),
-            calls: asked("tools/call"),
-        }
-    }
+#[derive(Clone, Copy, Debug, Default)]
+struct Asked {
+    listed: bool,
+    called: bool,
 }
 
 /// What became of a seat's client as it arrived.
@@ -456,7 +463,7 @@ impl Terminals {
             if stopped() {
                 return;
             }
-            if !connected && Asked::of(&arriving.record).lists > arriving.before.lists {
+            if !connected && arriving.asked().listed {
                 connected = true;
                 heard(Heard::Connected);
                 // Hearing that may have taken the game a while.
@@ -501,7 +508,7 @@ impl Terminals {
         while !stopped() {
             // Whether it is open is asked first, so a call just before its end is heard.
             let open = self.is_open(&arriving.seat);
-            if Asked::of(&arriving.record).calls > arriving.before.calls {
+            if arriving.asked().called {
                 return heard(Heard::Called);
             }
             if !open {

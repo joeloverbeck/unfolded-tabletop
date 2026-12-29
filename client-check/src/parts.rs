@@ -10,7 +10,7 @@ use std::ops::{Deref, DerefMut};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use unfolded_client_launch::{Client, Example, Seat, Start};
-use unfolded_tool_server::{Kept, Record};
+use unfolded_tool_server::{Record, ToolRequest};
 
 /// How long the table holds a call. On 2026-12-12 a seat of Campaign Unfolded's that waited
 /// by model turns made one about every ten seconds.
@@ -130,7 +130,7 @@ fn seats(run: &Run) -> Problems {
         let open = run.open(example.name, &seat.seat, Start::Fresh, program)?;
         let turns = open.until_turns(2)?;
         saw_given(run, &open, example.name, &turns[0]);
-        if !reached(seat, look.tool) {
+        if !reached(seat, look.tool, Duration::ZERO) {
             problems.push(format!(
                 "{}: its call of {} did not reach the game's tool server",
                 example.name, look.tool
@@ -265,12 +265,12 @@ fn in_json(text: &str) -> String {
     quoted[1..quoted.len() - 1].to_owned()
 }
 
-/// Whether a session at `seat` has called `tool` at its tool server.
-fn reached(seat: &Handed, tool: &str) -> bool {
-    let record = Record::of(&seat.seat.folder).read().unwrap_or_default();
-    record.iter().any(|entry| {
-        matches!(&entry.kept, Kept::Asked(message)
-            if message["method"] == "tools/call" && message["params"]["name"] == tool)
+/// The server may already have received the call before we saw the model's turn.
+fn reached(seat: &Handed, tool: &str, patience: Duration) -> bool {
+    let mut requests = Record::of(&seat.seat.folder).requests();
+    let call = ToolRequest::Call(Some(tool.to_owned()));
+    within(patience, || {
+        requests.read().is_ok_and(|new| new.contains(&call))
     })
 }
 
@@ -278,7 +278,7 @@ fn reached(seat: &Handed, tool: &str) -> bool {
 /// and the call returns what the table then answers.
 fn held(run: &Run, open: &Open, seat: &Handed, table: &mut dyn Table) -> Problems {
     let tool = run.check.wait.tool;
-    if !within(Duration::from_secs(30), || reached(seat, tool)) {
+    if !reached(seat, tool, Duration::from_secs(30)) {
         return Err(format!("first: {tool} was never called"));
     }
     let from = now();
