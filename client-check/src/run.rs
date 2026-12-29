@@ -7,7 +7,6 @@ use crate::provider::{Guard, Request, Server, Tls};
 use crate::trace::Traced;
 use crate::{Check, Part, Stop, Stuck, claude, stuck, within};
 use serde_json::json;
-use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -237,6 +236,7 @@ impl<'a> Run<'a> {
         let due = {
             let mut script = self.script();
             script.instructions.push(seat.instructions.clone());
+            // Count the steps and final reply before the client can consume a step.
             script.steps.len() + 1
         };
         let line = match start {
@@ -285,7 +285,7 @@ impl<'a> Run<'a> {
             name: name.to_owned(),
             seat: seat.clone(),
             from,
-            due: Cell::new(due),
+            due,
             kept,
             launched: prepared.is_none(),
             _prepared: prepared,
@@ -359,8 +359,8 @@ pub(crate) struct Open<'a> {
     seat: Seat,
     /// How many requests the fake model had received before it.
     from: usize,
-    /// How many turns the model's part and the lines typed to it ask of it.
-    due: Cell<usize>,
+    /// Turns requested by the script and any further prompts.
+    due: usize,
     kept: PathBuf,
     /// Whether the game's launching program started it.
     launched: bool,
@@ -378,7 +378,12 @@ impl Open<'_> {
         self.run.turns(&self.requests())
     }
 
-    /// Wait until it has made `count` turns.
+    /// Wait for all turns requested so far.
+    pub fn until_due(&self) -> Result<Vec<Request>, Stuck> {
+        self.until_turns(self.due)
+    }
+
+    /// Wait until at least `count` turns have reached the model.
     pub fn until_turns(&self, count: usize) -> Result<Vec<Request>, Stuck> {
         within(PATIENCE, || self.turns().len() >= count);
         let turns = self.turns();
@@ -438,8 +443,8 @@ impl Open<'_> {
     }
 
     /// Type `line` into it, for another turn.
-    pub fn asks(&self, line: &str) {
-        self.due.set(self.due.get() + 1);
+    pub fn asks(&mut self, line: &str) {
+        self.due += 1;
         self.types(line);
     }
 
@@ -504,7 +509,7 @@ impl Open<'_> {
         problems.extend(closed.problems(run));
         // What a client asks once its turn was stopped is judged by when it asks.
         if run.stopped().is_none() {
-            problems.extend(closed.unasked(run, self.due.get()));
+            problems.extend(closed.unasked(run, self.due));
         }
         problems.extend(run.dialect.judge(run, &closed));
         let name = &self.name;
