@@ -339,7 +339,7 @@ fn seats_that_start_at_once_keep_each_others_change_to_the_claude_code_home_they
 }
 
 #[test]
-fn a_home_that_a_client_has_run_in_takes_no_skill_or_plugin_of_the_accounts_from_then_on() {
+fn a_start_turns_the_accounts_skills_and_plugins_off_in_a_home_that_a_client_has_run_in() {
     let machine = TestMachine::ready();
     let settings = machine.data("clients/claude/settings.json");
     machine.put(

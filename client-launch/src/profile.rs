@@ -431,11 +431,10 @@ fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>,
 /// Write what the launcher keeps in the Claude Code settings file at `path`, the clients'
 /// home's own, which every session loads: a Claude subscription's sign-in alone, messages
 /// from other Claude Code sessions refused, transcripts kept for [`KEEP_TRANSCRIPTS_DAYS`],
-/// and none of the skills and plugins of the owner's claude.ai account, which the client
-/// would otherwise download into the home (#322). A colour theme is chosen unless the owner
-/// has, so the session asks for none. Any other key, which the check before play refuses, is
-/// left as it is. The file is read and replaced under its lock, so launchers running at once
-/// keep each other's changes.
+/// and the download of the skills and plugins of the owner's claude.ai account into the home
+/// turned off (#322). A colour theme is chosen unless the owner has, so the session asks for
+/// none. Any other key, which the check before play refuses, is left as it is. The file is
+/// read and replaced under its lock, so launchers running at once keep each other's changes.
 fn settings(path: &Path) -> Result<(), Refusal> {
     let [cleanup, inbound, login, plugins, skills, theme] = SETTINGS_WRITTEN;
     private::update(path, |text| {
