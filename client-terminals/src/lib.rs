@@ -78,7 +78,9 @@
 //!
 //! - **The real clients**: the prompts that each shows and that Ctrl-C twice closes it.
 //!   `unfolded-client-check` opens its windows through this package, so a game's client
-//!   check meets both.
+//!   check meets both. No check holds what they show during a turn, which
+//!   [`Terminals::is_idle`] rests on: one that showed its prompt, not that a turn runs, and
+//!   nothing new for two seconds would be taken for idle.
 //! - **A program that the client leaves behind** when it ends, or that a window's end does
 //!   not reach.
 #![cfg(unix)]
@@ -102,8 +104,11 @@ const SESSION: &str = "seats";
 /// How often a client that is starting or closing, or that may be idle, is looked at.
 const LOOK: Duration = Duration::from_millis(200);
 
-/// How long a client's screen stays the same before the client is taken for idle. The
-/// installed ones drew something new after 1.06 seconds at the latest while they worked, by
+/// What each installed client shows while a turn runs, and not at its prompt.
+const IN_TURN: &str = "esc to interrupt";
+
+/// How long a client's screen stays the same before the client is taken for idle. Codex's
+/// can rest for a little longer than a second while its model holds a turn, by
 /// `docs/agents/clients.md`.
 const STILL: Duration = Duration::from_secs(2);
 
@@ -503,15 +508,15 @@ impl Terminals {
         Some(arriving)
     }
 
-    /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt, and its
-    /// screen stays the same for two seconds, looked at throughout. A client at work can show
-    /// its prompt too, and one picture of it can come back a second later. A yes takes the
-    /// two seconds; a no comes with the first change.
+    /// Whether `seat`'s client, `client`, waits at its prompt: it shows its prompt and no turn
+    /// that could be interrupted, and its screen stays the same for two seconds. A client
+    /// shows its prompt during a turn too, and its screen can rest then. A yes takes the two
+    /// seconds; a no comes at once, or with the first change.
     pub fn is_idle(&self, seat: &str, client: Client) -> bool {
         let before = self.screen(seat);
         if !before
             .as_ref()
-            .is_some_and(|screen| has_prompt(screen, client))
+            .is_some_and(|screen| has_prompt(screen, client) && !screen.contains(IN_TURN))
         {
             return false;
         }
