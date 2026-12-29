@@ -268,7 +268,7 @@ impl<'a> Run<'a> {
         };
         let file = kept.join("launch.sh");
         std::fs::write(&file, script).map_err(stuck("the session is not launched"))?;
-        let from = self.model.received().len();
+        let from = self.model.request_count();
         let arriving = self
             .terminals
             .open(&Window {
@@ -370,7 +370,7 @@ pub(crate) struct Open<'a> {
 impl Open<'_> {
     /// What reached the fake model since it opened.
     pub fn requests(&self) -> Vec<Request> {
-        self.run.model.received().split_off(self.from)
+        self.run.model.received_since(self.from)
     }
 
     /// Its turns among them.
