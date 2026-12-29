@@ -245,7 +245,8 @@ fn the_clients_own_claude_code_settings_may_hold_what_the_launcher_writes_or_be_
     machine.put(
         settings,
         r#"{"cleanupPeriodDays": 36500, "crossSessionInbound": "refuse",
-            "forceLoginMethod": "claudeai", "theme": "dark"}"#,
+            "forceLoginMethod": "claudeai", "syncClaudeAiPlugins": false,
+            "syncClaudeAiSkills": false, "theme": "dark"}"#,
     );
     let readiness = machine.launcher.readiness(ClaudeCode);
     assert!(readiness.ready(), "{:?}", readiness.refused);

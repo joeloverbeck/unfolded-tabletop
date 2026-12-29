@@ -287,10 +287,12 @@ pub enum Start {
 /// The keys that the launcher writes into the clients' own Claude Code settings, and the
 /// only ones that may stand there: any other is refused ([`Refusal::HomeSettings`]). The
 /// owner may choose the last, a colour theme.
-pub const SETTINGS_WRITTEN: [&str; 4] = [
+pub const SETTINGS_WRITTEN: [&str; 6] = [
     "cleanupPeriodDays",
     "crossSessionInbound",
     "forceLoginMethod",
+    "syncClaudeAiPlugins",
+    "syncClaudeAiSkills",
     "theme",
 ];
 

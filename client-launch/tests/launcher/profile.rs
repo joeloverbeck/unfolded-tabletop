@@ -2,7 +2,8 @@
 //! Campaign Unfolded's own launcher wrote at `3081fcd`, on 2026-12-27, for its PC's and its
 //! GM's seat, with every value of Campaign's replaced by the Bell Tower's. Claude Code's
 //! has gained a Git repository of the seat's own and `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS`
-//! since (#294), written into its expected text by hand.
+//! (#294), and the two settings that keep the account's skills and plugins away (#322),
+//! since, each written into its expected text by hand.
 
 use crate::support::BELL_TOWER;
 use unfolded_client_launch::{Client, Profile};
