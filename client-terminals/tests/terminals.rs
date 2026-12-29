@@ -259,6 +259,192 @@ fn a_fresh_codex_session_is_up_with_nothing_typed_and_its_first_call_is_heard() 
 }
 
 #[test]
+fn arrival_reports_exit_before_or_after_up_but_a_recorded_call_wins() {
+    let table = Table::new();
+    let follow = |seat: &str, part: &[&str]| {
+        let arriving = table
+            .opens(seat, Client::Codex, Start::Fresh, part)
+            .unwrap();
+        // The first read sees every request together, after exit and the call deadline.
+        table.until_closed(seat);
+        let mut progress = Vec::new();
+        let outcome = table.terminals.arrive_and_wait_for_call(
+            &arriving,
+            PATIENCE,
+            Duration::ZERO,
+            &|| false,
+            &mut |news| progress.push(news),
+        );
+        assert!(typed(&table.log(seat)).is_empty());
+        (progress, outcome)
+    };
+    let up = vec![Heard::Connected, Heard::Up(None)];
+    assert_eq!(follow("before", &["end"]), (vec![], Some(Heard::Ended)));
+    assert_eq!(
+        follow("after", &["list", "end"]),
+        (up.clone(), Some(Heard::Ended))
+    );
+    assert_eq!(
+        follow("called", &["list", "call", "end"]),
+        (up, Some(Heard::Called))
+    );
+}
+
+#[test]
+fn arrival_can_inspect_before_typing_and_wait_longer_for_the_call() {
+    let table = Table::new();
+    let part = ["line=Sit.", "prompt=❯", "list", "wait=answer", "25", "call"];
+    let red = table
+        .opens("red", Client::ClaudeCode, Start::Fresh, &part)
+        .unwrap();
+    let mut progress = Vec::new();
+    let outcome = table.terminals.arrive_and_wait_for_call(
+        &red,
+        Duration::from_secs(2),
+        PATIENCE,
+        &|| false,
+        &mut |news| {
+            match news {
+                Heard::Connected => assert!(typed(&table.log("red")).is_empty()),
+                Heard::Up(_) => {
+                    table.until_logged("red", "typed");
+                    table.signal("red", "answer");
+                }
+                _ => panic!("unexpected progress {news:?}"),
+            }
+            progress.push(news);
+        },
+    );
+    assert_eq!(
+        progress,
+        [Heard::Connected, Heard::Up(Some("Sit.".to_owned()))]
+    );
+    assert_eq!(outcome, Some(Heard::Called));
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Sit."]);
+}
+
+#[test]
+fn cancelling_arrival_stops_before_typing_or_before_crediting_an_early_call() {
+    let table = Table::new();
+    let part = ["line=Sit down.", "prompt=❯", "list", "call"];
+    let red = table
+        .opens("red", Client::ClaudeCode, Start::Fresh, &part)
+        .unwrap();
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+
+    // Resume the same arrival after stopping at entry, then at connection.
+    let cancel_at = |last: Option<Heard>| {
+        let stopped = Cell::new(last.is_none());
+        let mut progress = Vec::new();
+        let outcome = table.terminals.arrive_and_wait_for_call(
+            &red,
+            PATIENCE,
+            PATIENCE,
+            &|| stopped.get(),
+            &mut |news| {
+                stopped.set(Some(&news) == last.as_ref());
+                progress.push(news);
+            },
+        );
+        assert_eq!(outcome, None);
+        progress
+    };
+    assert!(cancel_at(None).is_empty());
+    assert_eq!(cancel_at(Some(Heard::Connected)), [Heard::Connected]);
+    assert!(typed(&table.log("red")).is_empty());
+
+    let up = Heard::Up(Some("Sit down.".to_owned()));
+    assert_eq!(cancel_at(Some(up.clone())), [Heard::Connected, up]);
+    table.until_logged("red", "typed");
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Sit down."]);
+}
+
+#[test]
+fn arrival_stops_at_what_is_missing_even_if_a_call_is_on_record() {
+    let table = Table::new();
+    for (seat, part, missing) in [
+        ("tools", ["line=Sit.", "prompt=❯", "call"], Missing::Tools),
+        ("line", ["list", "prompt=❯", "call"], Missing::Line),
+        ("prompt", ["line=Sit.", "list", "call"], Missing::Prompt),
+    ] {
+        let arriving = table
+            .opens(seat, Client::ClaudeCode, Start::Fresh, &part)
+            .unwrap();
+        let mut progress = Vec::new();
+        let outcome = table.terminals.arrive_and_wait_for_call(
+            &arriving,
+            Duration::from_secs(1),
+            PATIENCE,
+            &|| false,
+            &mut |news| progress.push(news),
+        );
+        if missing == Missing::Tools {
+            assert!(progress.is_empty());
+        } else {
+            assert_eq!(progress, [Heard::Connected]);
+        }
+        assert_eq!(outcome, Some(Heard::NotReady(missing)));
+        assert!(table.terminals.is_open(seat));
+        assert!(typed(&table.log(seat)).is_empty());
+    }
+}
+
+#[test]
+fn arrival_gets_its_own_wait_but_the_call_is_due_from_opening() {
+    let table = Table::new();
+    table
+        .opens("red", Client::Codex, Start::Fresh, &["list", "call", "end"])
+        .unwrap();
+    table.until_closed("red");
+    let part = [
+        "line=Again.",
+        "prompt=›",
+        "wait=ready",
+        "list",
+        "wait=answer",
+        "10",
+        "call",
+    ];
+    let red = table
+        .opens("red", Client::Codex, Start::Continued, &part)
+        .unwrap();
+
+    // Both limits would be spent if measured from opening. The new session
+    // still has its whole arrival wait in which to ask for its tools.
+    let to_arrive = Duration::from_secs(2);
+    let from_open = Duration::from_secs(3);
+    std::thread::sleep(from_open);
+    let mut progress = Vec::new();
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            table.signal("red", "ready");
+        });
+        table.terminals.arrive_and_wait_for_call(
+            &red,
+            to_arrive,
+            from_open,
+            &|| false,
+            &mut |news| {
+                if matches!(news, Heard::Up(_)) {
+                    // This call would be in time if the clock restarted at Up.
+                    table.signal("red", "answer");
+                }
+                progress.push(news);
+            },
+        )
+    });
+    assert_eq!(
+        progress,
+        [Heard::Connected, Heard::Up(Some("Again.".to_owned()))]
+    );
+    assert_eq!(outcome, Some(Heard::Silent));
+    assert!(table.terminals.is_open("red"));
+    assert_eq!(table.calls(&red, PATIENCE), [Heard::Called]);
+    assert_eq!(typed(&table.log("red")), ["typed when ready: Again."]);
+}
+
+#[test]
 fn a_client_that_is_not_up_in_time_is_told_with_what_it_lacks_and_stays_open() {
     let table = Table::new();
     let patience = Duration::from_secs(3);
