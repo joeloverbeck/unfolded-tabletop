@@ -17,8 +17,12 @@ The code in a consumer that connects a mechanism to that consumer's own policy: 
 _Avoid_: integration, wrapper, glue
 
 **Pin**:
-The one immutable Git `rev` at which a consumer depends on every package it takes from here. It is not the Bevy version, the Bevy release this repository builds on.
-_Avoid_: version, release
+The one immutable Git `rev` at which a **consumer** takes every package it uses from here.
+_Avoid_: version, release, Bevy version (the release this repository builds on), **client pin**
+
+**Adoption**:
+A **consumer**'s use of a **mechanism** in its game or tools. A change to an existing call can reach the game through its **pin** alone, while an optional new call needs an **adapter** that makes it.
+_Avoid_: pin move (which only identifies a change of revision)
 
 **Agent seat**:
 A way for an agent to operate a game's real table without opening a window. The agent can inspect the scene and use the same controls as a human.
@@ -43,6 +47,10 @@ _Avoid_: checkout, workspace
 **Agent client**:
 The official program that an **agent player** runs in, Claude Code or Codex. Its home holds its own configuration and sign-in.
 _Avoid_: seat client (the program that drives an agent seat), consumer
+
+**Client pin**:
+The version of an **agent client** a game admits, together with the model and reasoning effort it chooses for that client's **player seats**.
+_Avoid_: pin (on its own), launch profile
 
 **Automatic launch**:
 The game starts the chosen **agent client**, connects its session and closes the client when its part in play ends. The human chooses who plays without having to manage a separate terminal.
