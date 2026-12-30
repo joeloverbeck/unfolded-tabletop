@@ -366,7 +366,8 @@ fn a_start_replaces_every_setting_but_the_owners_theme() {
     let settings = machine.data("clients/claude/settings.json");
     machine.put(
         settings.clone(),
-        r#"{"cleanupPeriodDays": 7, "crossSessionInbound": "allow", "theme": null}"#,
+        r#"{"cleanupPeriodDays": 7, "crossSessionInbound": "allow",
+            "syncClaudeAiPlugins": true, "syncClaudeAiSkills": true, "theme": null}"#,
     );
 
     machine

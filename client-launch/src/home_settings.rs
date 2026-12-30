@@ -1,6 +1,6 @@
 //! The settings that the launcher writes in the clients' own Claude Code home, each with its
-//! value and what becomes of another one that stands there. This is the one place that
-//! states them: the check before play, the writing at a start and
+//! value and what becomes of another one that stands there. This is the one place in
+//! code that states them: the check before play, the writing at a start and
 //! [`SETTINGS_WRITTEN`](crate::SETTINGS_WRITTEN) all follow from it.
 
 use crate::refusal::SettingsFault;
@@ -10,11 +10,11 @@ struct Setting {
     key: &'static str,
     /// What the launcher writes.
     value: fn() -> Value,
-    other: Other,
+    other: OtherValue,
 }
 
 /// What becomes of another value than the launcher's.
-enum Other {
+enum OtherValue {
     /// It may stand there before play, and a start replaces it.
     Replaced,
     /// It is refused before play, for this fault.
@@ -33,37 +33,37 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "cleanupPeriodDays",
         value: || json!(36_500),
-        other: Other::Replaced,
+        other: OtherValue::Replaced,
     },
     // Messages from other Claude Code sessions.
     Setting {
         key: "crossSessionInbound",
         value: || json!("refuse"),
-        other: Other::Replaced,
+        other: OtherValue::Replaced,
     },
     // A Claude subscription's sign-in alone.
     Setting {
         key: "forceLoginMethod",
         value: || json!("claudeai"),
-        other: Other::Refused(SettingsFault::OtherLogin),
+        other: OtherValue::Refused(SettingsFault::OtherLogin),
     },
     // The download of the plugins and skills of the owner's claude.ai account into the home
     // (#322).
     Setting {
         key: "syncClaudeAiPlugins",
         value: || json!(false),
-        other: Other::Replaced,
+        other: OtherValue::Replaced,
     },
     Setting {
         key: "syncClaudeAiSkills",
         value: || json!(false),
-        other: Other::Replaced,
+        other: OtherValue::Replaced,
     },
     // A colour theme, so that the session asks for none.
     Setting {
         key: "theme",
         value: || json!("dark"),
-        other: Other::Kept,
+        other: OtherValue::Kept,
     },
 ];
 
@@ -86,7 +86,7 @@ pub fn faults(held: &Map<String, Value>) -> Vec<SettingsFault> {
         .filter(|key| !SETTINGS.iter().any(|setting| setting.key == key.as_str()))
         .map(|key| SettingsFault::Sets { key: key.clone() });
     let refused = SETTINGS.iter().filter_map(|setting| {
-        let Other::Refused(fault) = &setting.other else {
+        let OtherValue::Refused(fault) = &setting.other else {
             return None;
         };
         let value = held.get(setting.key)?;
@@ -98,7 +98,7 @@ pub fn faults(held: &Map<String, Value>) -> Vec<SettingsFault> {
 /// Write each setting among the `held` ones, which keep any other key as it is.
 pub fn write(held: &mut Map<String, Value>) {
     for setting in SETTINGS {
-        if matches!(setting.other, Other::Kept) && held.contains_key(setting.key) {
+        if matches!(setting.other, OtherValue::Kept) && held.contains_key(setting.key) {
             continue;
         }
         held.insert(setting.key.to_owned(), (setting.value)());
