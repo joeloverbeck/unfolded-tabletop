@@ -3,22 +3,14 @@
 
 use crate::machine::{INHERITED, Machine};
 use crate::refusal::{Doing, Refusal, Supplied};
-use crate::{Client, Game, SETTINGS_WRITTEN, Seat, Start, key, private};
-use serde_json::{Value, json};
+use crate::{Client, Game, Seat, Start, home_settings, key, private};
+use serde_json::{Map, Value, json};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// How long a seat's tool call may run: a wait lasts until something reaches the seat.
 const TOOL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
-
-/// How long, in days, Claude Code keeps a session's transcript in the clients' home before
-/// its retention sweep deletes it: a century. Every Claude Code seat of the game shares
-/// that home, and the sweep, run by any one seat's client, covers every seat's transcripts
-/// (30 days by default). Claude Code 2.1.346 refuses 0 and suggests a large number to keep
-/// transcripts; `--no-session-persistence`, which it names to write none, would leave a
-/// seat nothing to continue.
-const KEEP_TRANSCRIPTS_DAYS: u64 = 36_500;
 
 /// The file in a Claude Code seat's folder that holds its one tool server. The session's
 /// command line names it, and [`INSTRUCTIONS_FILE`], from that folder, where the session
@@ -428,28 +420,16 @@ fn claude(usable: Usable, home: &Path, admission: &str) -> Result<Vec<OsString>,
     .collect())
 }
 
-/// Write what the launcher keeps in the Claude Code settings file at `path`, the clients'
-/// home's own, which every session loads: a Claude subscription's sign-in alone, messages
-/// from other Claude Code sessions refused, transcripts kept for [`KEEP_TRANSCRIPTS_DAYS`],
-/// and the download of the skills and plugins of the owner's claude.ai account into the home
-/// turned off (#322). A colour theme is chosen unless the owner has, so the session asks for
-/// none. Any other key, which the check before play refuses, is left as it is. The file is
-/// read and replaced under its lock, so launchers running at once keep each other's changes.
+/// Write the launcher's own settings ([`home_settings`]) in the Claude Code settings file at
+/// `path`, the clients' home's own, which every session loads. Any other key, which the
+/// check before play refuses, is left as it is. The file is read and replaced under its
+/// lock, so launchers running at once keep each other's changes.
 fn settings(path: &Path) -> Result<(), Refusal> {
-    let [cleanup, inbound, login, plugins, skills, theme] = SETTINGS_WRITTEN;
     private::update(path, |text| {
-        let mut settings = text
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
-        settings[cleanup] = json!(KEEP_TRANSCRIPTS_DAYS);
-        settings[inbound] = json!("refuse");
-        settings[login] = json!("claudeai");
-        settings[plugins] = json!(false);
-        settings[skills] = json!(false);
-        if settings.get(theme).is_none() {
-            settings[theme] = json!("dark");
-        }
+        let mut settings: Map<String, Value> = text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        home_settings::write(&mut settings);
         Ok(serde_json::to_string_pretty(&settings).expect("JSON"))
     })
 }

@@ -4,7 +4,7 @@
 //! settings from what #291 asks to be refused.
 
 use crate::support::{TestMachine, claude_status, monday};
-use unfolded_client_launch::{Client, NotRecorded, Refusal, Start};
+use unfolded_client_launch::{Client, NotRecorded, Refusal, SETTINGS_WRITTEN, Start};
 
 use Client::{ClaudeCode, Codex};
 
@@ -232,6 +232,23 @@ fn the_clients_own_claude_code_settings_are_refused_every_key_the_launcher_does_
     home_settings_refused(
         r#"{"forceLoginMethod": "console", "verbose": true}"#,
         &[r#"Sets { key: "verbose" }"#, "OtherLogin"],
+    );
+    home_settings_refused(r#"{"forceLoginMethod": null}"#, &["OtherLogin"]);
+}
+
+/// Campaign Unfolded shows them to the owner in this order.
+#[test]
+fn the_keys_that_the_launcher_writes_are_listed_in_order() {
+    assert_eq!(
+        SETTINGS_WRITTEN,
+        [
+            "cleanupPeriodDays",
+            "crossSessionInbound",
+            "forceLoginMethod",
+            "syncClaudeAiPlugins",
+            "syncClaudeAiSkills",
+            "theme",
+        ]
     );
 }
 

@@ -361,6 +361,33 @@ fn a_start_turns_the_accounts_skills_and_plugins_off_in_a_home_that_a_client_has
 }
 
 #[test]
+fn a_start_replaces_every_setting_but_the_owners_theme() {
+    let machine = TestMachine::ready();
+    let settings = machine.data("clients/claude/settings.json");
+    machine.put(
+        settings.clone(),
+        r#"{"cleanupPeriodDays": 7, "crossSessionInbound": "allow", "theme": null}"#,
+    );
+
+    machine
+        .launcher
+        .start(ClaudeCode, &machine.seat("keeper"), Fresh)
+        .unwrap();
+
+    assert_eq!(
+        text(settings),
+        r#"{
+  "cleanupPeriodDays": 36500,
+  "crossSessionInbound": "refuse",
+  "forceLoginMethod": "claudeai",
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false,
+  "theme": null
+}"#
+    );
+}
+
+#[test]
 fn a_launch_keeps_each_seats_session_admission_beside_its_folder_for_the_owner_alone() {
     let machine = TestMachine::ready();
     let seat = machine.seat("keeper");
