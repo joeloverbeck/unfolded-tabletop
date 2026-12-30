@@ -130,6 +130,7 @@
 #![cfg(unix)]
 
 mod checks;
+mod home_settings;
 mod key;
 mod machine;
 mod private;
@@ -286,15 +287,8 @@ pub enum Start {
 
 /// The keys that the launcher writes into the clients' own Claude Code settings, and the
 /// only ones that may stand there: any other is refused ([`Refusal::HomeSettings`]). The
-/// owner may choose the last, a colour theme.
-pub const SETTINGS_WRITTEN: [&str; 6] = [
-    "cleanupPeriodDays",
-    "crossSessionInbound",
-    "forceLoginMethod",
-    "syncClaudeAiPlugins",
-    "syncClaudeAiSkills",
-    "theme",
-];
+/// owner may choose the colour theme.
+pub const SETTINGS_WRITTEN: [&str; 6] = home_settings::keys();
 
 /// Starts the clients of one game's seats on one machine.
 #[derive(Clone, Debug)]

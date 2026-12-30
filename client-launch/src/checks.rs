@@ -3,7 +3,7 @@
 use crate::machine::Machine;
 use crate::profile::{absolute, forces_chatgpt, signed_in};
 use crate::refusal::{Found, Readiness, Refusal, SettingsFault, Supplied};
-use crate::{Checked, Client, Launcher, NotRecorded, SETTINGS_WRITTEN, private};
+use crate::{Checked, Client, Launcher, NotRecorded, home_settings, private};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -213,24 +213,12 @@ fn managed_files(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// What is wrong with `file`, the clients' home's own Claude Code settings: a key that the
-/// launcher does not write there, or another sign-in than it writes.
+/// What is wrong with `file`, the clients' home's own Claude Code settings.
 fn home_faults(file: &Path) -> Vec<SettingsFault> {
-    let Some(settings) = read::<Map<String, Value>>(file) else {
-        return vec![SettingsFault::Unreadable];
-    };
-    let mut faults: Vec<SettingsFault> = settings
-        .keys()
-        .filter(|key| !SETTINGS_WRITTEN.contains(&key.as_str()))
-        .map(|key| SettingsFault::Sets { key: key.clone() })
-        .collect();
-    if settings
-        .get("forceLoginMethod")
-        .is_some_and(|method| method != "claudeai")
-    {
-        faults.push(SettingsFault::OtherLogin);
+    match read::<Map<String, Value>>(file) {
+        Some(settings) => home_settings::faults(&settings),
+        None => vec![SettingsFault::Unreadable],
     }
-    faults
 }
 
 /// Codex's sign-in and machine-wide settings.
